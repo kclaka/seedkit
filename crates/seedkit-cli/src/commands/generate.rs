@@ -269,10 +269,11 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 .progress_chars("█▓░"),
         );
 
-        output::direct::insert_direct(
+        output::direct::insert_direct_with_offset(
             &data,
             &schema,
             &db_url,
+            plan.sequence_offset,
             Some(&|current, _total| {
                 pb4.set_position(current as u64);
             }),

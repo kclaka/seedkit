@@ -1,485 +1,257 @@
-//! # Direct Database Insertion
-//!
-//! Inserts generated data directly into a live database using the fastest
-//! method available for each database engine. All operations are wrapped
-//! in a single transaction — if any batch fails, the entire insertion is
-//! rolled back, leaving the database in its original state.
-//!
-//! - **PostgreSQL**: Batched multi-row `INSERT` statements within a
-//!   transaction. After all inserts, auto-increment sequences are
-//!   synchronized via `setval(pg_get_serial_sequence(...))` so that
-//!   future manual inserts don't collide with seeded IDs.
-//!
-//! - **MySQL**: Batched multi-row `INSERT INTO ... VALUES (...), (...)` within
-//!   a transaction, with `SET FOREIGN_KEY_CHECKS = 0` to defer constraint
-//!   validation until after all data is inserted.
-//!
-//! - **SQLite**: All inserts wrapped in a single `BEGIN ... COMMIT` transaction,
-//!   which is sufficient to hit 100k+ rows/sec on SQLite.
-//!
-//! After all inserts complete, deferred FK updates (from cycle-breaking) are
-//! applied as individual UPDATE statements within the same transaction.
+//! Transactional direct insertion. The generator uses logical IDs for omitted
+//! auto-increment keys. Capture the actual keys on the inserting connection
+//! before using them in a child row or a deferred update.
 
-use std::collections::HashMap;
+use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
+use sqlx::Connection;
 
 use crate::error::{Result, SeedKitError};
 use crate::generate::engine::{DeferredUpdate, GeneratedData};
 use crate::generate::value::Value;
-use crate::schema::types::{DatabaseSchema, DatabaseType};
+use crate::schema::types::{DatabaseSchema, DatabaseType, Table};
 
-/// Batch size for multi-row INSERT statements.
 const INSERT_BATCH_SIZE: usize = 100;
-
-/// Progress reporting interval (rows) to avoid terminal I/O overhead.
 const PROGRESS_BATCH_SIZE: usize = 100;
+type Row = IndexMap<String, Value>;
+type Progress<'a> = Option<&'a (dyn Fn(usize, usize) + Send + Sync)>;
 
-/// Insert generated data directly into a database.
-///
-/// Connects to the database using the provided URL, then inserts all generated
-/// rows using the fastest available method for the database engine. All inserts
-/// run inside a single transaction — if any batch fails, the entire operation
-/// is rolled back so no partial data is left behind.
-///
-/// The `progress_callback` receives (rows_inserted_so_far, total_rows) and is
-/// called every `PROGRESS_BATCH_SIZE` rows to avoid terminal I/O overhead.
+/// Maps a referenced (table, column) and its generated integers to stored keys.
+/// Separate maps also handle primary keys that are themselves foreign keys.
+type KeyMap<'a> = HashMap<(&'a str, &'a str), HashMap<i64, i64>>;
+
+/// Insert rows generated with the default sequence offset in one transaction.
 pub async fn insert_direct(
     data: &GeneratedData,
     schema: &DatabaseSchema,
     db_url: &str,
-    progress_callback: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
+    progress_callback: Progress<'_>,
 ) -> Result<()> {
-    let total_rows: usize = data.tables.values().map(|rows| rows.len()).sum();
-    let deferred_keys = implicit_deferred_keys(data, schema)?;
-
-    match schema.database_type {
-        DatabaseType::PostgreSQL => {
-            insert_postgres(
-                data,
-                schema,
-                db_url,
-                total_rows,
-                progress_callback,
-                &deferred_keys,
-            )
-            .await
-        }
-        DatabaseType::MySQL => {
-            insert_mysql(
-                data,
-                schema,
-                db_url,
-                total_rows,
-                progress_callback,
-                &deferred_keys,
-            )
-            .await
-        }
-        DatabaseType::SQLite => {
-            insert_sqlite(
-                data,
-                schema,
-                db_url,
-                total_rows,
-                progress_callback,
-                &deferred_keys,
-            )
-            .await
-        }
-    }
+    insert_direct_with_offset(data, schema, db_url, 0, progress_callback).await
 }
 
-// ---------------------------------------------------------------------------
-// PostgreSQL: transactional batched INSERT + sequence sync
-// ---------------------------------------------------------------------------
-
-async fn insert_postgres(
+/// Insert rows using the same logical sequence offset as their generation plan.
+pub async fn insert_direct_with_offset(
     data: &GeneratedData,
     schema: &DatabaseSchema,
     db_url: &str,
-    total_rows: usize,
-    progress_callback: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
-    deferred_keys: &HashMap<&str, &str>,
+    sequence_offset: u64,
+    progress_callback: Progress<'_>,
 ) -> Result<()> {
-    let pool = sqlx::postgres::PgPoolOptions::new()
-        .max_connections(5)
-        .connect(db_url)
+    sqlx::any::install_default_drivers();
+    let mut conn = sqlx::AnyConnection::connect(db_url)
         .await
-        .map_err(|e| SeedKitError::Connection {
-            message: "Failed to connect for direct insertion".to_string(),
+        .map_err(|source| SeedKitError::Connection {
+            message: "Failed to connect for direct insertion".into(),
             connection_hint: sanitize_url(db_url),
-            source: e,
+            source,
         })?;
-
-    // Wrap all inserts in a single transaction — if any batch fails,
-    // the entire insertion is rolled back (no partial data left behind).
-    let mut tx = pool.begin().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: 0,
-        message: "Failed to begin transaction".to_string(),
-        sql_preview: "BEGIN".to_string(),
-        source: e,
-    })?;
-
-    let db_type = &DatabaseType::PostgreSQL;
-    let mut rows_inserted = 0usize;
-
-    for (table_name, rows) in &data.tables {
-        if rows.is_empty() {
-            continue;
-        }
-
-        let columns: Vec<&String> = rows[0].keys().collect();
-        let quoted_table = quote_identifier(table_name, db_type);
-        let quoted_columns: Vec<String> = columns
-            .iter()
-            .map(|c| quote_identifier(c, db_type))
-            .collect();
-        let col_list = quoted_columns.join(", ");
-
-        let key = deferred_keys.get(table_name.as_str());
-        let batch_size = if key.is_some() { 1 } else { INSERT_BATCH_SIZE };
-        for (batch, chunk) in rows.chunks(batch_size).enumerate() {
-            let mut sql = build_batched_insert(&quoted_table, &col_list, &columns, chunk, db_type);
-            let result = if let Some(key) = key {
-                sql.push_str(&format!(
-                    " RETURNING CAST({} AS BIGINT)",
-                    quote_identifier(key, db_type)
-                ));
-                sqlx::query_scalar::<_, i64>(&sql)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map(Some)
-            } else {
-                sqlx::query(&sql).execute(&mut *tx).await.map(|_| None)
-            };
-            let assigned = result.map_err(|e| SeedKitError::InsertFailed {
-                table: table_name.clone(),
-                row_index: rows_inserted,
-                message: "Batched INSERT failed".to_string(),
-                sql_preview: truncate_sql(&sql, 200),
-                source: e,
-            })?;
-            if let (Some(key), Some(assigned)) = (key, assigned) {
-                check_deferred_key(table_name, key, batch, i128::from(assigned))?;
+    let mut tx = conn
+        .begin()
+        .await
+        .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
+    let db_type = &schema.database_type;
+    let total_rows = data.tables.values().map(Vec::len).sum();
+    let mut rows_inserted = 0;
+    let mut keys = KeyMap::new();
+    let referenced: HashSet<(&str, &str)> = schema
+        .tables
+        .values()
+        .filter(|table| data.tables.contains_key(&table.name))
+        .flat_map(|table| &table.foreign_keys)
+        .flat_map(|fk| {
+            fk.referenced_columns
+                .iter()
+                .map(|col| (fk.referenced_table.as_str(), col.as_str()))
+        })
+        .collect();
+    let deferred: HashSet<&str> = data
+        .deferred_updates
+        .iter()
+        .map(|u| u.table_name.as_str())
+        .collect();
+    // Register managed keys before inserting any rows. An unresolved logical
+    // reference must never fall through to an existing database row.
+    for (name, rows) in &data.tables {
+        if let Some(table) = schema.tables.get(name) {
+            if let Some(key) = auto_key(table) {
+                if rows.first().is_none_or(|r| !r.contains_key(key))
+                    && (referenced.contains(&(name, key)) || deferred.contains(name.as_str()))
+                {
+                    keys.insert((name, key), HashMap::new());
+                }
             }
+        }
+    }
 
+    for (name, rows) in &data.tables {
+        let Some(first) = rows.first() else { continue };
+        let table = schema
+            .tables
+            .get(name)
+            .ok_or_else(|| SeedKitError::Other(format!("Missing schema for {name}")))?;
+        let quoted_table = quote_identifier(name, db_type);
+        let columns: Vec<_> = first.keys().collect();
+        let col_list = columns
+            .iter()
+            .map(|col| quote_identifier(col, db_type))
+            .collect::<Vec<_>>()
+            .join(", ");
+        let auto = auto_key(table);
+        let capture = auto.filter(|key| keys.contains_key(&(name, key)));
+        // DEFAULT VALUES and MySQL's last-insert ID each describe one row.
+        let batch_size = if capture.is_some() || columns.is_empty() {
+            1
+        } else {
+            INSERT_BATCH_SIZE
+        };
+        let explicit_serial =
+            auto.filter(|key| *db_type == DatabaseType::PostgreSQL && first.contains_key(*key));
+        if explicit_serial.is_some() {
+            let sql = format!("LOCK TABLE {quoted_table} IN SHARE ROW EXCLUSIVE MODE");
+            sqlx::query(&sql)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| insert_error(name, 0, &sql, e))?;
+        }
+        for (batch, chunk) in rows.chunks(batch_size).enumerate() {
+            let index = batch * batch_size;
+            let remapped = remap_rows(chunk, table, &referenced, &mut keys)?;
+            let mut sql =
+                build_batched_insert(&quoted_table, &col_list, &columns, &remapped, db_type);
+            if let Some(key) = capture {
+                let actual = if *db_type == DatabaseType::MySQL {
+                    let result = sqlx::query(&sql)
+                        .execute(&mut *tx)
+                        .await
+                        .map_err(|e| insert_error(name, index, &sql, e))?;
+                    result.last_insert_id().filter(|id| *id > 0).ok_or_else(|| {
+                        SeedKitError::Other(format!("Missing or out-of-range generated key for {name}.{key} at row {index}"))
+                    })?
+                } else {
+                    sql.push_str(&format!(
+                        " RETURNING CAST({} AS BIGINT)",
+                        quote_identifier(key, db_type)
+                    ));
+                    sqlx::query_scalar::<_, i64>(&sql)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(|e| insert_error(name, index, &sql, e))?
+                };
+                keys.entry((name, key))
+                    .or_default()
+                    .insert(logical_id(sequence_offset, index)?, actual);
+            } else {
+                sqlx::query(&sql)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| insert_error(name, index, &sql, e))?;
+            }
             rows_inserted += chunk.len();
             report_progress(progress_callback, rows_inserted, total_rows);
         }
+        // Explicit serial values bypass nextval(). Database-assigned values
+        // already advanced their sequence and must never rewind it on append.
+        if let Some(key) = explicit_serial {
+            let pk = quote_identifier(key, db_type);
+            let sql = format!(
+                "WITH s AS (SELECT pg_get_serial_sequence($1, $2)::regclass AS seq),
+                      m AS (SELECT MAX({pk}) AS id FROM {quoted_table})
+                 SELECT setval(seq, id) FROM s, m WHERE id > COALESCE(pg_sequence_last_value(seq), 0)"
+            );
+            sqlx::query(&sql)
+                .bind(&quoted_table)
+                .bind(key)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| insert_error(name, 0, &sql, e))?;
+        }
+    }
+    for update in &data.deferred_updates {
+        let sql = build_deferred_update(update, data, schema, &keys, sequence_offset)?;
+        sqlx::query(&sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| insert_error(&update.table_name, update.row_index, &sql, e))?;
+    }
+    tx.commit()
+        .await
+        .map_err(|e| insert_error("(session)", rows_inserted, "COMMIT", e))?;
+    Ok(())
+}
 
-        // Sequence synchronization: if the table has an auto-increment PK,
-        // sync the underlying sequence so future manual INSERTs by the user
-        // don't collide with our seeded IDs.
-        if let Some(table) = schema.tables.get(table_name) {
-            if let Some(pk) = &table.primary_key {
-                if pk.columns.len() == 1 {
-                    if let Some(col) = table.columns.get(&pk.columns[0]) {
-                        if col.is_auto_increment || col.data_type.is_serial() {
-                            let pk_quoted = quote_identifier(&pk.columns[0], db_type);
-                            let sync_sql = format!(
-                                "SELECT setval(\
-                                    pg_get_serial_sequence('{}', '{}'), \
-                                    coalesce(max({}), 1), \
-                                    max({}) IS NOT null\
-                                ) FROM {}",
-                                table_name, pk.columns[0], pk_quoted, pk_quoted, quoted_table,
-                            );
-                            // Best-effort: don't fail the entire insert if
-                            // sequence sync fails (e.g., table uses IDENTITY
-                            // instead of SERIAL and has no owned sequence).
-                            let _ = sqlx::query(&sync_sql).execute(&mut *tx).await;
+fn insert_error(table: &str, row_index: usize, sql: &str, source: sqlx::Error) -> SeedKitError {
+    SeedKitError::InsertFailed {
+        table: table.to_owned(),
+        row_index,
+        message: "Direct insertion failed".into(),
+        sql_preview: truncate_sql(sql, 200),
+        source,
+    }
+}
+
+fn auto_key(table: &Table) -> Option<&str> {
+    let [key] = table.primary_key.as_ref()?.columns.as_slice() else {
+        return None;
+    };
+    let col = table.columns.get(key)?;
+    (col.is_auto_increment || col.data_type.is_serial()).then_some(key.as_str())
+}
+
+fn logical_id(offset: u64, index: usize) -> Result<i64> {
+    offset
+        .checked_add(index as u64)
+        .and_then(|i| i.checked_add(1))
+        .and_then(|i| i64::try_from(i).ok())
+        .ok_or_else(|| {
+            SeedKitError::Other("Generated key exceeds the supported integer range".into())
+        })
+}
+
+fn resolved(keys: &KeyMap<'_>, target: (&str, &str), value: &Value) -> Result<Option<i64>> {
+    let (Some(map), Some(id)) = (keys.get(&target), value.as_int()) else {
+        return Ok(None);
+    };
+    map.get(&id).copied().map(Some).ok_or_else(|| {
+        SeedKitError::Other(format!(
+            "No inserted key for {}.{} with generated value {id}",
+            target.0, target.1
+        ))
+    })
+}
+
+fn remap_rows<'r, 's>(
+    rows: &'r [Row],
+    table: &'s Table,
+    referenced: &HashSet<(&str, &str)>,
+    keys: &mut KeyMap<'s>,
+) -> Result<Cow<'r, [Row]>> {
+    let mut result = Cow::Borrowed(rows);
+    for fk in &table.foreign_keys {
+        for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
+            let target = (fk.referenced_table.as_str(), dst.as_str());
+            if !keys.contains_key(&target) {
+                continue;
+            }
+            for (i, row) in rows.iter().enumerate() {
+                if let Some(value) = row.get(src) {
+                    if let Some(actual) = resolved(keys, target, value)? {
+                        let original = value.as_int().expect("resolved an integer foreign key");
+                        if actual != original {
+                            result.to_mut()[i].insert(src.clone(), Value::Int(actual));
+                        }
+                        let source = (table.name.as_str(), src.as_str());
+                        if referenced.contains(&source) {
+                            keys.entry(source).or_default().insert(original, actual);
                         }
                     }
                 }
             }
         }
     }
-
-    // Deferred FK updates (within the same transaction)
-    execute_deferred_updates_pg(&mut tx, &data.deferred_updates, data, schema).await?;
-
-    // Commit the transaction
-    tx.commit().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: rows_inserted,
-        message: "Failed to commit transaction".to_string(),
-        sql_preview: "COMMIT".to_string(),
-        source: e,
-    })?;
-
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// MySQL: transactional batched INSERT with FK checks disabled
-// ---------------------------------------------------------------------------
-
-async fn insert_mysql(
-    data: &GeneratedData,
-    schema: &DatabaseSchema,
-    db_url: &str,
-    total_rows: usize,
-    progress_callback: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
-    deferred_keys: &HashMap<&str, &str>,
-) -> Result<()> {
-    let pool = sqlx::mysql::MySqlPoolOptions::new()
-        .max_connections(5)
-        .connect(db_url)
-        .await
-        .map_err(|e| SeedKitError::Connection {
-            message: "Failed to connect for direct insertion".to_string(),
-            connection_hint: sanitize_url(db_url),
-            source: e,
-        })?;
-
-    // Begin transaction — all inserts are atomic.
-    let mut tx = pool.begin().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: 0,
-        message: "Failed to begin transaction".to_string(),
-        sql_preview: "BEGIN".to_string(),
-        source: e,
-    })?;
-
-    let db_type = &DatabaseType::MySQL;
-
-    // Disable FK checks within the transaction
-    sqlx::query("SET FOREIGN_KEY_CHECKS = 0")
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| SeedKitError::InsertFailed {
-            table: "(session)".to_string(),
-            row_index: 0,
-            message: "Failed to disable FK checks".to_string(),
-            sql_preview: "SET FOREIGN_KEY_CHECKS = 0".to_string(),
-            source: e,
-        })?;
-
-    let mut rows_inserted = 0usize;
-
-    for (table_name, rows) in &data.tables {
-        if rows.is_empty() {
-            continue;
-        }
-
-        let columns: Vec<&String> = rows[0].keys().collect();
-        let quoted_table = quote_identifier(table_name, db_type);
-        let quoted_columns: Vec<String> = columns
-            .iter()
-            .map(|c| quote_identifier(c, db_type))
-            .collect();
-        let col_list = quoted_columns.join(", ");
-
-        let key = deferred_keys.get(table_name.as_str());
-        let batch_size = if key.is_some() { 1 } else { INSERT_BATCH_SIZE };
-        for (batch, chunk) in rows.chunks(batch_size).enumerate() {
-            let sql = build_batched_insert(&quoted_table, &col_list, &columns, chunk, db_type);
-
-            let result = sqlx::query(&sql).execute(&mut *tx).await.map_err(|e| {
-                SeedKitError::InsertFailed {
-                    table: table_name.clone(),
-                    row_index: rows_inserted,
-                    message: "Batched INSERT failed".to_string(),
-                    sql_preview: truncate_sql(&sql, 200),
-                    source: e,
-                }
-            })?;
-            if let Some(key) = key {
-                check_deferred_key(table_name, key, batch, i128::from(result.last_insert_id()))?;
-            }
-
-            rows_inserted += chunk.len();
-            report_progress(progress_callback, rows_inserted, total_rows);
-        }
-    }
-
-    // Deferred FK updates (within the same transaction)
-    execute_deferred_updates_mysql(&mut tx, &data.deferred_updates, data, schema).await?;
-
-    // Re-enable FK checks before commit
-    let _ = sqlx::query("SET FOREIGN_KEY_CHECKS = 1")
-        .execute(&mut *tx)
-        .await;
-
-    // Commit the transaction
-    tx.commit().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: rows_inserted,
-        message: "Failed to commit transaction".to_string(),
-        sql_preview: "COMMIT".to_string(),
-        source: e,
-    })?;
-
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// SQLite: single-transaction wrapping
-// ---------------------------------------------------------------------------
-
-async fn insert_sqlite(
-    data: &GeneratedData,
-    schema: &DatabaseSchema,
-    db_url: &str,
-    total_rows: usize,
-    progress_callback: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
-    deferred_keys: &HashMap<&str, &str>,
-) -> Result<()> {
-    let pool = sqlx::sqlite::SqlitePoolOptions::new()
-        .max_connections(1)
-        .connect(db_url)
-        .await
-        .map_err(|e| SeedKitError::Connection {
-            message: "Failed to connect for direct insertion".to_string(),
-            connection_hint: sanitize_url(db_url),
-            source: e,
-        })?;
-
-    let db_type = &DatabaseType::SQLite;
-
-    // SQLite uses sqlx transactions too for atomicity.
-    let mut tx = pool.begin().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: 0,
-        message: "Failed to begin transaction".to_string(),
-        sql_preview: "BEGIN".to_string(),
-        source: e,
-    })?;
-
-    // Disable FK enforcement within the transaction
-    sqlx::query("PRAGMA foreign_keys = OFF")
-        .execute(&mut *tx)
-        .await
-        .map_err(|e| SeedKitError::InsertFailed {
-            table: "(session)".to_string(),
-            row_index: 0,
-            message: "Failed to disable FK enforcement".to_string(),
-            sql_preview: "PRAGMA foreign_keys = OFF".to_string(),
-            source: e,
-        })?;
-
-    let mut rows_inserted = 0usize;
-
-    for (table_name, rows) in &data.tables {
-        if rows.is_empty() {
-            continue;
-        }
-
-        let columns: Vec<&String> = rows[0].keys().collect();
-        let quoted_table = quote_identifier(table_name, db_type);
-        let quoted_columns: Vec<String> = columns
-            .iter()
-            .map(|c| quote_identifier(c, db_type))
-            .collect();
-        let col_list = quoted_columns.join(", ");
-
-        let key = deferred_keys.get(table_name.as_str());
-        let batch_size = if key.is_some() { 1 } else { INSERT_BATCH_SIZE };
-        for (batch, chunk) in rows.chunks(batch_size).enumerate() {
-            let mut sql = build_batched_insert(&quoted_table, &col_list, &columns, chunk, db_type);
-            let result = if let Some(key) = key {
-                sql.push_str(&format!(" RETURNING {}", quote_identifier(key, db_type)));
-                sqlx::query_scalar::<_, i64>(&sql)
-                    .fetch_one(&mut *tx)
-                    .await
-                    .map(Some)
-            } else {
-                sqlx::query(&sql).execute(&mut *tx).await.map(|_| None)
-            };
-            let assigned = result.map_err(|e| SeedKitError::InsertFailed {
-                table: table_name.clone(),
-                row_index: rows_inserted,
-                message: "INSERT failed within transaction".to_string(),
-                sql_preview: truncate_sql(&sql, 200),
-                source: e,
-            })?;
-            if let (Some(key), Some(assigned)) = (key, assigned) {
-                check_deferred_key(table_name, key, batch, i128::from(assigned))?;
-            }
-
-            rows_inserted += chunk.len();
-            report_progress(progress_callback, rows_inserted, total_rows);
-        }
-    }
-
-    // Deferred FK updates (within the same transaction)
-    execute_deferred_updates_sqlite(&mut tx, &data.deferred_updates, data, schema).await?;
-
-    // Re-enable FK enforcement before commit
-    let _ = sqlx::query("PRAGMA foreign_keys = ON")
-        .execute(&mut *tx)
-        .await;
-
-    // Commit the transaction
-    tx.commit().await.map_err(|e| SeedKitError::InsertFailed {
-        table: "(session)".to_string(),
-        row_index: rows_inserted,
-        message: "Failed to commit transaction".to_string(),
-        sql_preview: "COMMIT".to_string(),
-        source: e,
-    })?;
-
-    Ok(())
-}
-
-// ---------------------------------------------------------------------------
-// Shared helpers
-// ---------------------------------------------------------------------------
-
-/// A deferred UPDATE can use an explicit primary key from the INSERT. When
-/// the database supplies the key, verify its value on that row's INSERT.
-fn implicit_deferred_keys<'a>(
-    data: &'a GeneratedData,
-    schema: &'a DatabaseSchema,
-) -> Result<HashMap<&'a str, &'a str>> {
-    let mut keys = HashMap::new();
-    for update in &data.deferred_updates {
-        let invalid = || SeedKitError::DeferredUpdateTarget {
-            table: update.table_name.clone(),
-            row_index: update.row_index,
-            message: "a complete primary key is required to identify the inserted row".to_string(),
-        };
-        let table = schema.tables.get(&update.table_name).ok_or_else(invalid)?;
-        let pk = table.primary_key.as_ref().ok_or_else(invalid)?;
-        let rows = data.tables.get(&update.table_name).ok_or_else(invalid)?;
-        let row = rows.get(update.row_index).ok_or_else(invalid)?;
-        // The first row determines the INSERT column list for the table.
-        if !pk.columns.is_empty()
-            && pk.columns.iter().all(|col| {
-                rows[0].contains_key(col) && row.get(col).is_some_and(|value| !value.is_null())
-            })
-        {
-            continue;
-        }
-        let [name] = pk.columns.as_slice() else {
-            return Err(invalid());
-        };
-        let column = table.columns.get(name).ok_or_else(invalid)?;
-        if rows[0].contains_key(name)
-            || row.contains_key(name)
-            || !(column.is_auto_increment || column.data_type.is_serial())
-        {
-            return Err(invalid());
-        }
-        keys.insert(update.table_name.as_str(), name.as_str());
-    }
-    Ok(keys)
-}
-
-fn check_deferred_key(table: &str, column: &str, row_index: usize, assigned: i128) -> Result<()> {
-    let expected = row_index as i128 + 1;
-    if assigned != expected {
-        return Err(SeedKitError::DeferredUpdateTarget {
-            table: table.to_owned(),
-            row_index,
-            message: format!(
-                "expected {column} = {expected}, but the database assigned {assigned}. Use a fresh seed database with its sequence starting at 1."
-            ),
-        });
-    }
-    Ok(())
+    Ok(result)
 }
 
 /// Build a batched multi-row INSERT statement.
@@ -492,6 +264,12 @@ fn build_batched_insert(
     rows: &[IndexMap<String, Value>],
     db_type: &DatabaseType,
 ) -> String {
+    if columns.is_empty() {
+        return match db_type {
+            DatabaseType::MySQL => format!("INSERT INTO {quoted_table} () VALUES ()"),
+            _ => format!("INSERT INTO {quoted_table} DEFAULT VALUES"),
+        };
+    }
     let mut sql = format!("INSERT INTO {} ({}) VALUES ", quoted_table, col_list);
 
     for (i, row) in rows.iter().enumerate() {
@@ -515,142 +293,83 @@ fn build_batched_insert(
     sql
 }
 
-/// Build an UPDATE statement for a deferred FK update.
-///
-/// Requires the row's primary key value to identify which row to update.
-/// Returns `None` if the table has no PK or the PK value isn't available.
 fn build_deferred_update(
     update: &DeferredUpdate,
     data: &GeneratedData,
     schema: &DatabaseSchema,
-    db_type: &DatabaseType,
-) -> Option<String> {
-    let table = schema.tables.get(&update.table_name)?;
-    let pk = table.primary_key.as_ref()?;
-
-    // Get the row that needs updating
-    let rows = data.tables.get(&update.table_name)?;
-    let row = rows.get(update.row_index)?;
-
-    // Build WHERE clause from PK columns
-    let mut where_parts = Vec::new();
-    for pk_col in &pk.columns {
-        if let Some(pk_val) = row.get(pk_col) {
-            where_parts.push(format!(
-                "{} = {}",
-                quote_identifier(pk_col, db_type),
-                pk_val.to_sql_literal(db_type),
-            ));
-        } else {
-            // For auto-increment PKs not in the row, use the synthesized ID
-            let id = update.row_index as i64 + 1;
-            where_parts.push(format!("{} = {}", quote_identifier(pk_col, db_type), id,));
+    keys: &KeyMap<'_>,
+    sequence_offset: u64,
+) -> Result<String> {
+    let invalid = || SeedKitError::DeferredUpdateTarget {
+        table: update.table_name.clone(),
+        row_index: update.row_index,
+        message: "a complete inserted primary key is required".into(),
+    };
+    let table = schema.tables.get(&update.table_name).ok_or_else(invalid)?;
+    let pk = table
+        .primary_key
+        .as_ref()
+        .filter(|pk| !pk.columns.is_empty())
+        .ok_or_else(invalid)?;
+    let rows = data.tables.get(&table.name).ok_or_else(invalid)?;
+    let row = rows.get(update.row_index).ok_or_else(invalid)?;
+    let db_type = &schema.database_type;
+    let mut predicates = Vec::new();
+    for col in &pk.columns {
+        let target = (table.name.as_str(), col.as_str());
+        let value = match row.get(col) {
+            Some(value) if rows[0].contains_key(col) && !value.is_null() => {
+                resolved(keys, target, value)?
+                    .map(Value::Int)
+                    .unwrap_or_else(|| value.clone())
+            }
+            None if !rows[0].contains_key(col) && auto_key(table) == Some(col) => {
+                let id = logical_id(sequence_offset, update.row_index)?;
+                Value::Int(
+                    *keys
+                        .get(&target)
+                        .and_then(|ids| ids.get(&id))
+                        .ok_or_else(invalid)?,
+                )
+            }
+            _ => return Err(invalid()),
+        };
+        predicates.push(format!(
+            "{} = {}",
+            quote_identifier(col, db_type),
+            value.to_sql_literal(db_type)
+        ));
+    }
+    let mut value = update.value.clone();
+    for fk in &table.foreign_keys {
+        for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
+            if src == &update.column_name {
+                if let Some(actual) = resolved(keys, (&fk.referenced_table, dst), &update.value)? {
+                    value = Value::Int(actual);
+                }
+            }
         }
     }
-
-    if where_parts.is_empty() {
-        return None;
-    }
-
-    Some(format!(
+    Ok(format!(
         "UPDATE {} SET {} = {} WHERE {}",
-        quote_identifier(&update.table_name, db_type),
+        quote_identifier(&table.name, db_type),
         quote_identifier(&update.column_name, db_type),
-        update.value.to_sql_literal(db_type),
-        where_parts.join(" AND "),
+        value.to_sql_literal(db_type),
+        predicates.join(" AND ")
     ))
-}
-
-/// Execute deferred FK updates on PostgreSQL within a transaction.
-async fn execute_deferred_updates_pg(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    updates: &[DeferredUpdate],
-    data: &GeneratedData,
-    schema: &DatabaseSchema,
-) -> Result<()> {
-    let db_type = &DatabaseType::PostgreSQL;
-    for update in updates {
-        if let Some(sql) = build_deferred_update(update, data, schema, db_type) {
-            sqlx::query(&sql)
-                .execute(&mut **tx)
-                .await
-                .map_err(|e| SeedKitError::InsertFailed {
-                    table: update.table_name.clone(),
-                    row_index: update.row_index,
-                    message: format!(
-                        "Deferred FK UPDATE failed for column {}",
-                        update.column_name
-                    ),
-                    sql_preview: truncate_sql(&sql, 200),
-                    source: e,
-                })?;
-        }
-    }
-    Ok(())
-}
-
-/// Execute deferred FK updates on MySQL within a transaction.
-async fn execute_deferred_updates_mysql(
-    tx: &mut sqlx::Transaction<'_, sqlx::MySql>,
-    updates: &[DeferredUpdate],
-    data: &GeneratedData,
-    schema: &DatabaseSchema,
-) -> Result<()> {
-    let db_type = &DatabaseType::MySQL;
-    for update in updates {
-        if let Some(sql) = build_deferred_update(update, data, schema, db_type) {
-            sqlx::query(&sql)
-                .execute(&mut **tx)
-                .await
-                .map_err(|e| SeedKitError::InsertFailed {
-                    table: update.table_name.clone(),
-                    row_index: update.row_index,
-                    message: format!(
-                        "Deferred FK UPDATE failed for column {}",
-                        update.column_name
-                    ),
-                    sql_preview: truncate_sql(&sql, 200),
-                    source: e,
-                })?;
-        }
-    }
-    Ok(())
-}
-
-/// Execute deferred FK updates on SQLite within a transaction.
-async fn execute_deferred_updates_sqlite(
-    tx: &mut sqlx::Transaction<'_, sqlx::Sqlite>,
-    updates: &[DeferredUpdate],
-    data: &GeneratedData,
-    schema: &DatabaseSchema,
-) -> Result<()> {
-    let db_type = &DatabaseType::SQLite;
-    for update in updates {
-        if let Some(sql) = build_deferred_update(update, data, schema, db_type) {
-            sqlx::query(&sql)
-                .execute(&mut **tx)
-                .await
-                .map_err(|e| SeedKitError::InsertFailed {
-                    table: update.table_name.clone(),
-                    row_index: update.row_index,
-                    message: format!(
-                        "Deferred FK UPDATE failed for column {}",
-                        update.column_name
-                    ),
-                    sql_preview: truncate_sql(&sql, 200),
-                    source: e,
-                })?;
-        }
-    }
-    Ok(())
 }
 
 /// Quote a SQL identifier based on database type.
 fn quote_identifier(name: &str, db_type: &DatabaseType) -> String {
-    match db_type {
-        DatabaseType::MySQL => format!("`{}`", name),
-        _ => format!("\"{}\"", name),
-    }
+    let quote = if *db_type == DatabaseType::MySQL {
+        '`'
+    } else {
+        '"'
+    };
+    format!(
+        "{quote}{}{quote}",
+        name.replace(quote, &format!("{quote}{quote}"))
+    )
 }
 
 /// Truncate a SQL string for error messages.
@@ -658,7 +377,7 @@ fn truncate_sql(sql: &str, max_len: usize) -> String {
     if sql.len() <= max_len {
         sql.to_string()
     } else {
-        format!("{}...", &sql[..max_len])
+        format!("{}...", &sql[..sql.floor_char_boundary(max_len)])
     }
 }
 
@@ -855,8 +574,7 @@ mod tests {
             value: Value::Int(3),
         };
 
-        let sql = build_deferred_update(&update, &data, &schema, &DatabaseType::PostgreSQL);
-        assert!(sql.is_some());
+        let sql = build_deferred_update(&update, &data, &schema, &KeyMap::new(), 0);
         let sql = sql.unwrap();
         assert!(sql.contains("UPDATE \"users\""));
         assert!(sql.contains("SET \"manager_id\" = 3"));

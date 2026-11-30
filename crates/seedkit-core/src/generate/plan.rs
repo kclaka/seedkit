@@ -29,8 +29,7 @@ pub struct GenerationPlan {
     /// have a known starting value, set this to that value so FK references
     /// match the real database-assigned IDs.
     ///
-    /// Direct insertion expects the default offset for deferred updates to
-    /// rows with database-assigned keys.
+    /// Pass a nonzero offset to `insert_direct_with_offset` when inserting directly.
     pub sequence_offset: u64,
 }
 

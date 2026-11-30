@@ -45,6 +45,7 @@ impl SqliteIntrospector {
                     source: e,
                 })?;
 
+            let mut pk_columns = Vec::new();
             for row in rows {
                 let cid: i32 = row.get("cid");
                 let name: String = row.get("name");
@@ -65,14 +66,17 @@ impl SqliteIntrospector {
                 if let Some(table) = tables.get_mut(&table_name) {
                     // Set primary key if pk > 0
                     if pk > 0 {
-                        let primary_key = table.primary_key.get_or_insert_with(|| PrimaryKey {
-                            columns: Vec::new(),
-                            name: None,
-                        });
-                        primary_key.columns.push(name.clone());
+                        pk_columns.push((pk, name.clone()));
                     }
                     table.columns.insert(name, column);
                 }
+            }
+            if !pk_columns.is_empty() {
+                pk_columns.sort_by_key(|(position, _)| *position);
+                tables[&table_name].primary_key = Some(PrimaryKey {
+                    columns: pk_columns.into_iter().map(|(_, name)| name).collect(),
+                    name: None,
+                });
             }
         }
 
@@ -97,7 +101,24 @@ impl SqliteIntrospector {
                 let id: i32 = row.get("id");
                 let table: String = row.get("table");
                 let from: String = row.get("from");
-                let to: String = row.get("to");
+                let to: Option<String> = row.get("to");
+                // REFERENCES parent without a column list targets its primary key.
+                let to = to
+                    .or_else(|| {
+                        let seq: i32 = row.get("seq");
+                        tables
+                            .get(&table)?
+                            .primary_key
+                            .as_ref()?
+                            .columns
+                            .get(seq as usize)
+                            .cloned()
+                    })
+                    .ok_or_else(|| {
+                        SeedKitError::Other(format!(
+                            "Missing referenced primary key for {table_name}.{from}"
+                        ))
+                    })?;
                 let on_delete: String = row.get("on_delete");
                 let on_update: String = row.get("on_update");
 
