@@ -96,9 +96,11 @@ async fn run_full_pipeline_with_base_time(
 /// Helper: drop all tables and recreate from fixture SQL.
 /// MySQL fixtures need to be executed statement-by-statement.
 async fn setup_schema(pool: &sqlx::MySqlPool, fixture_sql: &str) {
-    // Disable FK checks for cleanup
+    // FOREIGN_KEY_CHECKS is session-local. Pin cleanup and fixture DDL
+    // to one connection so every DROP uses the intended setting.
+    let mut conn = pool.acquire().await.expect("acquire fixture connection");
     sqlx::query("SET FOREIGN_KEY_CHECKS = 0")
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .expect("disable FK checks failed");
 
@@ -106,7 +108,7 @@ async fn setup_schema(pool: &sqlx::MySqlPool, fixture_sql: &str) {
     let tables: Vec<(String,)> = sqlx::query_as(
         "SELECT CAST(table_name AS CHAR) FROM information_schema.tables WHERE table_schema = DATABASE() AND table_type = 'BASE TABLE'"
     )
-    .fetch_all(pool)
+    .fetch_all(&mut *conn)
     .await
     .expect("list tables failed");
 
@@ -114,14 +116,14 @@ async fn setup_schema(pool: &sqlx::MySqlPool, fixture_sql: &str) {
     for (table_name,) in &tables {
         let drop_sql = format!("DROP TABLE IF EXISTS `{}`", table_name);
         sqlx::query(&drop_sql)
-            .execute(pool)
+            .execute(&mut *conn)
             .await
             .expect("drop table failed");
     }
 
     // Re-enable FK checks
     sqlx::query("SET FOREIGN_KEY_CHECKS = 1")
-        .execute(pool)
+        .execute(&mut *conn)
         .await
         .expect("enable FK checks failed");
 
@@ -137,7 +139,7 @@ async fn setup_schema(pool: &sqlx::MySqlPool, fixture_sql: &str) {
             continue;
         }
         sqlx::query(stmt)
-            .execute(pool)
+            .execute(&mut *conn)
             .await
             .unwrap_or_else(|e| panic!("fixture SQL failed: {}\nStatement: {}", e, stmt));
     }
