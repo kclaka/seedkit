@@ -51,6 +51,7 @@ impl PostgresIntrospector {
                 c.udt_name,
                 c.is_nullable,
                 c.column_default,
+                c.is_identity,
                 c.character_maximum_length,
                 c.numeric_precision,
                 c.numeric_scale,
@@ -95,12 +96,14 @@ impl PostgresIntrospector {
                 DataType::from_raw(&data_type_str)
             };
 
-            let is_auto = column_default
-                .as_deref()
-                .map(|d| d.starts_with("nextval("))
-                .unwrap_or(false);
+            let identity = row.get::<String, _>("is_identity") == "YES";
+            let is_auto = identity
+                || column_default
+                    .as_deref()
+                    .map(|d| d.starts_with("nextval("))
+                    .unwrap_or(false);
 
-            let has_default = column_default.is_some();
+            let has_default = identity || column_default.is_some();
 
             let mut column = Column::new(column_name.clone(), data_type, data_type_str.clone());
             column.nullable = is_nullable == "YES";

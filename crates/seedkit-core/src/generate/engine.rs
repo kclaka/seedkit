@@ -39,13 +39,9 @@ const PROGRESS_BATCH_SIZE: usize = 100;
 
 /// Execute a generation plan and produce all the data.
 ///
-/// **Clean-slate assumption:** For auto-increment primary keys, SeedKit
-/// synthesizes sequential IDs starting from `sequence_offset + 1`. This
-/// assumes the database will allocate the same IDs in row order. The CLI
-/// uses a zero offset and expects a fresh database with sequences starting at 1.
-///
-/// The `sequence_offset` in `GenerationPlan` allows callers to shift the
-/// synthesized IDs (e.g., if the sequence starts at 5001 instead of 1).
+/// Omitted auto-increment keys have logical IDs starting at `sequence_offset + 1`.
+/// Direct insertion resolves them to the keys the database assigns. Standalone
+/// exports require the destination to allocate the planned IDs in row order.
 #[allow(clippy::type_complexity)]
 pub fn execute_plan(
     plan: &GenerationPlan,
@@ -93,7 +89,6 @@ pub fn execute_plan(
             // Record PK values into the FK pool so child tables can reference them.
             // For auto-increment PKs that we skip during generation,
             // synthesize sequential IDs offset by `sequence_offset`.
-            // See the clean-slate assumption in the doc comment above.
             if let Some(table) = schema.tables.get(&table_plan.table_name) {
                 if let Some(pk) = &table.primary_key {
                     for pk_col in &pk.columns {
@@ -292,6 +287,19 @@ fn generate_row_candidate(
             GenerationStrategy::Deferred => {
                 // Insert NULL for now, will be updated later
                 Value::Null
+            }
+            GenerationStrategy::SharedPrimaryKey {
+                referenced_table,
+                referenced_column,
+            } => {
+                // Pair each child with a distinct generated parent. A second
+                // independently allocated sequence can refer to older parents.
+                fk_pool.get_pool(referenced_table, referenced_column)
+                    .and_then(|parents| parents.get(row_index)).cloned()
+                    .ok_or_else(|| SeedKitError::Other(format!(
+                        "No distinct parent in {referenced_table}.{referenced_column} for {}.{} row {row_index}",
+                        table_plan.table_name, col_plan.column_name
+                    )))?
             }
             GenerationStrategy::ForeignKeyReference {
                 referenced_table,

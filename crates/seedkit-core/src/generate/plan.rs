@@ -29,8 +29,7 @@ pub struct GenerationPlan {
     /// have a known starting value, set this to that value so FK references
     /// match the real database-assigned IDs.
     ///
-    /// Direct insertion expects the default offset for deferred updates to
-    /// rows with database-assigned keys.
+    /// Pass a nonzero offset to `insert_direct_with_offset` when inserting directly.
     pub sequence_offset: u64,
 }
 
@@ -63,6 +62,11 @@ pub enum GenerationStrategy {
     AutoIncrement,
     /// Reference a value from a parent table's column.
     ForeignKeyReference {
+        referenced_table: String,
+        referenced_column: String,
+    },
+    /// One-to-one relationship in which the child's primary key is the parent key.
+    SharedPrimaryKey {
         referenced_table: String,
         referenced_column: String,
     },
@@ -240,9 +244,24 @@ impl GenerationPlan {
                         })
                 });
 
+                let foreign_key = table.foreign_keys.iter().find(|fk| {
+                    fk.source_columns.len() == 1
+                        && fk.referenced_columns.len() == 1
+                        && fk.source_columns[0] == *col_name
+                });
+                let shared_key = foreign_key.filter(|fk| {
+                    pk_columns.as_slice() == [col_name.as_str()]
+                        && fk.referenced_table != *table_name
+                        && insertion_order.contains(&fk.referenced_table)
+                });
                 // Determine generation strategy — config overrides take priority
                 let strategy = if let Some(s) = config_strategy {
                     s
+                } else if let Some(fk) = shared_key {
+                    GenerationStrategy::SharedPrimaryKey {
+                        referenced_table: fk.referenced_table.clone(),
+                        referenced_column: fk.referenced_columns[0].clone(),
+                    }
                 } else if column.is_auto_increment || column.data_type.is_serial() {
                     if pk_columns.contains(&col_name.as_str()) {
                         GenerationStrategy::AutoIncrement
@@ -251,11 +270,7 @@ impl GenerationPlan {
                     }
                 } else if deferred_columns.contains_key(&(table_name.as_str(), col_name.as_str())) {
                     GenerationStrategy::Deferred
-                } else if let Some(fk) = table
-                    .foreign_keys
-                    .iter()
-                    .find(|fk| fk.source_columns.len() == 1 && fk.source_columns[0] == *col_name)
-                {
+                } else if let Some(fk) = foreign_key {
                     // GUARD: Only use ForeignKeyReference if the referenced table
                     // is actually in this generation plan's insertion order.
                     // If the parent was excluded (via --exclude or --include that

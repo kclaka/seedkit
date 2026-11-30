@@ -156,7 +156,7 @@ seedkit generate --rows 100 --ai --model claude-opus-4-20250514 --output seed.sq
 seedkit generate --rows 1000 --subset seedkit.distributions.json
 ```
 
-With no output path, `generate` writes SQL to stdout. For schemas with foreign keys to auto-incrementing IDs, use a fresh seed database whose sequences start at 1. SeedKit plans those references before insertion. During direct insertion, it verifies database-assigned keys used to locate rows for deferred updates. A mismatch rolls back the inserted rows.
+With no output path, `generate` writes SQL to stdout. When importing a SQL file with references to auto-increment keys, use a fresh database whose sequences start at 1. To append to a populated database, use `--output direct`. SeedKit uses the keys assigned during that run for child inserts and deferred updates, all in one transaction.
 
 ### `seedkit sample`
 
