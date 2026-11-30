@@ -7,7 +7,8 @@
 //! Responses are cached to `~/.seedkit/cache/` keyed by schema hash so
 //! repeated runs against the same schema avoid redundant API calls.
 
-use std::path::PathBuf;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
 
 use crate::error::{Result, SeedKitError};
 
@@ -25,7 +26,19 @@ impl LlmProvider {
     /// a sensible default model for each provider unless `model_override` is
     /// specified.
     pub fn from_env(model_override: Option<&str>) -> Result<Self> {
-        if let Ok(key) = std::env::var("ANTHROPIC_API_KEY") {
+        Self::from_keys(
+            std::env::var("ANTHROPIC_API_KEY").ok(),
+            std::env::var("OPENAI_API_KEY").ok(),
+            model_override,
+        )
+    }
+
+    fn from_keys(
+        anthropic: Option<String>,
+        openai: Option<String>,
+        model_override: Option<&str>,
+    ) -> Result<Self> {
+        if let Some(key) = anthropic {
             return Ok(LlmProvider::Claude {
                 api_key: key,
                 model: model_override
@@ -34,7 +47,7 @@ impl LlmProvider {
             });
         }
 
-        if let Ok(key) = std::env::var("OPENAI_API_KEY") {
+        if let Some(key) = openai {
             return Ok(LlmProvider::OpenAI {
                 api_key: key,
                 model: model_override.unwrap_or("gpt-4o").to_string(),
@@ -214,9 +227,11 @@ fn dirs_free() -> Option<PathBuf> {
 
 /// Try to load a cached LLM response for the given schema hash.
 pub fn load_cached_response(schema_hash: &str) -> Option<String> {
-    let dir = cache_dir()?;
-    let path = dir.join(format!("{}.json", schema_hash));
-    std::fs::read_to_string(path).ok()
+    load_cached_response_in(&cache_dir()?, schema_hash)
+}
+
+fn load_cached_response_in(dir: &Path, schema_hash: &str) -> Option<String> {
+    std::fs::read_to_string(dir.join(format!("{schema_hash}.json"))).ok()
 }
 
 /// Save an LLM response to the cache, keyed by schema hash.
@@ -225,25 +240,19 @@ pub fn load_cached_response(schema_hash: &str) -> Option<String> {
 /// if the process is interrupted mid-write.
 pub fn save_cached_response(schema_hash: &str, response: &str) {
     if let Some(dir) = cache_dir() {
-        let _ = std::fs::create_dir_all(&dir);
-        let final_path = dir.join(format!("{}.json", schema_hash));
-        let tmp_path = dir.join(format!("{}.json.tmp", schema_hash));
-
-        // Write to temp file, sync, then atomically rename
-        let write_result = (|| -> std::io::Result<()> {
-            std::fs::write(&tmp_path, response)?;
-            // sync_all via open + sync_all to flush to disk
-            let file = std::fs::File::open(&tmp_path)?;
-            file.sync_all()?;
-            std::fs::rename(&tmp_path, &final_path)?;
-            Ok(())
-        })();
-
-        if write_result.is_err() {
-            // Clean up temp file on failure
-            let _ = std::fs::remove_file(&tmp_path);
+        if let Err(err) = save_cached_response_in(&dir, schema_hash, response) {
+            tracing::debug!("Failed to cache LLM response: {err}");
         }
     }
+}
+
+fn save_cached_response_in(dir: &Path, schema_hash: &str, response: &str) -> io::Result<()> {
+    std::fs::create_dir_all(dir)?;
+    let mut file = tempfile::NamedTempFile::new_in(dir)?;
+    file.write_all(response.as_bytes())?;
+    file.as_file().sync_all()?;
+    file.persist(dir.join(format!("{schema_hash}.json")))?;
+    Ok(())
 }
 
 fn truncate(s: &str, max: usize) -> &str {
@@ -259,31 +268,15 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_from_env_no_keys() {
-        // Remove keys for this test (they may or may not be set)
-        let anthropic = std::env::var("ANTHROPIC_API_KEY").ok();
-        let openai = std::env::var("OPENAI_API_KEY").ok();
-        std::env::remove_var("ANTHROPIC_API_KEY");
-        std::env::remove_var("OPENAI_API_KEY");
-
-        let result = LlmProvider::from_env(None);
-        assert!(result.is_err());
-
-        // Restore
-        if let Some(k) = anthropic {
-            std::env::set_var("ANTHROPIC_API_KEY", k);
-        }
-        if let Some(k) = openai {
-            std::env::set_var("OPENAI_API_KEY", k);
-        }
+    fn test_no_keys() {
+        assert!(LlmProvider::from_keys(None, None, None).is_err());
     }
 
     #[test]
-    fn test_from_env_anthropic() {
-        let original = std::env::var("ANTHROPIC_API_KEY").ok();
-        std::env::set_var("ANTHROPIC_API_KEY", "test-key-123");
-
-        let provider = LlmProvider::from_env(None).unwrap();
+    fn test_anthropic_key_takes_precedence() {
+        let provider =
+            LlmProvider::from_keys(Some("test-key-123".into()), Some("other".into()), None)
+                .unwrap();
         match provider {
             LlmProvider::Claude { api_key, model } => {
                 assert_eq!(api_key, "test-key-123");
@@ -291,51 +284,39 @@ mod tests {
             }
             _ => panic!("Expected Claude provider"),
         }
-
-        // Restore
-        match original {
-            Some(k) => std::env::set_var("ANTHROPIC_API_KEY", k),
-            None => std::env::remove_var("ANTHROPIC_API_KEY"),
-        }
     }
 
     #[test]
-    fn test_from_env_model_override() {
-        let original = std::env::var("ANTHROPIC_API_KEY").ok();
-        std::env::set_var("ANTHROPIC_API_KEY", "test-key");
-
-        let provider = LlmProvider::from_env(Some("claude-opus-4-20250514")).unwrap();
+    fn test_model_override() {
+        let provider = LlmProvider::from_keys(
+            Some("test-key".into()),
+            None,
+            Some("claude-opus-4-20250514"),
+        )
+        .unwrap();
         match provider {
             LlmProvider::Claude { model, .. } => {
                 assert_eq!(model, "claude-opus-4-20250514");
             }
             _ => panic!("Expected Claude provider"),
         }
-
-        match original {
-            Some(k) => std::env::set_var("ANTHROPIC_API_KEY", k),
-            None => std::env::remove_var("ANTHROPIC_API_KEY"),
-        }
     }
 
     #[test]
     fn test_cache_round_trip() {
+        let dir = tempfile::tempdir().unwrap();
         let hash = "test_cache_hash_12345";
         let response = r#"[{"table":"users","column":"email","semantic_type":"Email"}]"#;
 
-        save_cached_response(hash, response);
-        let loaded = load_cached_response(hash);
+        save_cached_response_in(dir.path(), hash, response).unwrap();
+        let loaded = load_cached_response_in(dir.path(), hash);
         assert_eq!(loaded.as_deref(), Some(response));
-
-        // Clean up
-        if let Some(dir) = cache_dir() {
-            let _ = std::fs::remove_file(dir.join(format!("{}.json", hash)));
-        }
     }
 
     #[test]
     fn test_cache_miss() {
-        let result = load_cached_response("nonexistent_hash_99999");
+        let dir = tempfile::tempdir().unwrap();
+        let result = load_cached_response_in(dir.path(), "nonexistent_hash_99999");
         assert!(result.is_none());
     }
 
@@ -350,40 +331,33 @@ mod tests {
     }
 
     #[test]
-    fn test_atomic_cache_write_no_tmp_left_behind() {
-        let hash = "test_atomic_cache_no_tmp_42";
-        let response = r#"[{"table":"orders","column":"sku","semantic_type":"Sku"}]"#;
-
-        save_cached_response(hash, response);
-
-        // Verify final file exists
-        if let Some(dir) = cache_dir() {
-            let final_path = dir.join(format!("{}.json", hash));
-            assert!(final_path.exists(), "Cache file should exist");
-
-            // Verify no .tmp file left behind
-            let tmp_path = dir.join(format!("{}.json.tmp", hash));
-            assert!(!tmp_path.exists(), "Temp file should be cleaned up");
-
-            // Clean up
-            let _ = std::fs::remove_file(final_path);
-        }
+    fn concurrent_writers_publish_one_complete_response() {
+        let dir = tempfile::tempdir().unwrap();
+        let barrier = std::sync::Barrier::new(4);
+        let responses = ["a", "b", "c", "d"].map(|s| s.repeat(16_384));
+        std::thread::scope(|scope| {
+            for response in &responses {
+                scope.spawn(|| {
+                    barrier.wait();
+                    save_cached_response_in(dir.path(), "shared", response).unwrap();
+                });
+            }
+        });
+        let published = load_cached_response_in(dir.path(), "shared").unwrap();
+        assert!(responses.contains(&published));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
     }
 
     #[test]
     fn test_atomic_cache_overwrites_existing() {
+        let dir = tempfile::tempdir().unwrap();
         let hash = "test_atomic_cache_overwrite_42";
 
-        save_cached_response(hash, "first version");
-        save_cached_response(hash, "second version");
+        save_cached_response_in(dir.path(), hash, "first version").unwrap();
+        save_cached_response_in(dir.path(), hash, "second version").unwrap();
 
-        let loaded = load_cached_response(hash);
+        let loaded = load_cached_response_in(dir.path(), hash);
         assert_eq!(loaded.as_deref(), Some("second version"));
-
-        // Clean up
-        if let Some(dir) = cache_dir() {
-            let _ = std::fs::remove_file(dir.join(format!("{}.json", hash)));
-        }
     }
 
     #[test]
