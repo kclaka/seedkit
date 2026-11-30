@@ -56,15 +56,21 @@ impl Default for SampleOptions {
 
 /// Generate a SQL query to extract the row count for a table.
 pub fn row_count_query(table: &str, db_type: DatabaseType) -> String {
-    let quoted = quote_ident(table, db_type);
-    format!("SELECT COUNT(*) AS cnt FROM {}", quoted)
+    count_from(&quote_ident(table, db_type))
+}
+
+fn count_from(quoted: &str) -> String {
+    format!("SELECT COUNT(*) AS cnt FROM {quoted}")
 }
 
 /// Generate a SQL query to extract categorical distribution (value frequencies).
 ///
 /// Returns rows of (value, frequency) where frequency is a proportion (0.0–1.0).
 pub fn categorical_query(table: &str, column: &str, db_type: DatabaseType, limit: usize) -> String {
-    let qt = quote_ident(table, db_type);
+    categorical_from(&quote_ident(table, db_type), column, db_type, limit)
+}
+
+fn categorical_from(qt: &str, column: &str, db_type: DatabaseType, limit: usize) -> String {
     let qc = quote_ident(column, db_type);
     match db_type {
         DatabaseType::PostgreSQL => format!(
@@ -99,7 +105,10 @@ pub fn categorical_query(table: &str, column: &str, db_type: DatabaseType, limit
 
 /// Generate a SQL query to extract numeric distribution (min, max, mean, stddev).
 pub fn numeric_query(table: &str, column: &str, db_type: DatabaseType) -> String {
-    let qt = quote_ident(table, db_type);
+    numeric_from(&quote_ident(table, db_type), column, db_type)
+}
+
+fn numeric_from(qt: &str, column: &str, db_type: DatabaseType) -> String {
     let qc = quote_ident(column, db_type);
     match db_type {
         DatabaseType::PostgreSQL => format!(
@@ -258,7 +267,8 @@ async fn extract_table_profile_pg(
     use sqlx::Row;
 
     // Get row count
-    let count_sql = row_count_query(table_name, DatabaseType::PostgreSQL);
+    let quoted_table = schema.quoted_table(table_name);
+    let count_sql = count_from(&quoted_table);
     let row: (i64,) = sqlx::query_as(&count_sql)
         .fetch_one(pool)
         .await
@@ -286,7 +296,7 @@ async fn extract_table_profile_pg(
         }
 
         if column.data_type.is_numeric() {
-            let sql = numeric_query(table_name, col_name, DatabaseType::PostgreSQL);
+            let sql = numeric_from(&quoted_table, col_name, DatabaseType::PostgreSQL);
             let result = sqlx::query(&sql).fetch_one(pool).await;
             if let Ok(row) = result {
                 let min_val: Option<f64> = row.get("min_val");
@@ -309,8 +319,8 @@ async fn extract_table_profile_pg(
             }
         } else if column.data_type.is_string() || column.enum_values.is_some() {
             // Only sample categoricals if cardinality is reasonable
-            let sql = categorical_query(
-                table_name,
+            let sql = categorical_from(
+                &quoted_table,
                 col_name,
                 DatabaseType::PostgreSQL,
                 options.categorical_limit,
@@ -567,10 +577,7 @@ fn compute_ratio_distributions(profiles: &mut [DistributionProfile], schema: &Da
 }
 
 fn quote_ident(name: &str, db_type: DatabaseType) -> String {
-    match db_type {
-        DatabaseType::MySQL => format!("`{}`", name),
-        DatabaseType::PostgreSQL | DatabaseType::SQLite => format!("\"{}\"", name),
-    }
+    db_type.quote_identifier(name)
 }
 
 #[cfg(test)]

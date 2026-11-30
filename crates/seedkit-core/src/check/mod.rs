@@ -89,6 +89,12 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
     let mut normalized = schema.clone();
 
     for table in normalized.tables.values_mut() {
+        // Old PostgreSQL snapshots used None for their implicit public schema.
+        if normalized.database_type == crate::schema::types::DatabaseType::PostgreSQL
+            && table.schema_name.as_deref() == Some("public")
+        {
+            table.schema_name = None;
+        }
         // Sort foreign keys by source columns (deterministic key)
         table.foreign_keys.sort_by(|a, b| {
             a.source_columns
@@ -353,6 +359,16 @@ mod tests {
             schema.tables.insert(table_name.to_string(), table);
         }
         schema
+    }
+
+    #[test]
+    fn public_schema_retains_legacy_lock_hash() {
+        let old = make_schema(vec![("items", vec![("id", DataType::Integer, false)])]);
+        let mut current = old.clone();
+        current.tables["items"].schema_name = Some("public".into());
+        assert_eq!(compute_schema_hash(&old), compute_schema_hash(&current));
+        current.tables["items"].schema_name = Some("tenant_a".into());
+        assert_ne!(compute_schema_hash(&old), compute_schema_hash(&current));
     }
 
     #[test]
