@@ -201,3 +201,51 @@ async fn sqlite_resolves_nonconsecutive_keys_and_rolls_back_unknown_references()
         .unwrap();
     assert_eq!(count, 5);
 }
+
+#[tokio::test]
+async fn shared_primary_keys_follow_the_new_parent_through_three_tables() {
+    use seedkit_core::classify::rules::classify_schema;
+    use seedkit_core::generate::{engine::execute_plan, plan::GenerationPlan};
+    use seedkit_core::schema::{introspect::SchemaIntrospector, sqlite::SqliteIntrospector};
+    let file = tempfile::NamedTempFile::new().unwrap();
+    let url = format!("sqlite://{}", file.path().display());
+    let pool = sqlx::SqlitePool::connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE people (id INTEGER PRIMARY KEY);
+        CREATE TABLE profiles (id INTEGER PRIMARY KEY REFERENCES people);
+        CREATE TABLE notes (profile_id INTEGER NOT NULL REFERENCES profiles);
+        INSERT INTO people VALUES (1), (2), (25);
+        INSERT INTO profiles VALUES (1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let schema = SqliteIntrospector::new(pool.clone())
+        .introspect()
+        .await
+        .unwrap();
+    let tables = ["people".into(), "profiles".into(), "notes".into()];
+    let plan = GenerationPlan::build(
+        &schema,
+        &classify_schema(&schema),
+        &tables,
+        vec![],
+        8,
+        &Default::default(),
+        42,
+        None,
+        &Default::default(),
+        None,
+    );
+    let data = execute_plan(&plan, &schema, None).unwrap();
+    insert_direct(&data, &schema, &url, None).await.unwrap();
+    let profiles: Vec<i64> =
+        sqlx::query_scalar("SELECT id FROM profiles WHERE id <> 1 ORDER BY id")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(profiles, (26..=33).collect::<Vec<_>>());
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM notes JOIN profiles ON profiles.id = notes.profile_id JOIN people ON people.id = profiles.id WHERE people.id > 25")
+        .fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 8);
+}

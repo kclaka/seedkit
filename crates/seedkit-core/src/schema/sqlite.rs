@@ -55,7 +55,7 @@ impl SqliteIntrospector {
                 let pk: i32 = row.get("pk");
 
                 let data_type = DataType::from_raw(&type_str);
-                let is_auto = pk > 0 && type_str.to_uppercase().contains("INTEGER");
+                let is_auto = pk > 0 && type_str.eq_ignore_ascii_case("INTEGER");
 
                 let mut column = Column::new(name.clone(), data_type, type_str);
                 column.nullable = notnull == 0;
@@ -177,6 +177,15 @@ impl SqliteIntrospector {
                     let columns: Vec<String> = cols.iter().map(|r| r.get("name")).collect();
 
                     if let Some(table) = tables.get_mut(&table_name) {
+                        // A true INTEGER PRIMARY KEY aliases the rowid and
+                        // has no backing PK index (including the DESC exception).
+                        if idx_row.get::<String, _>("origin") == "pk" {
+                            for name in &columns {
+                                if let Some(column) = table.columns.get_mut(name) {
+                                    column.is_auto_increment = false;
+                                }
+                            }
+                        }
                         table.unique_constraints.push(UniqueConstraint {
                             name: Some(idx_name),
                             columns,

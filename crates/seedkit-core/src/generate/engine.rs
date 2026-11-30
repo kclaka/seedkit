@@ -288,6 +288,19 @@ fn generate_row_candidate(
                 // Insert NULL for now, will be updated later
                 Value::Null
             }
+            GenerationStrategy::SharedPrimaryKey {
+                referenced_table,
+                referenced_column,
+            } => {
+                // Pair each child with a distinct generated parent. A second
+                // independently allocated sequence can refer to older parents.
+                fk_pool.get_pool(referenced_table, referenced_column)
+                    .and_then(|parents| parents.get(row_index)).cloned()
+                    .ok_or_else(|| SeedKitError::Other(format!(
+                        "No distinct parent in {referenced_table}.{referenced_column} for {}.{} row {row_index}",
+                        table_plan.table_name, col_plan.column_name
+                    )))?
+            }
             GenerationStrategy::ForeignKeyReference {
                 referenced_table,
                 referenced_column,

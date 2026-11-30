@@ -56,7 +56,7 @@ pub async fn insert_direct_with_offset(
     let total_rows = data.tables.values().map(Vec::len).sum();
     let mut rows_inserted = 0;
     let mut keys = KeyMap::new();
-    let referenced: HashSet<(&str, &str)> = schema
+    let mut referenced: HashSet<(&str, &str)> = schema
         .tables
         .values()
         .filter(|table| data.tables.contains_key(&table.name))
@@ -72,6 +72,15 @@ pub async fn insert_direct_with_offset(
         .iter()
         .map(|u| u.table_name.as_str())
         .collect();
+    for name in &deferred {
+        if let Some(pk) = schema
+            .tables
+            .get(*name)
+            .and_then(|t| t.primary_key.as_ref())
+        {
+            referenced.extend(pk.columns.iter().map(|col| (*name, col.as_str())));
+        }
+    }
     // Register managed keys before inserting any rows. An unresolved logical
     // reference must never fall through to an existing database row.
     for (name, rows) in &data.tables {
