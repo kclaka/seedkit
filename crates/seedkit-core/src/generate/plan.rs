@@ -576,10 +576,8 @@ mod tests {
         assert_eq!(result, vec!["users"]);
     }
 
-    // --- Dependency guard: FK to excluded parent falls back to SemanticProvider ---
-
     #[test]
-    fn test_fk_to_excluded_parent_uses_semantic_provider() {
+    fn test_unclassified_integer_fk_to_excluded_parent_uses_numeric_fallback() {
         let mut schema = build_chain_schema();
 
         // Give orders a user_id column so it can be classified
@@ -624,12 +622,10 @@ mod tests {
             .find(|c| c.column_name == "user_id")
             .unwrap();
 
-        // Should be SemanticProvider, NOT ForeignKeyReference (users is not in the plan)
-        assert!(
-            matches!(user_id_plan.strategy, GenerationStrategy::SemanticProvider),
-            "Expected SemanticProvider for FK to excluded parent, got {:?}",
-            user_id_plan.strategy
-        );
+        assert!(matches!(
+            user_id_plan.strategy,
+            GenerationStrategy::NumericFallback(NumericFallback::Integer { .. })
+        ));
     }
 
     #[test]
