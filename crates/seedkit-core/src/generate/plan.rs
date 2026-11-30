@@ -2,6 +2,7 @@ use std::collections::{BTreeMap, HashMap};
 
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
+use crate::generate::numeric::NumericFallback;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
 use crate::schema::types::{DatabaseSchema, ParsedCheck};
@@ -72,6 +73,8 @@ pub enum GenerationStrategy {
     },
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
+    /// Generate an unclassified numeric column within its storage type.
+    NumericFallback(NumericFallback),
     /// Pick from a fixed list of enum values.
     EnumValue { values: Vec<String> },
     /// Generate as part of a correlation group — handled by the group.
@@ -298,6 +301,16 @@ impl GenerationPlan {
                     GenerationStrategy::Correlated { group_index }
                 } else {
                     GenerationStrategy::SemanticProvider
+                };
+
+                let strategy = if semantic_type == SemanticType::Unknown
+                    && matches!(strategy, GenerationStrategy::SemanticProvider)
+                {
+                    NumericFallback::for_column(column)
+                        .map(GenerationStrategy::NumericFallback)
+                        .unwrap_or(strategy)
+                } else {
+                    strategy
                 };
 
                 // Collect applicable check constraints
@@ -578,10 +591,8 @@ mod tests {
         assert_eq!(result, vec!["users"]);
     }
 
-    // --- Dependency guard: FK to excluded parent falls back to SemanticProvider ---
-
     #[test]
-    fn test_fk_to_excluded_parent_uses_semantic_provider() {
+    fn test_unclassified_integer_fk_to_excluded_parent_uses_numeric_fallback() {
         let mut schema = build_chain_schema();
 
         // Give orders a user_id column so it can be classified
@@ -626,12 +637,10 @@ mod tests {
             .find(|c| c.column_name == "user_id")
             .unwrap();
 
-        // Should be SemanticProvider, NOT ForeignKeyReference (users is not in the plan)
-        assert!(
-            matches!(user_id_plan.strategy, GenerationStrategy::SemanticProvider),
-            "Expected SemanticProvider for FK to excluded parent, got {:?}",
-            user_id_plan.strategy
-        );
+        assert!(matches!(
+            user_id_plan.strategy,
+            GenerationStrategy::NumericFallback(NumericFallback::Integer { .. })
+        ));
     }
 
     #[test]
