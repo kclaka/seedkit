@@ -92,7 +92,7 @@ pub async fn insert_direct_with_offset(
             .tables
             .get(name)
             .ok_or_else(|| SeedKitError::Other(format!("Missing schema for {name}")))?;
-        let quoted_table = quote_identifier(name, db_type);
+        let quoted_table = schema.quoted_table(name);
         let columns: Vec<_> = first.keys().collect();
         let col_list = columns
             .iter()
@@ -352,7 +352,7 @@ fn build_deferred_update(
     }
     Ok(format!(
         "UPDATE {} SET {} = {} WHERE {}",
-        quote_identifier(&table.name, db_type),
+        schema.quoted_table(&table.name),
         quote_identifier(&update.column_name, db_type),
         value.to_sql_literal(db_type),
         predicates.join(" AND ")
@@ -361,15 +361,7 @@ fn build_deferred_update(
 
 /// Quote a SQL identifier based on database type.
 fn quote_identifier(name: &str, db_type: &DatabaseType) -> String {
-    let quote = if *db_type == DatabaseType::MySQL {
-        '`'
-    } else {
-        '"'
-    };
-    format!(
-        "{quote}{}{quote}",
-        name.replace(quote, &format!("{quote}{quote}"))
-    )
+    db_type.quote_identifier(name)
 }
 
 /// Truncate a SQL string for error messages.
