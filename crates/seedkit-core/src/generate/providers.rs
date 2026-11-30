@@ -9,7 +9,7 @@ use fake::faker::name::en::*;
 use fake::faker::phone_number::en::*;
 use fake::Fake;
 use rand::Rng;
-use uuid::Uuid;
+use uuid::Builder;
 
 use crate::classify::semantic::SemanticType;
 use crate::generate::value::Value;
@@ -267,7 +267,7 @@ pub fn generate_value(
         }
 
         // === Identifiers ===
-        SemanticType::Uuid => Value::Uuid(Uuid::new_v4()),
+        SemanticType::Uuid => Value::Uuid(Builder::from_random_bytes(rng.random()).into_uuid()),
         SemanticType::AutoIncrement => Value::Int(row_index as i64 + 1),
         SemanticType::ExternalId => owned(format!("ext_{}", generate_random_alphanumeric(rng, 12))),
         SemanticType::Sku => owned(format!("SKU-{:06}", row_index + 1)),
@@ -489,7 +489,11 @@ mod tests {
     fn test_generate_uuid() {
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
         let value = generate_value(SemanticType::Uuid, &mut rng, 0, &[], test_base_time());
-        assert!(matches!(value, Value::Uuid(_)));
+        let Value::Uuid(id) = value else {
+            panic!("Expected UUID")
+        };
+        assert_eq!(id.get_version_num(), 4);
+        assert_eq!(id.get_variant(), uuid::Variant::RFC4122);
     }
 
     #[test]
