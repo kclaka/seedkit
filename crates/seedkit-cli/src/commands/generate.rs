@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 use std::fs::File;
-use std::io::BufWriter;
+use std::io::{BufWriter, Write};
 use std::path::Path;
 
 use anyhow::{bail, Context, Result};
@@ -287,21 +287,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                     .with_context(|| format!("Failed to create output file: {}", path))?;
                 let mut writer = BufWriter::new(file);
 
-                match args.output_format() {
-                    OutputFormat::Sql => {
-                        if args.copy && matches!(schema.database_type, DatabaseType::PostgreSQL) {
-                            output::sql::write_postgres_copy(&mut writer, &data, &schema)?;
-                        } else {
-                            output::sql::write_sql(&mut writer, &data, &schema)?;
-                        }
-                    }
-                    OutputFormat::Json => {
-                        output::json::write_json(&mut writer, &data)?;
-                    }
-                    OutputFormat::Csv => {
-                        output::csv::write_csv(&mut writer, &data)?;
-                    }
-                }
+                write_output(&mut writer, args, &data, &schema)?;
 
                 pb4.finish_with_message(format!("Writing to {}... ✓", path));
                 eprintln!(
@@ -317,17 +303,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 let stdout = std::io::stdout();
                 let mut writer = BufWriter::new(stdout.lock());
 
-                match args.output_format() {
-                    OutputFormat::Sql => {
-                        output::sql::write_sql(&mut writer, &data, &schema)?;
-                    }
-                    OutputFormat::Json => {
-                        output::json::write_json(&mut writer, &data)?;
-                    }
-                    OutputFormat::Csv => {
-                        output::csv::write_csv(&mut writer, &data)?;
-                    }
-                }
+                write_output(&mut writer, args, &data, &schema)?;
 
                 pb4.finish_with_message("Writing to stdout... ✓");
             }
@@ -443,4 +419,50 @@ fn restore_ai_from_lock(
     }
 
     (merged, lock_file.config.ai_classifications.clone())
+}
+
+fn write_output<W: Write>(
+    writer: &mut W,
+    args: &GenerateArgs,
+    data: &engine::GeneratedData,
+    schema: &DatabaseSchema,
+) -> seedkit_core::error::Result<()> {
+    match args.output_format() {
+        OutputFormat::Sql if args.copy && schema.database_type == DatabaseType::PostgreSQL => {
+            output::sql::write_postgres_copy(writer, data, schema)
+        }
+        OutputFormat::Sql => output::sql::write_sql(writer, data, schema),
+        OutputFormat::Json => output::json::write_json(writer, data),
+        OutputFormat::Csv => output::csv::write_csv(writer, data),
+    }
+}
+
+#[cfg(test)]
+mod output_tests {
+    use super::*;
+    use clap::Parser;
+    use seedkit_core::generate::value::Value;
+
+    #[test]
+    fn copy_to_stdout_emits_default_inserts_and_copy_blocks() {
+        let args = GenerateArgs::parse_from(["seedkit", "--copy"]);
+        let data = engine::GeneratedData {
+            tables: [
+                ("roles".into(), vec![Default::default()]),
+                (
+                    "members".into(),
+                    vec![[("role_id".into(), Value::Int(1))].into_iter().collect()],
+                ),
+            ]
+            .into_iter()
+            .collect(),
+            deferred_updates: vec![],
+        };
+        let schema = DatabaseSchema::new(DatabaseType::PostgreSQL, "test".into());
+        let mut output = Vec::new();
+        write_output(&mut output, &args, &data, &schema).unwrap();
+        let sql = String::from_utf8(output).unwrap();
+        assert!(sql.contains("INSERT INTO \"roles\" DEFAULT VALUES;"));
+        assert!(sql.contains("COPY \"members\" (\"role_id\") FROM stdin;"));
+    }
 }
