@@ -100,7 +100,7 @@ mod tests {
     fn make_lock() -> LockFile {
         let bt = chrono::NaiveDateTime::new(
             chrono::NaiveDate::from_ymd_opt(2025, 6, 15).unwrap(),
-            chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap(),
+            chrono::NaiveTime::from_hms_nano_opt(12, 0, 0, 123_456_789).unwrap(),
         );
         LockFile::new(
             "abc123".to_string(),
@@ -135,10 +135,16 @@ mod tests {
 
     #[test]
     fn test_base_time_round_trip() {
-        let lock = make_lock();
-        let parsed = lock.parse_base_time().unwrap();
-        assert_eq!(parsed.format("%Y-%m-%d").to_string(), "2025-06-15");
-        assert_eq!(parsed.format("%H:%M:%S").to_string(), "12:00:00");
+        let mut lock = make_lock();
+        assert_eq!(
+            lock.parse_base_time().unwrap().to_string(),
+            "2025-06-15 12:00:00.123456789"
+        );
+        lock.base_time = "2025-06-15T12:00:00".to_string();
+        assert_eq!(
+            lock.parse_base_time().unwrap().to_string(),
+            "2025-06-15 12:00:00"
+        );
     }
 
     #[test]

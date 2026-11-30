@@ -9,6 +9,7 @@ use indicatif::{ProgressBar, ProgressStyle};
 use seedkit_core::check::compute_schema_hash;
 use seedkit_core::classify::rules::classify_schema;
 use seedkit_core::classify::semantic::SemanticType;
+use seedkit_core::config::ColumnConfig;
 use seedkit_core::generate::engine;
 use seedkit_core::generate::plan::{filter_insertion_order, GenerationPlan};
 use seedkit_core::graph::cycle::break_cycles;
@@ -93,13 +94,13 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         if current_hash != lf.schema_hash && !args.force {
             bail!(
                 "Schema has changed since {} was created.\n\
-                 Lock hash: {}\n\
-                 Current:   {}\n\
+                 Lock hash: {:.16}\n\
+                 Current:   {:.16}\n\
                  \n\
                  Run with --force to regenerate, or delete {} and run fresh.",
                 lock::LOCK_FILE_NAME,
-                &lf.schema_hash[..16],
-                &current_hash[..16],
+                lf.schema_hash,
+                current_hash,
                 lock::LOCK_FILE_NAME,
             );
         }
@@ -148,8 +149,10 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     // Build generation plan — use lock file values when restoring
     let (seed, row_count, table_row_overrides, base_time) = if let Some(ref lf) = restored_lock {
         let overrides = lf.config.table_row_overrides.clone();
-        let bt = lf.parse_base_time();
-        (lf.seed, lf.config.default_row_count, overrides, bt)
+        let bt = lf
+            .parse_base_time()
+            .context("Invalid base_time in seedkit.lock")?;
+        (lf.seed, lf.config.default_row_count, overrides, Some(bt))
     } else {
         let seed = args.seed.unwrap_or_else(|| {
             // Check seedkit.toml for a fixed seed
@@ -201,10 +204,19 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     let filtered_order =
         filter_insertion_order(&insertion_order.tables, &schema, &include, &exclude);
 
-    let column_overrides = config
-        .as_ref()
-        .map(|c| c.columns.clone())
-        .unwrap_or_default();
+    let column_overrides = match &restored_lock {
+        Some(lf) => lf
+            .config
+            .column_overrides
+            .iter()
+            .flatten()
+            .map(|(name, saved)| (name.clone(), ColumnConfig::from(saved)))
+            .collect(),
+        None => config
+            .as_ref()
+            .map(|c| c.columns.clone())
+            .unwrap_or_default(),
+    };
 
     // Load distribution profiles if --subset is specified
     let dist_profiles = if let Some(ref subset_path) = args.subset {
@@ -360,10 +372,13 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         LockConfig {
             default_row_count: row_count,
             table_row_overrides,
-            ai_enabled: args.ai,
-            include_tables: args.include.clone(),
-            exclude_tables: args.exclude.clone(),
-            ai_classifications: ai_cache.clone(),
+            ai_enabled: args.ai
+                || restored_lock
+                    .as_ref()
+                    .is_some_and(|lf| lf.config.ai_enabled),
+            include_tables: include,
+            exclude_tables: exclude,
+            ai_classifications: ai_cache,
             column_overrides: if column_overrides.is_empty() {
                 None
             } else {

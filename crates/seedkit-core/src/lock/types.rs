@@ -3,6 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::classify::semantic::SemanticType;
+use crate::config::ColumnConfig;
 use crate::schema::types::DatabaseSchema;
 
 /// The seedkit.lock file structure for deterministic reproducibility.
@@ -94,6 +95,16 @@ pub struct ColumnOverrideLock {
     pub weights: Option<Vec<f64>>,
 }
 
+impl From<&ColumnOverrideLock> for ColumnConfig {
+    fn from(saved: &ColumnOverrideLock) -> Self {
+        Self {
+            values: saved.values.clone(),
+            weights: saved.weights.clone(),
+            custom: None,
+        }
+    }
+}
+
 impl LockFile {
     pub fn new(
         schema_hash: String,
@@ -108,13 +119,13 @@ impl LockFile {
             seedkit_version: env!("CARGO_PKG_VERSION").to_string(),
             config,
             schema_snapshot: schema,
-            base_time: base_time.format("%Y-%m-%dT%H:%M:%S").to_string(),
+            base_time: base_time.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         }
     }
 
     /// Parse the stored base_time back to NaiveDateTime.
     pub fn parse_base_time(&self) -> Option<chrono::NaiveDateTime> {
-        chrono::NaiveDateTime::parse_from_str(&self.base_time, "%Y-%m-%dT%H:%M:%S").ok()
+        chrono::NaiveDateTime::parse_from_str(&self.base_time, "%Y-%m-%dT%H:%M:%S%.f").ok()
     }
 }
