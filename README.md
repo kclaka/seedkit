@@ -217,6 +217,8 @@ seedkit graph --db postgres://localhost/myapp --format mermaid > schema.mmd
 seedkit graph --db postgres://localhost/myapp --format dot | dot -Tpng > schema.png
 ```
 
+All six PostgreSQL commands accept `--schema`. Set `schema = "tenant_a"` under `[database]` in `seedkit.toml` to use it by default. The flag takes precedence over the config file. The default schema is `public`.
+
 ## Configuration
 
 Create a `seedkit.toml` in your project root:

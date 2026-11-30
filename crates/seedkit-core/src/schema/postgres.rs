@@ -37,7 +37,9 @@ impl PostgresIntrospector {
         let mut tables = IndexMap::new();
         for row in rows {
             let name: String = row.get("table_name");
-            tables.insert(name.clone(), Table::new(name));
+            let mut table = Table::new(name.clone());
+            table.schema_name = Some(self.schema_name.clone());
+            tables.insert(name, table);
         }
         Ok(tables)
     }
@@ -133,6 +135,7 @@ impl PostgresIntrospector {
             JOIN information_schema.key_column_usage kcu
                 ON tc.constraint_name = kcu.constraint_name
                 AND tc.table_schema = kcu.table_schema
+                AND tc.table_name = kcu.table_name
             WHERE tc.table_schema = $1
                 AND tc.constraint_type = 'PRIMARY KEY'
             ORDER BY tc.table_name, kcu.ordinal_position
@@ -184,6 +187,7 @@ impl PostgresIntrospector {
             JOIN information_schema.key_column_usage kcu
                 ON tc.constraint_name = kcu.constraint_name
                 AND tc.table_schema = kcu.table_schema
+                AND tc.table_name = kcu.table_name
             JOIN information_schema.constraint_column_usage ccu
                 ON tc.constraint_name = ccu.constraint_name
                 AND tc.table_schema = ccu.table_schema
@@ -253,6 +257,7 @@ impl PostgresIntrospector {
             JOIN information_schema.key_column_usage kcu
                 ON tc.constraint_name = kcu.constraint_name
                 AND tc.table_schema = kcu.table_schema
+                AND tc.table_name = kcu.table_name
             WHERE tc.table_schema = $1
                 AND tc.constraint_type = 'UNIQUE'
             ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
@@ -372,6 +377,19 @@ impl PostgresIntrospector {
 
 impl SchemaIntrospector for PostgresIntrospector {
     async fn introspect(&self) -> Result<DatabaseSchema> {
+        let accessible: bool = sqlx::query_scalar(
+            "SELECT EXISTS (SELECT FROM pg_catalog.pg_namespace WHERE nspname = $1 AND has_schema_privilege(oid, 'USAGE'))",
+        ).bind(&self.schema_name).fetch_one(&self.pool).await.map_err(|source| SeedKitError::Introspection {
+            query: "select PostgreSQL schema".into(), source,
+        })?;
+        if !accessible {
+            return Err(SeedKitError::Config {
+                message: format!(
+                    "PostgreSQL schema {:?} does not exist or is inaccessible",
+                    self.schema_name
+                ),
+            });
+        }
         let mut schema = DatabaseSchema::new(DatabaseType::PostgreSQL, "postgres".to_string());
 
         schema.tables = self.introspect_tables().await?;
