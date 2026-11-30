@@ -29,8 +29,8 @@ pub struct GenerationPlan {
     /// have a known starting value, set this to that value so FK references
     /// match the real database-assigned IDs.
     ///
-    /// For truly safe seeding into non-empty databases, prefer the
-    /// `INSERT ... RETURNING id` pipeline in direct.rs instead.
+    /// Direct insertion expects the default offset for deferred updates to
+    /// rows with database-assigned keys.
     pub sequence_offset: u64,
 }
 

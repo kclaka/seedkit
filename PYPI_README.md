@@ -22,8 +22,8 @@ pipx install seedkit
 # Generate 1000 rows per table as SQL
 seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 
-# Insert directly into database
-seedkit generate --db postgres://localhost/myapp --rows 1000
+# Insert into a fresh seed database
+seedkit generate --db postgres://localhost/myapp --rows 1000 --output direct
 
 # JSON or CSV output
 seedkit generate --db postgres://localhost/myapp --rows 100 --output data.json

@@ -58,6 +58,13 @@ pub enum SeedKitError {
         source: sqlx::Error,
     },
 
+    #[error("Cannot apply deferred update to {table} row {row_index}: {message}")]
+    DeferredUpdateTarget {
+        table: String,
+        row_index: usize,
+        message: String,
+    },
+
     #[error("Foreign key resolution failed: {source_table}.{source_column} references {target_table}.{target_column}, but target table has no generated rows")]
     ForeignKeyResolution {
         source_table: String,
