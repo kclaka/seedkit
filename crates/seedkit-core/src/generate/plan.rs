@@ -141,19 +141,17 @@ impl GenerationPlan {
             .unwrap_or(&[])
             .iter()
             .flat_map(|p| {
-                p.column_distributions
-                    .iter()
-                    .filter_map(move |(_col, dist)| {
-                        if let ColumnDistribution::Ratio {
-                            related_table,
-                            ratio,
-                        } = dist
-                        {
-                            Some(((p.table_name.as_str(), related_table.as_str()), *ratio))
-                        } else {
-                            None
-                        }
-                    })
+                p.column_distributions.values().filter_map(move |dist| {
+                    if let ColumnDistribution::Ratio {
+                        related_table,
+                        ratio,
+                    } = dist
+                    {
+                        Some(((p.table_name.as_str(), related_table.as_str()), *ratio))
+                    } else {
+                        None
+                    }
+                })
             })
             .collect();
 

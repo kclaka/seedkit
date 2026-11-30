@@ -38,11 +38,19 @@ pub fn break_cycles(
         }
     }
 
-    // Also handle self-referencing FKs (single-node SCCs where node has edge to itself)
-    let self_refs = find_self_references(graph);
-    for (edge_idx, deferred_edge) in self_refs {
-        deferred.push(deferred_edge);
-        graph.graph.remove_edge(edge_idx);
+    // Removing an edge can move the last edge into its slot. Look up each
+    // self-reference on the current graph so subsequent removals use valid IDs.
+    for node in graph.graph.node_indices() {
+        while let Some(edge) = graph.graph.find_edge(node, node) {
+            let info = graph.graph.remove_edge(edge).expect("edge was just found");
+            let table_name = graph.table_name(node);
+            deferred.push(DeferredEdge {
+                source_table: table_name.to_owned(),
+                source_columns: info.source_columns,
+                target_table: table_name.to_owned(),
+                target_columns: info.referenced_columns,
+            });
+        }
     }
 
     Ok(deferred)
@@ -140,31 +148,6 @@ fn find_best_edge_to_break(
             target_columns: info.referenced_columns.clone(),
         },
     )))
-}
-
-fn find_self_references(graph: &DependencyGraph) -> Vec<(EdgeIndex, DeferredEdge)> {
-    use petgraph::visit::EdgeRef;
-
-    let mut self_refs = Vec::new();
-
-    for node in graph.graph.node_indices() {
-        let table_name = graph.table_name(node).to_string();
-        for edge in graph.graph.edges(node) {
-            if edge.target() == node {
-                self_refs.push((
-                    edge.id(),
-                    DeferredEdge {
-                        source_table: table_name.clone(),
-                        source_columns: edge.weight().source_columns.clone(),
-                        target_table: table_name.clone(),
-                        target_columns: edge.weight().referenced_columns.clone(),
-                    },
-                ));
-            }
-        }
-    }
-
-    self_refs
 }
 
 #[cfg(test)]
