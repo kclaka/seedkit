@@ -41,11 +41,8 @@ const PROGRESS_BATCH_SIZE: usize = 100;
 ///
 /// **Clean-slate assumption:** For auto-increment primary keys, SeedKit
 /// synthesizes sequential IDs starting from `sequence_offset + 1`. This
-/// assumes tables are empty (or truncated) before insertion. If seeding into
-/// a database with existing rows, either:
-/// - Use `--truncate` to reset tables and sequences before inserting, or
-/// - Use `direct.rs` with `INSERT ... RETURNING id` to capture real
-///   database-assigned IDs (Phase 2 RETURNING pipeline).
+/// assumes the database will allocate the same IDs in row order. The CLI
+/// uses a zero offset and expects a fresh database with sequences starting at 1.
 ///
 /// The `sequence_offset` in `GenerationPlan` allows callers to shift the
 /// synthesized IDs (e.g., if the sequence starts at 5001 instead of 1).

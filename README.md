@@ -59,7 +59,7 @@ cargo install --path crates/seedkit-cli
 seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 
 # Insert directly into database
-seedkit generate --db postgres://localhost/myapp --rows 1000
+seedkit generate --db postgres://localhost/myapp --rows 1000 --output direct
 
 # Use .env or seedkit.toml for connection -- no --db needed
 seedkit generate --rows 500 --output seed.sql
@@ -125,7 +125,7 @@ Generate seed data for your database.
 seedkit generate --db postgres://localhost/myapp --rows 500 --output seed.sql
 
 # Direct insert into database
-seedkit generate --db postgres://localhost/myapp --rows 1000
+seedkit generate --db postgres://localhost/myapp --rows 1000 --output direct
 
 # JSON or CSV
 seedkit generate --rows 100 --output data.json
@@ -155,6 +155,8 @@ seedkit generate --rows 100 --ai --model claude-opus-4-20250514 --output seed.sq
 # Production-like with sampled distributions
 seedkit generate --rows 1000 --subset seedkit.distributions.json
 ```
+
+With no output path, `generate` writes SQL to stdout. For schemas with foreign keys to auto-incrementing IDs, use a fresh seed database whose sequences start at 1. SeedKit plans those references before insertion. During direct insertion, it verifies database-assigned keys used to locate rows for deferred updates. A mismatch rolls back the inserted rows.
 
 ### `seedkit sample`
 
