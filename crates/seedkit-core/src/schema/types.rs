@@ -21,6 +21,21 @@ impl DatabaseSchema {
         }
     }
 
+    /// SQL table reference with separately quoted schema and table identifiers.
+    pub fn quoted_table(&self, name: &str) -> String {
+        let table = self.database_type.quote_identifier(name);
+        if self.database_type == DatabaseType::PostgreSQL {
+            if let Some(namespace) = self.tables.get(name).and_then(|t| t.schema_name.as_deref()) {
+                return format!(
+                    "{}.{}",
+                    self.database_type.quote_identifier(namespace),
+                    table
+                );
+            }
+        }
+        table
+    }
+
     pub fn table_count(&self) -> usize {
         self.tables.len()
     }
@@ -39,6 +54,16 @@ pub enum DatabaseType {
     PostgreSQL,
     MySQL,
     SQLite,
+}
+
+impl DatabaseType {
+    pub fn quote_identifier(self, name: &str) -> String {
+        let quote = if self == Self::MySQL { '`' } else { '"' };
+        format!(
+            "{quote}{}{quote}",
+            name.replace(quote, &format!("{quote}{quote}"))
+        )
+    }
 }
 
 impl fmt::Display for DatabaseType {

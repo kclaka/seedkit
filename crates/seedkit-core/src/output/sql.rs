@@ -82,7 +82,7 @@ pub fn write_sql<W: Write>(
             writeln!(
                 writer,
                 "INSERT INTO {} ({}) VALUES",
-                quote_identifier(table_name, db_type),
+                schema.quoted_table(table_name),
                 quoted_columns.join(", ")
             )
             .map_err(|e| SeedKitError::Output {
@@ -191,7 +191,7 @@ pub fn write_postgres_copy<W: Write>(
         writeln!(
             writer,
             "COPY {} ({}) FROM stdin;",
-            quote_identifier(table_name, db_type),
+            schema.quoted_table(table_name),
             quoted_columns.join(", ")
         )
         .map_err(|e| SeedKitError::Output {
@@ -293,7 +293,7 @@ fn build_deferred_update_sql(
 
     Some(format!(
         "UPDATE {} SET {} = {} WHERE {}",
-        quote_identifier(&update.table_name, db_type),
+        schema.quoted_table(&update.table_name),
         quote_identifier(&update.column_name, db_type),
         update.value.to_sql_literal(db_type),
         where_parts.join(" AND "),
@@ -302,10 +302,7 @@ fn build_deferred_update_sql(
 
 /// Quote a SQL identifier based on database type.
 fn quote_identifier(name: &str, db_type: &DatabaseType) -> String {
-    match db_type {
-        DatabaseType::MySQL => format!("`{}`", name),
-        _ => format!("\"{}\"", name),
-    }
+    db_type.quote_identifier(name)
 }
 
 #[cfg(test)]

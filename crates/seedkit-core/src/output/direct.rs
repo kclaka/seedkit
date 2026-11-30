@@ -103,7 +103,7 @@ async fn insert_postgres(
         }
 
         let columns: Vec<&String> = rows[0].keys().collect();
-        let quoted_table = quote_identifier(table_name, db_type);
+        let quoted_table = schema.quoted_table(table_name);
         let quoted_columns: Vec<String> = columns
             .iter()
             .map(|c| quote_identifier(c, db_type))
@@ -139,16 +139,20 @@ async fn insert_postgres(
                             let pk_quoted = quote_identifier(&pk.columns[0], db_type);
                             let sync_sql = format!(
                                 "SELECT setval(\
-                                    pg_get_serial_sequence('{}', '{}'), \
+                                    pg_get_serial_sequence($1, $2), \
                                     coalesce(max({}), 1), \
                                     max({}) IS NOT null\
                                 ) FROM {}",
-                                table_name, pk.columns[0], pk_quoted, pk_quoted, quoted_table,
+                                pk_quoted, pk_quoted, quoted_table,
                             );
                             // Best-effort: don't fail the entire insert if
                             // sequence sync fails (e.g., table uses IDENTITY
                             // instead of SERIAL and has no owned sequence).
-                            let _ = sqlx::query(&sync_sql).execute(&mut *tx).await;
+                            let _ = sqlx::query(&sync_sql)
+                                .bind(&quoted_table)
+                                .bind(&pk.columns[0])
+                                .execute(&mut *tx)
+                                .await;
                         }
                     }
                 }
@@ -443,7 +447,7 @@ fn build_deferred_update(
 
     Some(format!(
         "UPDATE {} SET {} = {} WHERE {}",
-        quote_identifier(&update.table_name, db_type),
+        schema.quoted_table(&update.table_name),
         quote_identifier(&update.column_name, db_type),
         update.value.to_sql_literal(db_type),
         where_parts.join(" AND "),
@@ -536,10 +540,7 @@ async fn execute_deferred_updates_sqlite(
 
 /// Quote a SQL identifier based on database type.
 fn quote_identifier(name: &str, db_type: &DatabaseType) -> String {
-    match db_type {
-        DatabaseType::MySQL => format!("`{}`", name),
-        _ => format!("\"{}\"", name),
-    }
+    db_type.quote_identifier(name)
 }
 
 /// Truncate a SQL string for error messages.
