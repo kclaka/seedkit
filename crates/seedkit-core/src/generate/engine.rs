@@ -284,6 +284,25 @@ fn generate_row_candidate(
             }
         }
 
+        let provider_value = |rng: &mut StdRng, index| {
+            if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
+                kind.sample(rng, &col_plan.check_constraints)
+                    .ok_or_else(|| SeedKitError::Config {
+                        message: format!(
+                            "No representable numeric value for {}.{} within its checks",
+                            table_plan.table_name, col_plan.column_name
+                        ),
+                    })
+            } else {
+                Ok(generate_value(
+                    col_plan.semantic_type,
+                    rng,
+                    index,
+                    &col_plan.check_constraints,
+                    base_time,
+                ))
+            }
+        };
         let value = match &col_plan.strategy {
             GenerationStrategy::AutoIncrement => {
                 // Skip — database handles this
@@ -339,13 +358,9 @@ fn generate_row_candidate(
                         )
                     })
             }
-            GenerationStrategy::SemanticProvider => generate_value(
-                col_plan.semantic_type,
-                rng,
-                row_index,
-                &col_plan.check_constraints,
-                base_time,
-            ),
+            GenerationStrategy::SemanticProvider | GenerationStrategy::NumericFallback(_) => {
+                provider_value(rng, row_index)?
+            }
             GenerationStrategy::Custom { ref provider_path } => {
                 return Err(SeedKitError::Config {
                     message: format!(
@@ -404,13 +419,7 @@ fn generate_row_candidate(
                             max_retries: unique_tracker.max_retries,
                         });
                     }
-                    final_value = generate_value(
-                        col_plan.semantic_type,
-                        rng,
-                        row_index + col_attempts,
-                        &col_plan.check_constraints,
-                        base_time,
-                    );
+                    final_value = provider_value(rng, row_index + col_attempts)?;
                 }
                 row.insert(col_plan.column_name.clone(), final_value);
                 continue;
