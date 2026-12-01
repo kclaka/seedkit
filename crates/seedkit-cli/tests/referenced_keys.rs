@@ -52,3 +52,45 @@ async fn unique_and_composite_references_work_for_appends_and_sql_exports() {
         assert_eq!(valid, 12);
     }
 }
+
+#[tokio::test]
+async fn unique_composite_child_keys_can_use_the_entire_parent_pool() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(dir.path().join("db"))
+                .foreign_keys(true)
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    sqlx::raw_sql("CREATE TABLE projects(slug TEXT NOT NULL, code TEXT NOT NULL, UNIQUE(slug,code));
+        CREATE TABLE details(slug TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY(code,slug), FOREIGN KEY(slug,code) REFERENCES projects(slug,code));").execute(&pool).await.unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir.path())
+        .args([
+            "generate",
+            "--db",
+            "sqlite://db",
+            "--rows",
+            "128",
+            "--seed",
+            "42",
+            "--output",
+            "direct",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let joined: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM details JOIN projects USING(slug,code)")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(joined, 128);
+}
