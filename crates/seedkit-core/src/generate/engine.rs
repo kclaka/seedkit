@@ -319,6 +319,19 @@ fn generate_row_candidate(
         }
 
         let provider_value = |rng: &mut StdRng, index| {
+            if let Some(allowed) = &col_plan.allowed_values {
+                use rand::prelude::IndexedRandom;
+                return allowed
+                    .choose(rng)
+                    .cloned()
+                    .or_else(|| col_plan.nullable.then_some(Value::Null))
+                    .ok_or_else(|| SeedKitError::Config {
+                        message: format!(
+                            "No value satisfies the CHECK lists for {}.{}",
+                            table_plan.table_name, col_plan.column_name
+                        ),
+                    });
+            }
             if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
                 kind.sample(rng, &col_plan.check_constraints)
                     .ok_or_else(|| SeedKitError::Config {
@@ -569,6 +582,18 @@ fn generate_row_candidate(
             }
         }
     }
+    for col in &table_plan.column_plans {
+        if let (Some(allowed), Some(value)) = (&col.allowed_values, row.get(&col.column_name)) {
+            if !value.is_null() && !allowed.contains(value) {
+                return Err(SeedKitError::Config {
+                    message: format!(
+                        "Value for {}.{} is outside its CHECK list on row {row_index}",
+                        table_plan.table_name, col.column_name
+                    ),
+                });
+            }
+        }
+    }
     Ok(row)
 }
 
@@ -687,6 +712,7 @@ mod tests {
                     strategy,
                     nullable: false,
                     null_probability: 0.0,
+                    allowed_values: None,
                     check_constraints: Vec::new(),
                 }],
                 correlation_groups: Vec::new(),

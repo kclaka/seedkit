@@ -182,7 +182,7 @@ Use `seedkit generate --subset seedkit.distributions.json` to generate data with
 
 ### `seedkit introspect`
 
-Analyze your database schema and show classification results.
+Analyze your database schema and show classification results. SeedKit recognizes single-column `CHECK (column IN (...))` lists of literal values, including PostgreSQL’s normalized `= ANY (ARRAY[...])` form. Generation chooses from the allowed values and reports a conflicting override before output.
 
 ```bash
 seedkit introspect --db postgres://localhost/myapp

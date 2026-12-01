@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
-use crate::schema::types::{DatabaseSchema, ParsedCheck};
+use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck};
 
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
@@ -55,6 +56,8 @@ pub struct ColumnGenerationPlan {
     pub nullable: bool,
     /// Probability of generating NULL (0.0 to 1.0), only if nullable.
     pub null_probability: f64,
+    /// Intersection of literal IN constraints, converted to the column type.
+    pub allowed_values: Option<Vec<Value>>,
     /// Check constraints that apply to this column.
     pub check_constraints: Vec<ParsedCheck>,
 }
@@ -347,7 +350,7 @@ impl GenerationPlan {
                     .iter()
                     .filter_map(|cc| {
                         cc.parsed.as_ref().and_then(|p| {
-                            if check_applies_to_column(p, col_name) {
+                            if check_applies_to_column(p, col_name, schema.database_type) {
                                 Some(p.clone())
                             } else {
                                 None
@@ -355,6 +358,18 @@ impl GenerationPlan {
                         })
                     })
                     .collect();
+
+                let allowed_values = allowed_values(column, &check_constraints);
+                let strategy = if allowed_values.is_some()
+                    && matches!(
+                        strategy,
+                        GenerationStrategy::Correlated { .. }
+                            | GenerationStrategy::EnumValue { .. }
+                    ) {
+                    GenerationStrategy::SemanticProvider
+                } else {
+                    strategy
+                };
 
                 let null_probability =
                     if column.nullable && !pk_columns.contains(&col_name.as_str()) {
@@ -373,6 +388,7 @@ impl GenerationPlan {
                     nullable: column.nullable,
                     null_probability,
                     check_constraints,
+                    allowed_values,
                 });
             }
 
@@ -451,14 +467,64 @@ pub fn filter_insertion_order(
         .collect()
 }
 
-fn check_applies_to_column(check: &ParsedCheck, column_name: &str) -> bool {
+fn allowed_values(column: &Column, checks: &[ParsedCheck]) -> Option<Vec<Value>> {
+    fn literal(data_type: &DataType, s: &str) -> Option<Value> {
+        match data_type {
+            DataType::SmallInt
+            | DataType::Integer
+            | DataType::BigInt
+            | DataType::Serial
+            | DataType::BigSerial => {
+                let integer = s
+                    .split_once('.')
+                    .filter(|(_, fraction)| fraction.bytes().all(|b| b == b'0'))
+                    .map_or(s, |(whole, _)| whole);
+                integer.parse().ok().map(Value::Int)
+            }
+            DataType::Numeric | DataType::Float | DataType::Double => {
+                s.parse().ok().map(Value::Float)
+            }
+            DataType::Boolean => match s.to_ascii_lowercase().as_str() {
+                "true" | "1" => Some(Value::Bool(true)),
+                "false" | "0" => Some(Value::Bool(false)),
+                _ => None,
+            },
+            _ => Some(Value::String(s.to_owned().into())),
+        }
+    }
+    let mut lists = checks.iter().filter_map(|check| match check {
+        ParsedCheck::InValues { values, .. } => Some(
+            values
+                .iter()
+                .filter(|v| {
+                    column
+                        .enum_values
+                        .as_ref()
+                        .is_none_or(|labels| labels.contains(v))
+                })
+                .filter_map(|s| literal(&column.data_type, s))
+                .collect::<Vec<_>>(),
+        ),
+        _ => None,
+    });
+    let mut allowed = lists.next()?;
+    for list in lists {
+        allowed.retain(|v| list.contains(v));
+    }
+    Some(allowed)
+}
+
+fn check_applies_to_column(check: &ParsedCheck, column_name: &str, db: DatabaseType) -> bool {
     match check {
         ParsedCheck::GreaterThanOrEqual { column, .. }
         | ParsedCheck::GreaterThan { column, .. }
         | ParsedCheck::LessThanOrEqual { column, .. }
         | ParsedCheck::LessThan { column, .. }
-        | ParsedCheck::MinLength { column, .. }
-        | ParsedCheck::InValues { column, .. } => column == column_name,
+        | ParsedCheck::MinLength { column, .. } => column == column_name,
+        ParsedCheck::InValues { column, .. } if db != DatabaseType::PostgreSQL => {
+            column.eq_ignore_ascii_case(column_name)
+        }
+        ParsedCheck::InValues { column, .. } => column == column_name,
         ParsedCheck::Between { column, .. } => column == column_name,
         ParsedCheck::ColumnLessThan { left, right } => left == column_name || right == column_name,
     }

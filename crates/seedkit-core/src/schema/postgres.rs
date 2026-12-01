@@ -302,14 +302,18 @@ impl PostgresIntrospector {
         tables: &mut IndexMap<String, Table>,
     ) -> Result<()> {
         let query = r#"
-            SELECT
+            SELECT DISTINCT
                 tc.table_name,
                 tc.constraint_name,
-                cc.check_clause
+                COALESCE(substring(pg_get_constraintdef(chk.oid) FROM 7), cc.check_clause) AS check_clause
             FROM information_schema.table_constraints tc
             JOIN information_schema.check_constraints cc
                 ON tc.constraint_name = cc.constraint_name
                 AND tc.constraint_schema = cc.constraint_schema
+            JOIN pg_namespace ns ON ns.nspname = tc.table_schema
+            JOIN pg_class tbl ON tbl.relnamespace = ns.oid AND tbl.relname = tc.table_name
+            LEFT JOIN pg_constraint chk ON chk.conrelid = tbl.oid
+                AND chk.contype = 'c' AND chk.conname = tc.constraint_name
             WHERE tc.table_schema = $1
                 AND tc.constraint_type = 'CHECK'
             ORDER BY tc.table_name
@@ -420,6 +424,10 @@ impl SchemaIntrospector for PostgresIntrospector {
 
 /// Parse simple CHECK constraint expressions into structured form.
 fn parse_check_constraint(expr: &str) -> Option<ParsedCheck> {
+    if let Some(check) = super::checks::parse_list(&sqlparser::dialect::PostgreSqlDialect {}, expr)
+    {
+        return Some(check);
+    }
     let expr = expr.trim();
     // Remove outer parens
     let expr = if expr.starts_with('(') && expr.ends_with(')') {
