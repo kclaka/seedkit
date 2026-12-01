@@ -23,13 +23,9 @@ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 
 ## Why SeedKit?
 
-Every backend developer needs test data, but the options are broken:
+SeedKit is useful when a developer, QA engineer, or CI job needs a repeatable dataset from an existing database schema. A native CLI handles introspection, generation, and export. Teams can share a TOML configuration and lock file across application languages.
 
-- **Faker/factory_bot** generate random gibberish with no schema awareness. Foreign keys break, unique constraints collide, and the data looks nothing like production.
-- **Copying production data** is a compliance nightmare. 93% of organizations aren't privacy-compliant in testing.
-- **Snaplet** (the best open-source option) shut down in July 2024.
-
-SeedKit fills this gap. One command, realistic data, zero PII.
+The community-maintained Snaplet Seed project provides a schema-aware TypeScript client for writing synthetic fixtures. [Community Seed](https://github.com/supabase-community/seed)
 
 ## Features
 
@@ -315,18 +311,16 @@ Benchmarked with [criterion](https://github.com/bheisler/criterion.rs) on Apple 
 
 ## Comparison
 
-| Feature | SeedKit | Faker/factory_bot | Snaplet |
-|---|---|---|---|
-| Schema-aware | Yes | No | Yes (shut down) |
-| Multi-database | PG + MySQL + SQLite | N/A | PG only |
-| FK resolution | Automatic | Manual | Automatic |
-| Circular FK handling | Tarjan SCC + deferral | N/A | Manual |
-| Deterministic | Seed + lock file | Seed only | No |
-| Custom values | TOML config | Code | Code |
-| Smart sampling | Production distributions | No | No |
-| LLM-enhanced | Optional --ai | No | No |
-| CI integration | `seedkit check` | N/A | No |
-| Privacy | Synthetic + PII masking | Synthetic | Copies prod |
+| Workflow | SeedKit | Community Seed (`@snaplet/seed`) |
+|---|---|---|
+| Define fixtures | Native CLI, TOML settings, and per-column value lists | Generated TypeScript client with model and field callbacks |
+| Connect to a database | PostgreSQL, MySQL, SQLite | PostgreSQL, SQLite, MySQL (documented as alpha), and Prisma adapters |
+| Describe relationships | Derive insertion order from foreign keys and resolve supported cycles | Nest records and connect rows through explicit pools |
+| Repeat a dataset | Seed and lock file with a schema snapshot and pinned time | Deterministic Copycat values and per-plan seeds |
+| Use in development and CI | Write SQL, JSON, or CSV, insert directly, and check for schema drift | Run fixture scripts through the client or preview SQL with dry-run mode |
+| Generate realistic values | Semantic providers, optional AI classification, and optional sampled distributions | Synthetic values, custom generators, and optional AI-generated text examples |
+
+For the community project’s supported behavior, see its [adapter reference](https://snaplet-seed.netlify.app/seed/reference/adapters), [client reference](https://snaplet-seed.netlify.app/seed/reference/client), and [project README](https://github.com/supabase-community/seed).
 
 ## Architecture
 
