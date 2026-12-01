@@ -28,6 +28,7 @@ pub(super) struct Prepared {
     pub schema: DatabaseSchema,
     db_url: String,
     lock_config: LockConfig,
+    scenario: Option<seedkit_core::generate::scenario::NamedScenario>,
 }
 
 pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
@@ -210,6 +211,21 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             .unwrap_or_default(),
     };
 
+    let scenario = if let Some(lf) = &restored_lock {
+        lf.scenario.clone()
+    } else if let Some(name) = &args.scenario {
+        let definition = config
+            .as_ref()
+            .and_then(|c| c.scenarios.get(name))
+            .with_context(|| format!("Unknown scenario '{name}' in seedkit.toml"))?;
+        Some(seedkit_core::generate::scenario::NamedScenario {
+            name: name.clone(),
+            definition: definition.clone(),
+        })
+    } else {
+        None
+    };
+
     // Load distribution profiles if --subset is specified
     let dist_profiles = if let Some(ref subset_path) = args.subset {
         let path = std::path::Path::new(subset_path);
@@ -225,7 +241,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         None
     };
 
-    let plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build(
         &schema,
         &classifications,
         &filtered_order,
@@ -238,6 +254,12 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         dist_profiles.as_deref(),
     );
 
+    if let Some(selected) = &scenario {
+        selected
+            .definition
+            .apply(&mut plan, &schema)
+            .with_context(|| format!("Invalid scenario '{}'", selected.name))?;
+    }
     let lock_config = LockConfig {
         default_row_count: row_count,
         table_row_overrides,
@@ -273,6 +295,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         schema,
         db_url,
         lock_config,
+        scenario,
     })
 }
 
@@ -282,6 +305,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         schema,
         db_url,
         lock_config,
+        scenario,
     } = prepare(&args.options).await?;
 
     // Phase 3: Generate data
@@ -380,13 +404,14 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
-    let lock_file = LockFile::new(
+    let mut lock_file = LockFile::new(
         compute_schema_hash(&schema),
         plan.seed,
         plan.base_time,
         lock_config,
         schema,
     );
+    lock_file.scenario = scenario;
     lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 

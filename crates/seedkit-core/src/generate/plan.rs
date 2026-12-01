@@ -10,6 +10,8 @@ use crate::schema::types::{DatabaseSchema, ParsedCheck};
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
 pub struct GenerationPlan {
+    /// Compiled scenario relationships keyed by child table.
+    pub scenario: BTreeMap<String, super::scenario::TableRules>,
     /// Tables in insertion order (respects FK dependencies).
     pub table_plans: Vec<TableGenerationPlan>,
     /// Deferred FK edges to resolve after all inserts.
@@ -71,6 +73,8 @@ pub enum GenerationStrategy {
         referenced_table: String,
         referenced_column: String,
     },
+    /// Per-row foreign keys bound from the selected scenario's generated parents.
+    ScenarioKeys(Vec<crate::generate::value::Value>),
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
     /// Generate an unclassified numeric column within its storage type.
@@ -357,6 +361,7 @@ impl GenerationPlan {
         }
 
         GenerationPlan {
+            scenario: BTreeMap::new(),
             table_plans,
             deferred_edges,
             seed,

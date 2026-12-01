@@ -55,6 +55,8 @@ pub struct SeedKitConfig {
     pub database: DatabaseConfig,
     /// Default generation settings.
     pub generate: GenerateConfig,
+    /// Named relational fixtures selected with --scenario.
+    pub scenarios: BTreeMap<String, crate::generate::scenario::Scenario>,
     /// Per-table overrides, keyed by table name.
     pub tables: BTreeMap<String, TableConfig>,
     /// Per-column overrides, keyed by "table.column".

@@ -247,6 +247,7 @@ fn bench_value_list_strategy(c: &mut Criterion) {
     schema.tables.insert("items".to_string(), table);
 
     let plan = GenerationPlan {
+        scenario: Default::default(),
         table_plans: vec![TableGenerationPlan {
             table_name: "items".to_string(),
             row_count: 10_000,
@@ -299,6 +300,7 @@ fn bench_distribution_strategy(c: &mut Criterion) {
     schema.tables.insert("items".to_string(), table);
 
     let plan = GenerationPlan {
+        scenario: Default::default(),
         table_plans: vec![TableGenerationPlan {
             table_name: "items".to_string(),
             row_count: 10_000,

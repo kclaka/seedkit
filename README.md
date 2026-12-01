@@ -219,6 +219,27 @@ seedkit graph --db postgres://localhost/myapp --format dot | dot -Tpng > schema.
 
 All six PostgreSQL commands accept `--schema`. Set `schema = "tenant_a"` under `[database]` in `seedkit.toml` to use it by default. The flag takes precedence over the config file. The default schema is `public`.
 
+### Named relational scenarios
+
+Select a fixture with `seedkit generate --scenario workspace` or inspect it with `seedkit preview --scenario workspace`. For example, this `seedkit.toml` creates two workspaces with three members and two projects each. Every project gets five tasks, all assigned to members of its own workspace.
+
+```toml
+[scenarios.workspace.rows]
+workspaces = 2
+
+[scenarios.workspace.per_parent]
+"members.workspace_id" = 3
+"projects.workspace_id" = 2
+"tasks.project_id" = 5
+
+[scenarios.workspace.scope."tasks.assignee_id"]
+via = "project_id"
+parent_scope = "workspace_id"  # on projects
+target_scope = "workspace_id"  # on members
+```
+
+Scenario counts take precedence over general row settings for the tables they size. Per-parent counts and scope paths use single-column foreign keys. Both scope columns must reference the same table and key. If a workspace needs an assignee and has no eligible member, generation stops before output. Lock replay restores the selected definition even if the configuration file changes.
+
 ## Configuration
 
 Create a `seedkit.toml` in your project root:
