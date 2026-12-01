@@ -175,28 +175,23 @@ impl PostgresIntrospector {
     async fn introspect_foreign_keys(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
         let query = r#"
             SELECT
-                tc.table_name,
-                tc.constraint_name,
-                kcu.column_name,
-                ccu.table_name AS referenced_table_name,
-                ccu.column_name AS referenced_column_name,
-                rc.delete_rule,
-                rc.update_rule,
-                tc.is_deferrable
-            FROM information_schema.table_constraints tc
-            JOIN information_schema.key_column_usage kcu
-                ON tc.constraint_name = kcu.constraint_name
-                AND tc.table_schema = kcu.table_schema
-                AND tc.table_name = kcu.table_name
-            JOIN information_schema.constraint_column_usage ccu
-                ON tc.constraint_name = ccu.constraint_name
-                AND tc.table_schema = ccu.table_schema
-            JOIN information_schema.referential_constraints rc
-                ON tc.constraint_name = rc.constraint_name
-                AND tc.table_schema = rc.constraint_schema
-            WHERE tc.table_schema = $1
-                AND tc.constraint_type = 'FOREIGN KEY'
-            ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+                child.relname::text AS table_name,
+                fk.conname::text AS constraint_name,
+                src_col.attname::text AS column_name,
+                parent.relname::text AS referenced_table_name,
+                dst_col.attname::text AS referenced_column_name,
+                fk.confdeltype::text AS delete_rule,
+                fk.confupdtype::text AS update_rule,
+                fk.condeferrable AS is_deferrable
+            FROM pg_constraint fk
+            JOIN pg_class child ON child.oid = fk.conrelid
+            JOIN pg_namespace ns ON ns.oid = child.relnamespace
+            JOIN pg_class parent ON parent.oid = fk.confrelid AND parent.relnamespace = ns.oid
+            CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) WITH ORDINALITY AS fields(src, dst, pos)
+            JOIN pg_attribute src_col ON src_col.attrelid = child.oid AND src_col.attnum = fields.src
+            JOIN pg_attribute dst_col ON dst_col.attrelid = parent.oid AND dst_col.attnum = fields.dst
+            WHERE fk.contype = 'f' AND ns.nspname = $1
+            ORDER BY child.relname, fk.conname, fields.pos
         "#;
 
         let rows = sqlx::query(query)
@@ -218,7 +213,7 @@ impl PostgresIntrospector {
             let ref_column: String = row.get("referenced_column_name");
             let delete_rule: String = row.get("delete_rule");
             let update_rule: String = row.get("update_rule");
-            let is_deferrable: String = row.get("is_deferrable");
+            let is_deferrable: bool = row.get("is_deferrable");
 
             let key = (table_name, constraint_name.clone());
             let entry = fk_map.entry(key).or_insert_with(|| ForeignKey {
@@ -228,7 +223,7 @@ impl PostgresIntrospector {
                 referenced_columns: Vec::new(),
                 on_delete: ForeignKeyAction::parse_action(&delete_rule),
                 on_update: ForeignKeyAction::parse_action(&update_rule),
-                is_deferrable: is_deferrable == "YES",
+                is_deferrable,
             });
             entry.source_columns.push(column_name);
             entry.referenced_columns.push(ref_column);
