@@ -5,7 +5,10 @@
 //! without copying actual data. The generation engine then uses these
 //! distributions to produce synthetic data that mirrors production patterns.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::error::{Result, SeedKitError};
 
@@ -27,17 +30,29 @@ pub fn save_profiles(profiles: &[stats::DistributionProfile], path: &Path) -> Re
     Ok(())
 }
 
+/// Identity of the distribution input recorded alongside the generation settings.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ProfileSource {
+    pub path: PathBuf,
+    pub sha256: String,
+}
+
 /// Load distribution profiles from a JSON file.
 pub fn load_profiles(path: &Path) -> Result<Vec<stats::DistributionProfile>> {
-    let contents = std::fs::read_to_string(path).map_err(|e| SeedKitError::Output {
+    load_profiles_with_hash(path).map(|(profiles, _)| profiles)
+}
+
+/// Hash and parse the same bytes so replay cannot fingerprint a different file revision.
+pub fn load_profiles_with_hash(path: &Path) -> Result<(Vec<stats::DistributionProfile>, String)> {
+    let contents = std::fs::read(path).map_err(|e| SeedKitError::Output {
         message: format!("Failed to read profiles from {}", path.display()),
         source: e,
     })?;
     let profiles: Vec<stats::DistributionProfile> =
-        serde_json::from_str(&contents).map_err(|e| SeedKitError::Config {
+        serde_json::from_slice(&contents).map_err(|e| SeedKitError::Config {
             message: format!("Failed to parse distribution profiles: {}", e),
         })?;
-    Ok(profiles)
+    Ok((profiles, format!("{:x}", Sha256::digest(&contents))))
 }
 
 #[cfg(test)]

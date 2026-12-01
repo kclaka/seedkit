@@ -242,19 +242,32 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         None
     };
 
-    // Load distribution profiles if --subset is specified
-    let dist_profiles = if let Some(ref subset_path) = args.subset {
-        let path = std::path::Path::new(subset_path);
-        let profiles = seedkit_core::sample::load_profiles(path)
-            .map_err(|e| anyhow::anyhow!("Failed to load distribution profiles: {}", e))?;
+    let locked_subset = restored_lock
+        .as_ref()
+        .and_then(|lf| lf.config.subset.as_ref());
+    let subset_path = args
+        .subset
+        .as_deref()
+        .map(Path::new)
+        .or_else(|| locked_subset.map(|source| source.path.as_path()));
+    let (dist_profiles, subset) = if let Some(path) = subset_path {
+        let (profiles, sha256) = seedkit_core::sample::load_profiles_with_hash(path)
+            .with_context(|| format!("Loading distribution profile {}", path.display()))?;
+        if locked_subset.is_some_and(|source| source.sha256 != sha256) {
+            bail!("Distribution profile {} differs from seedkit.lock. Restore the recorded file or generate a new lock with --subset.", path.display());
+        }
         eprintln!(
             "Loaded {} distribution profiles from {}",
             profiles.len(),
-            subset_path
+            path.display()
         );
-        Some(profiles)
+        let source = seedkit_core::sample::ProfileSource {
+            path: profile_lock_path(path)?,
+            sha256,
+        };
+        (Some(profiles), Some(source))
     } else {
-        None
+        (None, None)
     };
 
     let mut plan = GenerationPlan::build(
@@ -288,6 +301,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     }
 
     let lock_config = LockConfig {
+        subset,
         default_row_count: row_count,
         table_row_overrides,
         ai_enabled: use_ai
@@ -326,6 +340,22 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         lock_config,
         scenario,
     })
+}
+
+// The lock lives in the working directory. Keep relative inputs portable, including
+// an absolute input that shares an ancestor with the project directory.
+fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
+    if path.is_absolute() {
+        let dir = std::env::current_dir()?;
+        for (levels, ancestor) in dir.ancestors().enumerate() {
+            if let Ok(suffix) = path.strip_prefix(ancestor) {
+                let mut relative = std::path::PathBuf::new();
+                relative.extend(std::iter::repeat_n("..", levels));
+                return Ok(relative.join(suffix));
+            }
+        }
+    }
+    Ok(path.to_owned())
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {

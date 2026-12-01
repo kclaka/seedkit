@@ -107,6 +107,7 @@ mod tests {
             42,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 100,
                 table_row_overrides: BTreeMap::new(),
                 ai_enabled: false,
@@ -189,6 +190,7 @@ mod tests {
             99,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 200,
                 table_row_overrides: BTreeMap::new(),
                 ai_enabled: false,
@@ -230,6 +232,7 @@ mod tests {
             42,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 100,
                 table_row_overrides: overrides_a,
                 ai_enabled: false,
@@ -245,6 +248,7 @@ mod tests {
             42,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 100,
                 table_row_overrides: overrides_b,
                 ai_enabled: false,
@@ -298,6 +302,7 @@ mod tests {
             42,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 100,
                 table_row_overrides: BTreeMap::new(),
                 ai_enabled: true,
@@ -359,6 +364,7 @@ mod tests {
             42,
             bt,
             LockConfig {
+                subset: None,
                 default_row_count: 100,
                 table_row_overrides: BTreeMap::new(),
                 ai_enabled: false,
