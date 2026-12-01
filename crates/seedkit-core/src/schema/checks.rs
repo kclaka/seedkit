@@ -1,7 +1,7 @@
 use sqlparser::ast::{
     BinaryOperator, ColumnOption, Expr, InTarget, Statement, TableConstraint, UnaryOperator, Value,
 };
-use sqlparser::dialect::{Dialect, SQLiteDialect};
+use sqlparser::dialect::{Dialect, MySqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::Token;
 
@@ -69,13 +69,33 @@ fn membership(expr: &Expr) -> Option<ParsedCheck> {
     })
 }
 
-pub(super) fn parse_list(dialect: &dyn Dialect, clause: &str) -> Option<ParsedCheck> {
+fn parse_expression(dialect: &dyn Dialect, clause: &str) -> Option<Expr> {
     let mut parser = Parser::new(dialect).try_with_sql(clause).ok()?;
     let expr = parser.parse_expr().ok()?;
     if parser.peek_token().token != Token::EOF {
         return None;
     }
-    membership(&expr)
+    Some(expr)
+}
+
+pub(super) fn parse_list(dialect: &dyn Dialect, clause: &str) -> Option<ParsedCheck> {
+    membership(&parse_expression(dialect, clause)?)
+}
+
+pub(super) fn mysql_list(clause: &str) -> Option<ParsedCheck> {
+    let dialect = MySqlDialect {};
+    parse_list(&dialect, clause).or_else(|| {
+        // MySQL 8.4's information_schema escapes the entire CHECK_CLAUSE as a
+        // string literal, including its delimiters. Decode one layer with the
+        // MySQL tokenizer so apostrophes and backslashes in labels survive.
+        let Expr::Value(value) = parse_expression(&dialect, &format!("'{clause}'"))? else {
+            return None;
+        };
+        let Value::SingleQuotedString(decoded) = value.value else {
+            return None;
+        };
+        parse_list(&dialect, &decoded)
+    })
 }
 
 pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
@@ -119,6 +139,14 @@ pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
 mod tests {
     use super::*;
     use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect};
+    #[test]
+    fn decodes_escaped_mysql_catalog_text() {
+        let catalog = r"(`status` in (_utf8mb4\'trialing\',_utf8mb4\'it\\\'s paused\'))";
+        assert!(
+            matches!(mysql_list(catalog), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
+        );
+    }
+
     #[test]
     fn reads_database_renderings_and_skips_nonliteral_checks() {
         let pg = PostgreSqlDialect {};

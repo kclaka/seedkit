@@ -139,7 +139,7 @@ impl MySqlIntrospector {
             let clause: String = row.get("clause");
             if let (Some(table), Some(parsed)) = (
                 tables.get_mut(&row.get::<String, _>("tbl")),
-                super::checks::parse_list(&sqlparser::dialect::MySqlDialect {}, &clause),
+                super::checks::mysql_list(&clause),
             ) {
                 table.check_constraints.push(CheckConstraint {
                     name: row.get("name"),
