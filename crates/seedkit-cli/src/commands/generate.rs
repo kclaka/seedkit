@@ -225,7 +225,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         None
     };
 
-    let plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build(
         &schema,
         &classifications,
         &filtered_order,
@@ -237,6 +237,9 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         &column_overrides,
         dist_profiles.as_deref(),
     );
+    if let Some(lf) = &restored_lock {
+        plan.generator_version = lf.generator_version;
+    }
 
     let lock_config = LockConfig {
         default_row_count: row_count,
@@ -380,13 +383,14 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
-    let lock_file = LockFile::new(
+    let mut lock_file = LockFile::new(
         compute_schema_hash(&schema),
         plan.seed,
         plan.base_time,
         lock_config,
         schema,
     );
+    lock_file.generator_version = plan.generator_version;
     lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 

@@ -273,6 +273,7 @@ fn bench_value_list_strategy(c: &mut Criterion) {
         seed: 42,
         default_row_count: 10_000,
         base_time: chrono::Utc::now().naive_utc(),
+        generator_version: Default::default(),
         sequence_offset: 0,
     };
 
@@ -323,6 +324,7 @@ fn bench_distribution_strategy(c: &mut Criterion) {
         seed: 42,
         default_row_count: 10_000,
         base_time: chrono::Utc::now().naive_utc(),
+        generator_version: Default::default(),
         sequence_offset: 0,
     };
 
