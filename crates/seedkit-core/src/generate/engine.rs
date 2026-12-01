@@ -73,6 +73,23 @@ pub fn execute_plan(
     let mut rows_generated = 0usize;
 
     for table_plan in &plan.table_plans {
+        let bound;
+        let table_plan = if let Some(rules) = plan.scenario.get(&table_plan.table_name) {
+            bound = rules
+                .bind(
+                    table_plan,
+                    &generated,
+                    schema,
+                    plan.seed,
+                    plan.sequence_offset,
+                )
+                .map_err(|err| SeedKitError::Config {
+                    message: err.to_string(),
+                })?;
+            &bound
+        } else {
+            table_plan
+        };
         let mut table_rows = Vec::with_capacity(table_plan.row_count);
 
         for row_idx in 0..table_plan.row_count {
@@ -323,7 +340,7 @@ fn generate_row_candidate(
                 // Skip — database handles this
                 continue;
             }
-            GenerationStrategy::ExistingKeys(keys) => keys[row_index % keys.len()].clone(),
+            GenerationStrategy::ReferenceKeys(keys) => keys[row_index % keys.len()].clone(),
             GenerationStrategy::Skip => {
                 continue;
             }
@@ -440,7 +457,7 @@ fn generate_row_candidate(
                     &[&final_value],
                 ) {
                     col_attempts += 1;
-                    if matches!(col_plan.strategy, GenerationStrategy::ExistingKeys(_))
+                    if matches!(col_plan.strategy, GenerationStrategy::ReferenceKeys(_))
                         || col_attempts >= unique_tracker.max_retries
                     {
                         return Err(SeedKitError::UniqueExhausted {
@@ -638,6 +655,7 @@ mod tests {
         row_count: usize,
     ) -> GenerationPlan {
         GenerationPlan {
+            scenario: Default::default(),
             table_plans: vec![TableGenerationPlan {
                 table_name: table.to_string(),
                 row_count,

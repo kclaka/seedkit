@@ -30,6 +30,7 @@ pub(super) struct Prepared {
     original_schema: Option<DatabaseSchema>,
     parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
     lock_config: LockConfig,
+    scenario: Option<seedkit_core::generate::scenario::NamedScenario>,
 }
 
 pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
@@ -226,6 +227,21 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             .unwrap_or_default(),
     };
 
+    let scenario = if let Some(lf) = &restored_lock {
+        lf.scenario.clone()
+    } else if let Some(name) = &args.scenario {
+        let definition = config
+            .as_ref()
+            .and_then(|c| c.scenarios.get(name))
+            .with_context(|| format!("Unknown scenario '{name}' in seedkit.toml"))?;
+        Some(seedkit_core::generate::scenario::NamedScenario {
+            name: name.clone(),
+            definition: definition.clone(),
+        })
+    } else {
+        None
+    };
+
     // Load distribution profiles if --subset is specified
     let dist_profiles = if let Some(ref subset_path) = args.subset {
         let path = std::path::Path::new(subset_path);
@@ -257,6 +273,12 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         plan.generator_version = lf.generator_version;
     }
 
+    if let Some(selected) = &scenario {
+        selected
+            .definition
+            .apply(&mut plan, introspected)
+            .with_context(|| format!("Invalid scenario '{}'", selected.name))?;
+    }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
     if let Some(lf) = &restored_lock {
@@ -302,6 +324,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         original_schema,
         parent_locks,
         lock_config,
+        scenario,
     })
 }
 
@@ -313,6 +336,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         original_schema,
         parent_locks,
         lock_config,
+        scenario,
     } = prepare(&args.options).await?;
 
     // Phase 3: Generate data
@@ -421,6 +445,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     );
     lock_file.generator_version = plan.generator_version;
     lock_file.existing_parents = parent_locks;
+    lock_file.scenario = scenario;
     lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 

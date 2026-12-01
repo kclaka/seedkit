@@ -10,6 +10,8 @@ use crate::schema::types::{DatabaseSchema, ParsedCheck};
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
 pub struct GenerationPlan {
+    /// Compiled scenario relationships keyed by child table.
+    pub scenario: BTreeMap<String, super::scenario::TableRules>,
     /// Tables in insertion order (respects FK dependencies).
     pub table_plans: Vec<TableGenerationPlan>,
     /// Deferred FK edges to resolve after all inserts.
@@ -94,9 +96,9 @@ pub enum GenerationStrategy {
         values: Vec<String>,
         weights: Option<Vec<f64>>,
     },
-    /// A column from an ordered, seeded pool of existing parent keys. Columns in
-    /// the same relationship share row positions, including composite references.
-    ExistingKeys(Vec<crate::generate::value::Value>),
+    /// Keys bound by a scenario or existing-parent pool, in child row order.
+    /// Reusable pools cycle, and components of a tuple share their row index.
+    ReferenceKeys(Vec<crate::generate::value::Value>),
     /// Generate from a sampled production distribution profile.
     Distribution { distribution: ColumnDistribution },
 }
@@ -373,6 +375,7 @@ impl GenerationPlan {
         }
 
         GenerationPlan {
+            scenario: BTreeMap::new(),
             table_plans,
             deferred_edges,
             seed,

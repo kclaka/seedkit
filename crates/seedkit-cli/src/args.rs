@@ -69,6 +69,10 @@ pub struct GenerationOptions {
     #[arg(long)]
     pub seed: Option<u64>,
 
+    /// Named relational fixture from [scenarios] in seedkit.toml
+    #[arg(long, conflicts_with = "from_lock")]
+    pub scenario: Option<String>,
+
     /// Per-table row count overrides (e.g., users=500,orders=2000)
     #[arg(long, value_delimiter = ',')]
     pub table_rows: Vec<String>,

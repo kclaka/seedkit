@@ -36,6 +36,9 @@ pub struct LockFile {
     pub seedkit_version: String,
     /// Generation configuration.
     pub config: LockConfig,
+    /// Selected fixture definition, including counts and relationship scopes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scenario: Option<crate::generate::scenario::NamedScenario>,
     /// Full schema snapshot for detailed drift detection.
     ///
     /// Stored so that `seedkit check` can produce actionable, column-level
@@ -124,6 +127,7 @@ impl LockFile {
             generator_version: Default::default(),
             seedkit_version: env!("CARGO_PKG_VERSION").to_string(),
             config,
+            scenario: None,
             schema_snapshot: schema,
             existing_parents: Vec::new(),
             base_time: base_time.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),

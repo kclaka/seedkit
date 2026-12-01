@@ -177,7 +177,7 @@ pub async fn load(
                     "Conflicting column override and existing_parents for {}.{name}",
                     spec.table
                 );
-                column.strategy = GenerationStrategy::ExistingKeys(
+                column.strategy = GenerationStrategy::ReferenceKeys(
                     tuples.iter().map(|tuple| tuple[index].clone()).collect(),
                 );
                 column.null_probability = 0.0;

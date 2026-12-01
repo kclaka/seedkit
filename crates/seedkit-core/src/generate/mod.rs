@@ -7,5 +7,6 @@ pub mod numeric;
 pub mod plan;
 pub mod providers;
 pub mod random;
+pub mod scenario;
 pub mod unique;
 pub mod value;
