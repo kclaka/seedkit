@@ -49,7 +49,7 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
                     let is_pk = pk_columns.contains(&col_name.as_str());
                     let fk_target = table.foreign_keys.iter().find_map(|fk| {
                         if fk.source_columns.contains(col_name) {
-                            Some(format!("→ {}", fk.referenced_table))
+                            Some(format!("→ {}", fk.target_name()))
                         } else {
                             None
                         }

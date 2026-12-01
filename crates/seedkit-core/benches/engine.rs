@@ -96,6 +96,7 @@ fn fk_schema() -> (DatabaseSchema, BTreeMap<(String, String), SemanticType>) {
     orders.foreign_keys.push(ForeignKey {
         name: Some("orders_user_id_fkey".to_string()),
         source_columns: vec!["user_id".to_string()],
+        referenced_schema: None,
         referenced_table: "users".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::Cascade,

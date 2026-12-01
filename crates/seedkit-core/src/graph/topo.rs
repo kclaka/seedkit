@@ -82,6 +82,7 @@ mod tests {
         orders.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["user_id".to_string()],
+            referenced_schema: None,
             referenced_table: "users".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,

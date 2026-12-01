@@ -178,6 +178,7 @@ impl PostgresIntrospector {
                 child.relname::text AS table_name,
                 fk.conname::text AS constraint_name,
                 src_col.attname::text AS column_name,
+                parent_ns.nspname::text AS referenced_schema,
                 parent.relname::text AS referenced_table_name,
                 dst_col.attname::text AS referenced_column_name,
                 fk.confdeltype::text AS delete_rule,
@@ -186,7 +187,8 @@ impl PostgresIntrospector {
             FROM pg_constraint fk
             JOIN pg_class child ON child.oid = fk.conrelid
             JOIN pg_namespace ns ON ns.oid = child.relnamespace
-            JOIN pg_class parent ON parent.oid = fk.confrelid AND parent.relnamespace = ns.oid
+            JOIN pg_class parent ON parent.oid = fk.confrelid
+            JOIN pg_namespace parent_ns ON parent_ns.oid = parent.relnamespace
             CROSS JOIN LATERAL unnest(fk.conkey, fk.confkey) WITH ORDINALITY AS fields(src, dst, pos)
             JOIN pg_attribute src_col ON src_col.attrelid = child.oid AND src_col.attnum = fields.src
             JOIN pg_attribute dst_col ON dst_col.attrelid = parent.oid AND dst_col.attnum = fields.dst
@@ -209,6 +211,7 @@ impl PostgresIntrospector {
             let table_name: String = row.get("table_name");
             let constraint_name: String = row.get("constraint_name");
             let column_name: String = row.get("column_name");
+            let namespace: String = row.get("referenced_schema");
             let ref_table: String = row.get("referenced_table_name");
             let ref_column: String = row.get("referenced_column_name");
             let delete_rule: String = row.get("delete_rule");
@@ -219,6 +222,7 @@ impl PostgresIntrospector {
             let entry = fk_map.entry(key).or_insert_with(|| ForeignKey {
                 name: Some(constraint_name),
                 source_columns: Vec::new(),
+                referenced_schema: (namespace != self.schema_name).then_some(namespace),
                 referenced_table: ref_table,
                 referenced_columns: Vec::new(),
                 on_delete: ForeignKeyAction::parse_action(&delete_rule),

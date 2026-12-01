@@ -64,6 +64,8 @@ pub struct ColumnGenerationPlan {
 pub enum GenerationStrategy {
     /// Auto-incrementing (serial/bigserial) — skip, let DB handle it.
     AutoIncrement,
+    /// Off-schema parent without an explicitly configured key pool.
+    ExternalReference { target: String },
     /// Reference a value from a parent table's column.
     ForeignKeyReference {
         referenced_table: String,
@@ -183,7 +185,7 @@ impl GenerationPlan {
                 explicit
             } else {
                 // Check if any FK has a ratio profile that adjusts row count
-                let ratio_adjusted = table.foreign_keys.iter().find_map(|fk| {
+                let ratio_adjusted = table.local_foreign_keys().find_map(|fk| {
                     ratio_lookup
                         .get(&(table_name.as_str(), fk.referenced_table.as_str()))
                         .map(|ratio| {
@@ -255,7 +257,10 @@ impl GenerationPlan {
                         })
                 });
 
-                let foreign_key = table.foreign_keys.iter().find(|fk| {
+                let external_key = table.foreign_keys.iter().find(|fk| {
+                    fk.referenced_schema.is_some() && fk.source_columns.contains(col_name)
+                });
+                let foreign_key = table.local_foreign_keys().find(|fk| {
                     fk.source_columns.len() == 1
                         && fk.referenced_columns.len() == 1
                         && fk.source_columns[0] == *col_name
@@ -270,11 +275,15 @@ impl GenerationPlan {
                         && insertion_order.contains(&fk.referenced_table)
                 });
                 // Determine generation strategy — config overrides take priority
-                let strategy = if let Some(s) = config_strategy {
+                let strategy = if let Some(fk) = external_key {
+                    GenerationStrategy::ExternalReference {
+                        target: fk.target_name(),
+                    }
+                } else if let Some(s) = config_strategy {
                     s
                 } else if deferred_columns.contains_key(&(table_name.as_str(), col_name.as_str())) {
                     GenerationStrategy::Deferred
-                } else if table.foreign_keys.iter().any(|fk| {
+                } else if table.local_foreign_keys().any(|fk| {
                     fk.source_columns.len() > 1
                         && fk.source_columns.contains(col_name)
                         && insertion_order.contains(&fk.referenced_table)
@@ -418,7 +427,7 @@ pub fn filter_insertion_order(
         let mut queue: Vec<String> = include.to_vec();
         while let Some(table_name) = queue.pop() {
             if let Some(table) = schema.tables.get(&table_name) {
-                for fk in &table.foreign_keys {
+                for fk in table.local_foreign_keys() {
                     if set.insert(fk.referenced_table.clone()) {
                         queue.push(fk.referenced_table.clone());
                     }
@@ -470,6 +479,7 @@ mod tests {
         orders.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["user_id".to_string()],
+            referenced_schema: None,
             referenced_table: "users".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,
@@ -482,6 +492,7 @@ mod tests {
         order_items.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["order_id".to_string()],
+            referenced_schema: None,
             referenced_table: "orders".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,

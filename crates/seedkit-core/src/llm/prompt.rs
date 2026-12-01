@@ -75,7 +75,7 @@ pub fn schema_to_compact_ddl(schema: &DatabaseSchema) -> String {
             col_lines.push(format!(
                 "  FOREIGN KEY ({}) REFERENCES {}({})",
                 fk.source_columns.join(", "),
-                fk.referenced_table,
+                fk.target_name(),
                 fk.referenced_columns.join(", "),
             ));
         }
@@ -162,6 +162,7 @@ mod tests {
         orders.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["user_id".to_string()],
+            referenced_schema: None,
             referenced_table: "users".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,

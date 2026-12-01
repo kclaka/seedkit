@@ -203,6 +203,7 @@ impl MySqlIntrospector {
             let entry = fk_map.entry(key).or_insert_with(|| ForeignKey {
                 name: Some(constraint_name),
                 source_columns: Vec::new(),
+                referenced_schema: None,
                 referenced_table: ref_table,
                 referenced_columns: Vec::new(),
                 on_delete: ForeignKeyAction::parse_action(&delete_rule),

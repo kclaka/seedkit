@@ -125,6 +125,7 @@ impl SqliteIntrospector {
                 let entry = fk_map.entry(id).or_insert_with(|| ForeignKey {
                     name: None,
                     source_columns: Vec::new(),
+                    referenced_schema: None,
                     referenced_table: table,
                     referenced_columns: Vec::new(),
                     on_delete: ForeignKeyAction::parse_action(&on_delete),

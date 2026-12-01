@@ -60,7 +60,7 @@ pub async fn insert_direct_with_offset(
         .tables
         .values()
         .filter(|table| data.tables.contains_key(&table.name))
-        .flat_map(|table| &table.foreign_keys)
+        .flat_map(|table| table.local_foreign_keys())
         .flat_map(|fk| {
             fk.referenced_columns
                 .iter()
@@ -245,7 +245,7 @@ fn remap_rows<'r, 's>(
     keys: &mut KeyMap<'s>,
 ) -> Result<Cow<'r, [Row]>> {
     let mut result = Cow::Borrowed(rows);
-    for fk in &table.foreign_keys {
+    for fk in table.local_foreign_keys() {
         for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
             let target = (fk.referenced_table.as_str(), dst.as_str());
             if !keys.contains_key(&target) {
@@ -360,7 +360,7 @@ fn build_deferred_update(
     let mut assignments = Vec::new();
     for update in updates {
         let mut value = update.value.clone();
-        for fk in &table.foreign_keys {
+        for fk in table.local_foreign_keys() {
             for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
                 if src == &update.column_name {
                     if let Some(actual) =

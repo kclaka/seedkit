@@ -47,7 +47,7 @@ struct Relation {
 
 impl Relation {
     fn resolve(table: &Table, column: &str) -> Result<Self> {
-        let mut matches = table.foreign_keys.iter().filter(|fk| {
+        let mut matches = table.local_foreign_keys().filter(|fk| {
             fk.source_columns.as_slice() == [column] && fk.referenced_columns.len() == 1
         });
         let fk = matches.next().with_context(|| {

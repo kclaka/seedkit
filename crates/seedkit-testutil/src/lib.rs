@@ -117,6 +117,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
     categories.foreign_keys.push(ForeignKey {
         name: Some("categories_parent_id_fkey".to_string()),
         source_columns: vec!["parent_id".to_string()],
+        referenced_schema: None,
         referenced_table: "categories".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::SetNull,
@@ -189,6 +190,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
     products.foreign_keys.push(ForeignKey {
         name: Some("products_category_id_fkey".to_string()),
         source_columns: vec!["category_id".to_string()],
+        referenced_schema: None,
         referenced_table: "categories".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::SetNull,
@@ -263,6 +265,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
     orders.foreign_keys.push(ForeignKey {
         name: Some("orders_user_id_fkey".to_string()),
         source_columns: vec!["user_id".to_string()],
+        referenced_schema: None,
         referenced_table: "users".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::Cascade,
@@ -323,6 +326,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
     order_items.foreign_keys.push(ForeignKey {
         name: Some("order_items_order_id_fkey".to_string()),
         source_columns: vec!["order_id".to_string()],
+        referenced_schema: None,
         referenced_table: "orders".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::Cascade,
@@ -332,6 +336,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
     order_items.foreign_keys.push(ForeignKey {
         name: Some("order_items_product_id_fkey".to_string()),
         source_columns: vec!["product_id".to_string()],
+        referenced_schema: None,
         referenced_table: "products".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::Cascade,
@@ -387,6 +392,7 @@ pub fn circular_schema() -> DatabaseSchema {
     employees.foreign_keys.push(ForeignKey {
         name: Some("employees_manager_id_fkey".to_string()),
         source_columns: vec!["manager_id".to_string()],
+        referenced_schema: None,
         referenced_table: "employees".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::SetNull,
@@ -425,6 +431,7 @@ pub fn circular_schema() -> DatabaseSchema {
     departments.foreign_keys.push(ForeignKey {
         name: Some("departments_head_id_fkey".to_string()),
         source_columns: vec!["head_id".to_string()],
+        referenced_schema: None,
         referenced_table: "employees".to_string(),
         referenced_columns: vec!["id".to_string()],
         on_delete: ForeignKeyAction::SetNull,

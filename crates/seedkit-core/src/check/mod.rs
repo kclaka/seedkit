@@ -99,6 +99,7 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         table.foreign_keys.sort_by(|a, b| {
             a.source_columns
                 .cmp(&b.source_columns)
+                .then_with(|| a.referenced_schema.cmp(&b.referenced_schema))
                 .then_with(|| a.referenced_table.cmp(&b.referenced_table))
         });
 
@@ -233,7 +234,7 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                 format!(
                     "({}) -> {}({})",
                     fk.source_columns.join(","),
-                    fk.referenced_table,
+                    fk.target_name(),
                     fk.referenced_columns.join(",")
                 )
             })
@@ -245,7 +246,7 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                 format!(
                     "({}) -> {}({})",
                     fk.source_columns.join(","),
-                    fk.referenced_table,
+                    fk.target_name(),
                     fk.referenced_columns.join(",")
                 )
             })
@@ -558,6 +559,7 @@ mod tests {
             ForeignKey {
                 name: Some("fk_user".to_string()),
                 source_columns: vec!["user_id".to_string()],
+                referenced_schema: None,
                 referenced_table: "users".to_string(),
                 referenced_columns: vec!["id".to_string()],
                 on_delete: ForeignKeyAction::Cascade,
@@ -567,6 +569,7 @@ mod tests {
             ForeignKey {
                 name: Some("fk_product".to_string()),
                 source_columns: vec!["product_id".to_string()],
+                referenced_schema: None,
                 referenced_table: "products".to_string(),
                 referenced_columns: vec!["id".to_string()],
                 on_delete: ForeignKeyAction::NoAction,
@@ -689,6 +692,7 @@ mod tests {
             .push(ForeignKey {
                 name: Some("fk_user".to_string()),
                 source_columns: vec!["user_id".to_string()],
+                referenced_schema: None,
                 referenced_table: "users".to_string(),
                 referenced_columns: vec!["id".to_string()],
                 on_delete: ForeignKeyAction::Cascade,
@@ -796,6 +800,7 @@ mod tests {
             .push(ForeignKey {
                 name: Some("fk_user".to_string()),
                 source_columns: vec!["user_id".to_string()],
+                referenced_schema: None,
                 referenced_table: "users".to_string(),
                 referenced_columns: vec!["id".to_string()],
                 on_delete: ForeignKeyAction::Cascade,

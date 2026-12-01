@@ -542,7 +542,7 @@ fn compute_ratio_distributions(profiles: &mut [DistributionProfile], schema: &Da
 
     for table_name in schema.tables.keys() {
         if let Some(table) = schema.tables.get(table_name) {
-            for fk in &table.foreign_keys {
+            for fk in table.local_foreign_keys() {
                 if let (Some(&child_count), Some(&parent_count)) = (
                     row_counts.get(table_name.as_str()),
                     row_counts.get(fk.referenced_table.as_str()),
