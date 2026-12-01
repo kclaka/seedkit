@@ -39,15 +39,8 @@ pub enum Command {
 
 #[derive(Parser, Debug)]
 pub struct GenerateArgs {
-    /// Database connection URL (postgres://, mysql://, sqlite://)
-    /// Falls back to DATABASE_URL env var or .env file
-    #[arg(long, env = "DATABASE_URL")]
-    pub db: Option<String>,
-
-    /// Number of rows to generate per table
-    #[arg(long, default_value = "100")]
-    pub rows: usize,
-
+    #[command(flatten)]
+    pub options: GenerationOptions,
     /// Output file path (.sql, .json, .csv) or "direct" for DB insertion
     #[arg(short, long)]
     pub output: Option<String>,
@@ -55,6 +48,22 @@ pub struct GenerateArgs {
     /// Output format (auto-detected from file extension if not specified)
     #[arg(long)]
     pub format: Option<OutputFormat>,
+
+    /// Use PostgreSQL COPY format for output (faster for large datasets)
+    #[arg(long)]
+    pub copy: bool,
+}
+
+#[derive(Parser, Debug)]
+pub struct GenerationOptions {
+    /// Database connection URL (postgres://, mysql://, sqlite://)
+    /// Falls back to DATABASE_URL env var or .env file
+    #[arg(long, env = "DATABASE_URL")]
+    pub db: Option<String>,
+
+    /// Number of rows to generate per table
+    #[arg(long)]
+    pub rows: Option<usize>,
 
     /// Random seed for deterministic generation
     #[arg(long)]
@@ -92,10 +101,6 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub force: bool,
 
-    /// Use PostgreSQL COPY format for output (faster for large datasets)
-    #[arg(long)]
-    pub copy: bool,
-
     /// Path to distribution profiles for production-like generation
     #[arg(long)]
     pub subset: Option<String>,
@@ -118,17 +123,12 @@ pub struct IntrospectArgs {
 
 #[derive(Parser, Debug)]
 pub struct PreviewArgs {
-    /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
-    pub db: Option<String>,
+    #[command(flatten)]
+    pub options: GenerationOptions,
 
-    /// Number of sample rows to preview per table
-    #[arg(long, default_value = "5")]
-    pub rows: usize,
-
-    /// Schema name
+    /// Maximum rows displayed per table (defaults to --rows or 5)
     #[arg(long)]
-    pub schema: Option<String>,
+    pub limit: Option<usize>,
 }
 
 #[derive(Parser, Debug)]
@@ -228,7 +228,9 @@ impl GenerateArgs {
         }
         OutputFormat::Sql
     }
+}
 
+impl GenerationOptions {
     /// Parse table row overrides like "users=500,orders=2000".
     /// Returns a BTreeMap for deterministic lock file serialization.
     pub fn parse_table_rows(&self) -> std::collections::BTreeMap<String, usize> {

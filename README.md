@@ -193,7 +193,7 @@ seedkit introspect --db postgres://localhost/myapp --format json
 
 ### `seedkit preview`
 
-Preview a few sample rows without generating a full dataset.
+Preview uses the same configuration, table selection, and generation plan as `generate`, then displays up to five rows per table. Use `--limit` to change the display limit, or `--from-lock` to see the values from a recorded run. Preview leaves the database and lock file untouched.
 
 ```bash
 seedkit preview --db postgres://localhost/myapp --rows 5
