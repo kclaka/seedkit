@@ -59,6 +59,8 @@ pub struct SeedKitConfig {
     pub tables: BTreeMap<String, TableConfig>,
     /// Per-column overrides, keyed by "table.column".
     pub columns: BTreeMap<String, ColumnConfig>,
+    /// Relationships that draw keys from rows already present in the database.
+    pub existing_parents: Vec<crate::generate::existing::ExistingParent>,
     /// Dependency graph settings.
     pub graph: GraphConfig,
 

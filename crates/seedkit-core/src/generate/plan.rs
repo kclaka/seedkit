@@ -94,6 +94,9 @@ pub enum GenerationStrategy {
         values: Vec<String>,
         weights: Option<Vec<f64>>,
     },
+    /// A column from an ordered, seeded pool of existing parent keys. Columns in
+    /// the same relationship share row positions, including composite references.
+    ExistingKeys(Vec<crate::generate::value::Value>),
     /// Generate from a sampled production distribution profile.
     Distribution { distribution: ColumnDistribution },
 }
