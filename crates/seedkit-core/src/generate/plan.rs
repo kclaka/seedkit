@@ -6,7 +6,7 @@ use crate::generate::numeric::NumericFallback;
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
-use crate::schema::types::{Column, DataType, DatabaseSchema, ParsedCheck};
+use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck};
 
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
@@ -340,7 +340,7 @@ impl GenerationPlan {
                     .iter()
                     .filter_map(|cc| {
                         cc.parsed.as_ref().and_then(|p| {
-                            if check_applies_to_column(p, col_name) {
+                            if check_applies_to_column(p, col_name, schema.database_type) {
                                 Some(p.clone())
                             } else {
                                 None
@@ -458,48 +458,63 @@ pub fn filter_insertion_order(
 }
 
 fn allowed_values(column: &Column, checks: &[ParsedCheck]) -> Option<Vec<Value>> {
-    let mut lists = checks.iter().filter_map(|c| match c {
-        ParsedCheck::InValues { values, .. } => Some(values),
+    fn literal(data_type: &DataType, s: &str) -> Option<Value> {
+        match data_type {
+            DataType::SmallInt
+            | DataType::Integer
+            | DataType::BigInt
+            | DataType::Serial
+            | DataType::BigSerial => {
+                let integer = s
+                    .split_once('.')
+                    .filter(|(_, fraction)| fraction.bytes().all(|b| b == b'0'))
+                    .map_or(s, |(whole, _)| whole);
+                integer.parse().ok().map(Value::Int)
+            }
+            DataType::Numeric | DataType::Float | DataType::Double => {
+                s.parse().ok().map(Value::Float)
+            }
+            DataType::Boolean => match s.to_ascii_lowercase().as_str() {
+                "true" | "1" => Some(Value::Bool(true)),
+                "false" | "0" => Some(Value::Bool(false)),
+                _ => None,
+            },
+            _ => Some(Value::String(s.to_owned().into())),
+        }
+    }
+    let mut lists = checks.iter().filter_map(|check| match check {
+        ParsedCheck::InValues { values, .. } => Some(
+            values
+                .iter()
+                .filter(|v| {
+                    column
+                        .enum_values
+                        .as_ref()
+                        .is_none_or(|labels| labels.contains(v))
+                })
+                .filter_map(|s| literal(&column.data_type, s))
+                .collect::<Vec<_>>(),
+        ),
         _ => None,
     });
-    let mut allowed = lists.next()?.clone();
+    let mut allowed = lists.next()?;
     for list in lists {
         allowed.retain(|v| list.contains(v));
     }
-    if let Some(labels) = &column.enum_values {
-        allowed.retain(|v| labels.contains(v));
-    }
-    Some(
-        allowed
-            .into_iter()
-            .filter_map(|s| match column.data_type {
-                DataType::SmallInt
-                | DataType::Integer
-                | DataType::BigInt
-                | DataType::Serial
-                | DataType::BigSerial => s.parse().ok().map(Value::Int),
-                DataType::Numeric | DataType::Float | DataType::Double => {
-                    s.parse().ok().map(Value::Float)
-                }
-                DataType::Boolean => match s.to_ascii_lowercase().as_str() {
-                    "true" | "1" => Some(Value::Bool(true)),
-                    "false" | "0" => Some(Value::Bool(false)),
-                    _ => None,
-                },
-                _ => Some(Value::String(s.into())),
-            })
-            .collect(),
-    )
+    Some(allowed)
 }
 
-fn check_applies_to_column(check: &ParsedCheck, column_name: &str) -> bool {
+fn check_applies_to_column(check: &ParsedCheck, column_name: &str, db: DatabaseType) -> bool {
     match check {
         ParsedCheck::GreaterThanOrEqual { column, .. }
         | ParsedCheck::GreaterThan { column, .. }
         | ParsedCheck::LessThanOrEqual { column, .. }
         | ParsedCheck::LessThan { column, .. }
-        | ParsedCheck::MinLength { column, .. }
-        | ParsedCheck::InValues { column, .. } => column == column_name,
+        | ParsedCheck::MinLength { column, .. } => column == column_name,
+        ParsedCheck::InValues { column, .. } if db != DatabaseType::PostgreSQL => {
+            column.eq_ignore_ascii_case(column_name)
+        }
+        ParsedCheck::InValues { column, .. } => column == column_name,
         ParsedCheck::Between { column, .. } => column == column_name,
         ParsedCheck::ColumnLessThan { left, right } => left == column_name || right == column_name,
     }
