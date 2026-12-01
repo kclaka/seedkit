@@ -645,6 +645,7 @@ async fn test_pg_lock_file_round_trip() {
         42,
         plan.base_time,
         seedkit_core::lock::types::LockConfig {
+            subset: None,
             default_row_count: 25,
             table_row_overrides: BTreeMap::new(),
             ai_enabled: false,

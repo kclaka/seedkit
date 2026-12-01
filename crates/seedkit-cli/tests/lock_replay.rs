@@ -91,3 +91,70 @@ async fn repeated_replay_preserves_data_and_locked_configuration() {
     let rewritten: Value = serde_json::from_slice(&fs::read(lock_path).unwrap()).unwrap();
     assert_eq!(rewritten["config"], lock["config"]);
 }
+
+#[tokio::test]
+async fn subset_replay_verifies_the_original_profile_before_output() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path().canonicalize().unwrap();
+    let pool = SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.join("fixture.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::query("CREATE TABLE jobs (id INTEGER PRIMARY KEY, status TEXT NOT NULL)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    pool.close().await;
+    let profile = dir.join("profiles").join("jobs.json");
+    fs::create_dir(profile.parent().unwrap()).unwrap();
+    let contents = r#"[{"table_name":"jobs","row_count":20,"column_distributions":{"status":{"Categorical":{"values":[["review_required",1.0]]}}}}]"#;
+    fs::write(&profile, contents).unwrap();
+    let expected = generate(
+        &dir,
+        &[
+            "--seed",
+            "9",
+            "--rows",
+            "4",
+            "--subset",
+            profile.to_str().unwrap(),
+        ],
+    );
+    assert!(expected.contains("review_required"));
+    let lock: Value = serde_json::from_slice(&fs::read(dir.join("seedkit.lock")).unwrap()).unwrap();
+    assert_eq!(
+        std::path::Path::new(lock["config"]["subset"]["path"].as_str().unwrap()),
+        Path::new("profiles").join("jobs.json")
+    );
+    assert_eq!(
+        lock["config"]["subset"]["sha256"].as_str().unwrap().len(),
+        64
+    );
+    assert!(!lock.to_string().contains("review_required"));
+    assert_eq!(generate(&dir, &["--from-lock"]), expected);
+    let replay = |verb: &str| {
+        Command::new(env!("CARGO_BIN_EXE_seedkit"))
+            .current_dir(&dir)
+            .args([verb, "--db", "sqlite://fixture.db", "--from-lock"])
+            .output()
+            .unwrap()
+    };
+    let preview = replay("preview");
+    assert!(
+        preview.status.success()
+            && String::from_utf8_lossy(&preview.stdout).contains("review_required")
+    );
+    let lock_before = fs::read(dir.join("seedkit.lock")).unwrap();
+    fs::write(&profile, contents.replace("review_required", "new_status")).unwrap();
+    for verb in ["generate", "preview"] {
+        let out = replay(verb);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(String::from_utf8_lossy(&out.stderr).contains("differs from seedkit.lock"));
+    }
+    fs::remove_file(&profile).unwrap();
+    assert!(!replay("generate").status.success());
+    assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), lock_before);
+}

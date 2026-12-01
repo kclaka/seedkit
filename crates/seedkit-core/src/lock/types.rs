@@ -62,6 +62,8 @@ pub struct LockFile {
 /// ensures `seedkit.lock` diffs are clean and byte-for-byte reproducible.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LockConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub subset: Option<crate::sample::ProfileSource>,
     /// Default row count per table.
     pub default_row_count: usize,
     /// Per-table row count overrides. BTreeMap for deterministic JSON ordering.
