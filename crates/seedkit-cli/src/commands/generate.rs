@@ -27,6 +27,8 @@ pub(super) struct Prepared {
     pub plan: GenerationPlan,
     pub schema: DatabaseSchema,
     db_url: String,
+    original_schema: DatabaseSchema,
+    parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
     lock_config: LockConfig,
 }
 
@@ -96,6 +98,20 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     pb2.set_message("Analyzing dependencies...");
     pb2.enable_steady_tick(std::time::Duration::from_millis(100));
 
+    let relationships = match &restored_lock {
+        Some(lf) => lf
+            .existing_parents
+            .iter()
+            .map(|p| p.relationship.clone())
+            .collect(),
+        None => config
+            .as_ref()
+            .map(|c| c.existing_parents.clone())
+            .unwrap_or_default(),
+    };
+    let original_schema = schema;
+    let mut schema = original_schema.clone();
+    let external = seedkit_core::generate::existing::detach(&mut schema, &relationships)?;
     let mut dep_graph = DependencyGraph::from_schema(&schema);
     let cycle_break_hints: Vec<String> = config
         .as_ref()
@@ -225,7 +241,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         None
     };
 
-    let plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build(
         &schema,
         &classifications,
         &filtered_order,
@@ -237,6 +253,15 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         &column_overrides,
         dist_profiles.as_deref(),
     );
+
+    let parent_locks =
+        seedkit_core::generate::existing::load(&mut plan, &original_schema, &external, &db_url)
+            .await?;
+    if let Some(lf) = &restored_lock {
+        if parent_locks != lf.existing_parents && !args.force {
+            bail!("Existing parent keys have changed since seedkit.lock was written. Run with --force to use the current keys.");
+        }
+    }
 
     let lock_config = LockConfig {
         default_row_count: row_count,
@@ -272,6 +297,8 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         plan,
         schema,
         db_url,
+        original_schema,
+        parent_locks,
         lock_config,
     })
 }
@@ -281,6 +308,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         plan,
         schema,
         db_url,
+        original_schema,
+        parent_locks,
         lock_config,
     } = prepare(&args.options).await?;
 
@@ -380,13 +409,14 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
-    let lock_file = LockFile::new(
-        compute_schema_hash(&schema),
+    let mut lock_file = LockFile::new(
+        compute_schema_hash(&original_schema),
         plan.seed,
         plan.base_time,
         lock_config,
-        schema,
+        original_schema,
     );
+    lock_file.existing_parents = parent_locks;
     lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 

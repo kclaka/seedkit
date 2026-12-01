@@ -43,6 +43,9 @@ pub struct LockFile {
     /// Pinned base timestamp for deterministic temporal generation.
     /// Stored as ISO 8601 string (e.g., "2025-06-15T12:00:00").
     pub base_time: String,
+    /// Only the source relationships and fingerprints are saved, never the key values.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub existing_parents: Vec<crate::generate::existing::LockedParent>,
     /// Timestamp when the lock file was created.
     pub created_at: String,
 }
@@ -119,6 +122,7 @@ impl LockFile {
             seedkit_version: env!("CARGO_PKG_VERSION").to_string(),
             config,
             schema_snapshot: schema,
+            existing_parents: Vec::new(),
             base_time: base_time.format("%Y-%m-%dT%H:%M:%S%.f").to_string(),
             created_at: chrono::Utc::now().to_rfc3339(),
         }

@@ -247,6 +247,20 @@ weights = [0.25, 0.20, 0.20, 0.20, 0.15]
 break_cycle_at = ["users.invited_by_id", "comments.parent_id"]
 ```
 
+### Seed children of existing rows
+
+To give new users roles that already exist, select the child foreign key in `seedkit.toml`.
+
+```toml
+[[existing_parents]]
+table = "users"
+columns = ["role_id"]
+```
+
+Run `seedkit generate --include users --output direct` to add users. SeedKit reads only the referenced role keys. Other relationships still select newly generated parents. If another relationship requires new roles, those new rows can coexist with this existing-role pool. For a composite foreign key, list all child columns in constraint order. Each child takes the complete key from one parent row.
+
+Preview and exports use the same selection. The lock records a fingerprint so replay detects changes to the parent keys. An empty pool stops generation before output.
+
 ## How It Works
 
 ```

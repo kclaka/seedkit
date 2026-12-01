@@ -300,6 +300,7 @@ fn generate_row_candidate(
                 // Skip — database handles this
                 continue;
             }
+            GenerationStrategy::ExistingKeys(keys) => keys[row_index % keys.len()].clone(),
             GenerationStrategy::Skip => {
                 continue;
             }
@@ -416,7 +417,9 @@ fn generate_row_candidate(
                     &final_value,
                 ) {
                     col_attempts += 1;
-                    if col_attempts >= unique_tracker.max_retries {
+                    if matches!(col_plan.strategy, GenerationStrategy::ExistingKeys(_))
+                        || col_attempts >= unique_tracker.max_retries
+                    {
                         return Err(SeedKitError::UniqueExhausted {
                             table: table_plan.table_name.clone(),
                             column: col_plan.column_name.clone(),

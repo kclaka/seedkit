@@ -61,7 +61,18 @@ impl Value {
                     format!("{}", f)
                 }
             }
-            Value::String(s) => format!("'{}'", s.replace('\'', "''")), // Cow<str> derefs to &str
+            Value::String(s)
+                if *db_type == crate::schema::types::DatabaseType::MySQL
+                    && (s.contains('\\') || s.contains('\0')) =>
+            {
+                format!("CONVERT(X'{}' USING utf8mb4)", hex_encode(s.as_bytes()))
+            }
+            Value::String(s)
+                if *db_type == crate::schema::types::DatabaseType::SQLite && s.contains('\0') =>
+            {
+                format!("CAST(X'{}' AS TEXT)", hex_encode(s.as_bytes()))
+            }
+            Value::String(s) => format!("'{}'", s.replace('\'', "''")),
             Value::Timestamp(ts) => format!("'{}'", ts.format("%Y-%m-%d %H:%M:%S")),
             Value::Date(d) => format!("'{}'", d.format("%Y-%m-%d")),
             Value::Time(t) => format!("'{}'", t.format("%H:%M:%S")),
