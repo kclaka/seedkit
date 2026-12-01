@@ -183,6 +183,10 @@ pub struct SampleArgs {
     #[arg(long, value_delimiter = ',')]
     pub tables: Vec<String>,
 
+    /// Record source labels for this text column (repeatable, table.column)
+    #[arg(long, value_name = "TABLE.COLUMN", value_parser = parse_sample_column)]
+    pub allow_text: Vec<(String, String)>,
+
     /// Maximum distinct values per categorical column
     #[arg(long, default_value = "50")]
     pub categorical_limit: usize,
@@ -215,6 +219,14 @@ pub enum CheckFormat {
 pub enum GraphFormat {
     Mermaid,
     Dot,
+}
+
+fn parse_sample_column(value: &str) -> Result<(String, String), String> {
+    let (table, column) = value
+        .split_once('.')
+        .filter(|(t, c)| !t.is_empty() && !c.is_empty())
+        .ok_or("expected table.column")?;
+    Ok((table.to_owned(), column.to_owned()))
 }
 
 impl GenerateArgs {

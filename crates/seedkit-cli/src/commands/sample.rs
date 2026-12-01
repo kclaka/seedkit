@@ -49,6 +49,7 @@ pub async fn run(args: &SampleArgs) -> Result<()> {
         } else {
             Some(args.tables.clone())
         },
+        allow_text: args.allow_text.clone(),
         categorical_limit: args.categorical_limit,
         min_row_count: args.min_rows,
     };
