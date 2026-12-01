@@ -54,6 +54,7 @@ impl PostgresIntrospector {
                 c.is_nullable,
                 c.column_default,
                 c.is_identity,
+                c.is_generated,
                 c.character_maximum_length,
                 c.numeric_precision,
                 c.numeric_scale,
@@ -110,6 +111,7 @@ impl PostgresIntrospector {
             let mut column = Column::new(column_name.clone(), data_type, data_type_str.clone());
             column.nullable = is_nullable == "YES";
             column.has_default = has_default;
+            column.is_generated = row.get::<String, _>("is_generated") == "ALWAYS";
             column.is_auto_increment = is_auto;
             column.max_length = max_length.map(|v| v as u32);
             column.numeric_precision = numeric_precision.map(|v| v as u32);

@@ -144,6 +144,9 @@ pub fn execute_plan(
                 };
                 if let Some(values) = values {
                     for (col, value) in deferred.source_columns.iter().zip(values) {
+                        if schema.tables[&deferred.source_table].columns[col].is_generated {
+                            continue;
+                        }
                         generated.deferred_updates.push(DeferredUpdate {
                             table_name: deferred.source_table.clone(),
                             row_index: row_idx,
@@ -534,9 +537,20 @@ fn generate_row_candidate(
                     .choose(rng)
             };
             if let Some(tuple) = values {
-                row.extend(fk.source_columns.iter().cloned().zip(tuple.iter().cloned()));
+                row.extend(
+                    fk.source_columns
+                        .iter()
+                        .zip(tuple)
+                        .filter(|(c, _)| !table.columns[*c].is_generated)
+                        .map(|(c, v)| (c.clone(), v.clone())),
+                );
             } else if all_nullable && fixed.is_empty() {
-                row.extend(fk.source_columns.iter().cloned().map(|c| (c, Value::Null)));
+                row.extend(
+                    fk.source_columns
+                        .iter()
+                        .filter(|c| !table.columns[*c].is_generated)
+                        .map(|c| (c.clone(), Value::Null)),
+                );
             } else {
                 return Err(SeedKitError::ForeignKeyResolution {
                     source_table: table.name.clone(),

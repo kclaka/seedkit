@@ -211,6 +211,17 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                         details: format!("{} → {}", old_col.data_type, current_col.data_type),
                     });
                 }
+                if current_col.is_generated != old_col.is_generated {
+                    changed_columns.push(ColumnChange {
+                        table: table_name.clone(),
+                        column: col_name.clone(),
+                        change_type: "generated_changed".into(),
+                        details: format!(
+                            "database generated: {} → {}",
+                            old_col.is_generated, current_col.is_generated
+                        ),
+                    });
+                }
                 if current_col.nullable != old_col.nullable {
                     changed_columns.push(ColumnChange {
                         table: table_name.clone(),
