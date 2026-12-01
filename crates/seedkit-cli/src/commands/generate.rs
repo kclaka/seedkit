@@ -27,6 +27,8 @@ pub(super) struct Prepared {
     pub plan: GenerationPlan,
     pub schema: DatabaseSchema,
     db_url: String,
+    original_schema: Option<DatabaseSchema>,
+    parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
     lock_config: LockConfig,
 }
 
@@ -45,7 +47,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let (db_url, schema) =
+    let (db_url, mut schema) =
         super::database::introspect(args.db.as_deref(), args.schema.as_deref(), config.as_ref())
             .await?;
 
@@ -96,6 +98,19 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     pb2.set_message("Analyzing dependencies...");
     pb2.enable_steady_tick(std::time::Duration::from_millis(100));
 
+    let relationships = match &restored_lock {
+        Some(lf) => lf
+            .existing_parents
+            .iter()
+            .map(|p| p.relationship.clone())
+            .collect(),
+        None => config
+            .as_ref()
+            .map(|c| c.existing_parents.clone())
+            .unwrap_or_default(),
+    };
+    let original_schema = (!relationships.is_empty()).then(|| schema.clone());
+    let external = seedkit_core::generate::existing::detach(&mut schema, &relationships)?;
     let mut dep_graph = DependencyGraph::from_schema(&schema);
     let cycle_break_hints: Vec<String> = config
         .as_ref()
@@ -110,14 +125,15 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     ));
 
     // Classify columns (rule-based)
-    let rule_classifications = classify_schema(&schema);
+    let introspected = original_schema.as_ref().unwrap_or(&schema);
+    let rule_classifications = classify_schema(introspected);
 
     // Optionally enhance with LLM classification (--ai flag)
     let use_ai = args.ai
         || (restored_lock.is_none()
             && config.as_ref().and_then(|c| c.generate.ai).unwrap_or(false));
     let (classifications, ai_cache) = if use_ai {
-        enhance_with_llm(&rule_classifications, &schema, args.model.as_deref()).await?
+        enhance_with_llm(&rule_classifications, introspected, args.model.as_deref()).await?
     } else if let Some(ref lf) = restored_lock {
         // Restore cached AI classifications from lock file
         restore_ai_from_lock(&rule_classifications, lf)
@@ -241,6 +257,14 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         plan.generator_version = lf.generator_version;
     }
 
+    let parent_locks =
+        seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
+    if let Some(lf) = &restored_lock {
+        if parent_locks != lf.existing_parents && !args.force {
+            bail!("Existing parent keys have changed since seedkit.lock was written. Run with --force to use the current keys.");
+        }
+    }
+
     let lock_config = LockConfig {
         default_row_count: row_count,
         table_row_overrides,
@@ -275,6 +299,8 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         plan,
         schema,
         db_url,
+        original_schema,
+        parent_locks,
         lock_config,
     })
 }
@@ -284,6 +310,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         plan,
         schema,
         db_url,
+        original_schema,
+        parent_locks,
         lock_config,
     } = prepare(&args.options).await?;
 
@@ -383,14 +411,16 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
+    let lock_schema = original_schema.unwrap_or(schema);
     let mut lock_file = LockFile::new(
-        compute_schema_hash(&schema),
+        compute_schema_hash(&lock_schema),
         plan.seed,
         plan.base_time,
         lock_config,
-        schema,
+        lock_schema,
     );
     lock_file.generator_version = plan.generator_version;
+    lock_file.existing_parents = parent_locks;
     lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 
