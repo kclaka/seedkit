@@ -3,9 +3,10 @@ use std::collections::{BTreeMap, HashMap};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
-use crate::schema::types::{DatabaseSchema, ParsedCheck};
+use crate::schema::types::{Column, DataType, DatabaseSchema, ParsedCheck};
 
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
@@ -55,6 +56,8 @@ pub struct ColumnGenerationPlan {
     pub nullable: bool,
     /// Probability of generating NULL (0.0 to 1.0), only if nullable.
     pub null_probability: f64,
+    /// Intersection of literal IN constraints, converted to the column type.
+    pub allowed_values: Option<Vec<Value>>,
     /// Check constraints that apply to this column.
     pub check_constraints: Vec<ParsedCheck>,
 }
@@ -346,6 +349,18 @@ impl GenerationPlan {
                     })
                     .collect();
 
+                let allowed_values = allowed_values(column, &check_constraints);
+                let strategy = if allowed_values.is_some()
+                    && matches!(
+                        strategy,
+                        GenerationStrategy::Correlated { .. }
+                            | GenerationStrategy::EnumValue { .. }
+                    ) {
+                    GenerationStrategy::SemanticProvider
+                } else {
+                    strategy
+                };
+
                 let null_probability =
                     if column.nullable && !pk_columns.contains(&col_name.as_str()) {
                         match semantic_type {
@@ -363,6 +378,7 @@ impl GenerationPlan {
                     nullable: column.nullable,
                     null_probability,
                     check_constraints,
+                    allowed_values,
                 });
             }
 
@@ -439,6 +455,41 @@ pub fn filter_insertion_order(
         .filter(|t| wanted.contains(t.as_str()))
         .cloned()
         .collect()
+}
+
+fn allowed_values(column: &Column, checks: &[ParsedCheck]) -> Option<Vec<Value>> {
+    let mut lists = checks.iter().filter_map(|c| match c {
+        ParsedCheck::InValues { values, .. } => Some(values),
+        _ => None,
+    });
+    let mut allowed = lists.next()?.clone();
+    for list in lists {
+        allowed.retain(|v| list.contains(v));
+    }
+    if let Some(labels) = &column.enum_values {
+        allowed.retain(|v| labels.contains(v));
+    }
+    Some(
+        allowed
+            .into_iter()
+            .filter_map(|s| match column.data_type {
+                DataType::SmallInt
+                | DataType::Integer
+                | DataType::BigInt
+                | DataType::Serial
+                | DataType::BigSerial => s.parse().ok().map(Value::Int),
+                DataType::Numeric | DataType::Float | DataType::Double => {
+                    s.parse().ok().map(Value::Float)
+                }
+                DataType::Boolean => match s.to_ascii_lowercase().as_str() {
+                    "true" | "1" => Some(Value::Bool(true)),
+                    "false" | "0" => Some(Value::Bool(false)),
+                    _ => None,
+                },
+                _ => Some(Value::String(s.into())),
+            })
+            .collect(),
+    )
 }
 
 fn check_applies_to_column(check: &ParsedCheck, column_name: &str) -> bool {

@@ -110,6 +110,47 @@ impl MySqlIntrospector {
         Ok(())
     }
 
+    async fn introspect_check_lists(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
+        let sql = "SELECT CAST(tc.table_name AS CHAR) AS tbl, CAST(tc.constraint_name AS CHAR) AS name, CAST(cc.check_clause AS CHAR) AS clause
+            FROM information_schema.table_constraints tc
+            JOIN information_schema.check_constraints cc USING (constraint_schema, constraint_name)
+            WHERE tc.table_schema = ? AND tc.constraint_type = 'CHECK' AND tc.enforced = 'YES'
+            ORDER BY tc.table_name, tc.constraint_name";
+        let rows = match sqlx::query(sql)
+            .bind(&self.database_name)
+            .fetch_all(&self.pool)
+            .await
+        {
+            Ok(rows) => rows,
+            // Older MySQL versions accept CHECK syntax without enforcing it.
+            Err(sqlx::Error::Database(e))
+                if matches!(e.code().as_deref(), Some("42S02" | "42S22")) =>
+            {
+                return Ok(())
+            }
+            Err(source) => {
+                return Err(SeedKitError::Introspection {
+                    query: "fetch CHECK lists".into(),
+                    source,
+                })
+            }
+        };
+        for row in rows {
+            let clause: String = row.get("clause");
+            if let (Some(table), Some(parsed)) = (
+                tables.get_mut(&row.get::<String, _>("tbl")),
+                super::checks::parse_list(&sqlparser::dialect::MySqlDialect {}, &clause),
+            ) {
+                table.check_constraints.push(CheckConstraint {
+                    name: row.get("name"),
+                    expression: clause,
+                    parsed: Some(parsed),
+                });
+            }
+        }
+        Ok(())
+    }
+
     async fn introspect_primary_keys(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
         let query = r#"
             SELECT
@@ -287,6 +328,7 @@ impl SchemaIntrospector for MySqlIntrospector {
         self.introspect_unique_constraints(&mut schema.tables)
             .await?;
 
+        self.introspect_check_lists(&mut schema.tables).await?;
         Ok(schema)
     }
 }

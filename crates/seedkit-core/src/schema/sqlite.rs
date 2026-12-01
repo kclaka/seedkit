@@ -16,7 +16,7 @@ impl SqliteIntrospector {
     }
 
     async fn introspect_tables(&self) -> Result<IndexMap<String, Table>> {
-        let query = "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+        let query = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
         let rows = sqlx::query(query)
             .fetch_all(&self.pool)
             .await
@@ -28,7 +28,11 @@ impl SqliteIntrospector {
         let mut tables = IndexMap::new();
         for row in rows {
             let name: String = row.get("name");
-            tables.insert(name.clone(), Table::new(name));
+            let mut table = Table::new(name.clone());
+            if let Some(ddl) = row.get::<Option<String>, _>("sql") {
+                table.check_constraints = super::checks::sqlite_lists(&ddl);
+            }
+            tables.insert(name, table);
         }
         Ok(tables)
     }
