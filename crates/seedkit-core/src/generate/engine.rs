@@ -215,7 +215,7 @@ fn generate_row(
 
             if values.len() == columns.len()
                 && values.iter().all(|v| !v.is_null())
-                && !unique_tracker.try_insert(&table_plan.table_name, columns, &values)
+                && unique_tracker.contains(&table_plan.table_name, columns, &values)
             {
                 collision = true;
                 break;
@@ -223,6 +223,22 @@ fn generate_row(
         }
 
         if !collision {
+            if let Some(table) = schema.tables.get(&table_plan.table_name) {
+                for columns in table
+                    .unique_constraints
+                    .iter()
+                    .map(|u| &u.columns)
+                    .chain(table.primary_key.iter().map(|p| &p.columns))
+                {
+                    let values: Option<Vec<_>> = columns
+                        .iter()
+                        .map(|c| row.get(c).filter(|v| !v.is_null()))
+                        .collect();
+                    if let Some(values) = values {
+                        unique_tracker.try_insert(&table.name, columns, &values);
+                    }
+                }
+            }
             return Ok(row);
         }
 
@@ -435,10 +451,10 @@ fn generate_row_candidate(
             if needs_unique && !value.is_null() {
                 let mut final_value = value;
                 let mut col_attempts = 0;
-                while !unique_tracker.try_insert_single(
+                while unique_tracker.contains(
                     &table_plan.table_name,
-                    &col_plan.column_name,
-                    &final_value,
+                    std::slice::from_ref(&col_plan.column_name),
+                    &[&final_value],
                 ) {
                     col_attempts += 1;
                     if matches!(col_plan.strategy, GenerationStrategy::ReferenceKeys(_))
@@ -495,7 +511,20 @@ fn generate_row_candidate(
                 "composite",
                 &edge,
             );
-            let values = if fixed.is_empty() {
+            let one_to_one = table
+                .primary_key
+                .iter()
+                .map(|p| &p.columns)
+                .chain(table.unique_constraints.iter().map(|u| &u.columns))
+                .any(|key| {
+                    key.len() == fk.source_columns.len()
+                        && key.iter().all(|c| fk.source_columns.contains(c))
+                });
+            let values = if fixed.is_empty() && one_to_one {
+                // The parent tuple is unique. Pair rows directly rather than
+                // exhausting random retries as the available keys run out.
+                pool.get(row_index)
+            } else if fixed.is_empty() {
                 use rand::prelude::IndexedRandom;
                 pool.choose(rng)
             } else {

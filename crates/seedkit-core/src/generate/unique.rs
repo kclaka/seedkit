@@ -5,7 +5,7 @@ use crate::generate::value::Value;
 /// Tracks generated values for unique constraint enforcement.
 pub struct UniqueTracker {
     /// Map from constraint key (table + columns) to set of seen values.
-    constraints: HashMap<String, HashSet<String>>,
+    constraints: HashMap<(String, Vec<String>), HashSet<Vec<String>>>,
     /// Maximum retries before giving up.
     pub max_retries: usize,
 }
@@ -24,19 +24,20 @@ impl UniqueTracker {
         self.constraints.entry(key).or_default();
     }
 
+    /// Check a candidate without reserving its values before the whole row is accepted.
+    pub fn contains(&self, table_name: &str, columns: &[String], values: &[&Value]) -> bool {
+        self.constraints
+            .get(&constraint_key(table_name, columns))
+            .is_some_and(|seen| seen.contains(&value_key(values)))
+    }
+
     /// Check if a value (or composite value) has been seen before.
     /// If not, record it and return true. If duplicate, return false.
     pub fn try_insert(&mut self, table_name: &str, columns: &[String], values: &[&Value]) -> bool {
         let key = constraint_key(table_name, columns);
 
         if let Some(seen) = self.constraints.get_mut(&key) {
-            let value_key = values
-                .iter()
-                .map(|v| v.to_unique_key())
-                .collect::<Vec<_>>()
-                .join("|");
-
-            seen.insert(value_key)
+            seen.insert(value_key(values))
         } else {
             // Constraint not registered, allow anything
             true
@@ -66,14 +67,28 @@ impl Default for UniqueTracker {
     }
 }
 
-fn constraint_key(table_name: &str, columns: &[String]) -> String {
-    format!("{}:{}", table_name, columns.join(","))
+fn constraint_key(table_name: &str, columns: &[String]) -> (String, Vec<String>) {
+    (table_name.to_owned(), columns.to_vec())
+}
+
+fn value_key(values: &[&Value]) -> Vec<String> {
+    values.iter().map(|v| v.to_unique_key()).collect()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::borrow::Cow;
+
+    #[test]
+    fn compound_values_preserve_component_boundaries() {
+        let mut tracker = UniqueTracker::new();
+        let columns = vec!["a".to_owned(), "b".to_owned()];
+        tracker.register_constraint("pairs", &columns);
+        let string = |s: &'static str| Value::String(Cow::Borrowed(s));
+        assert!(tracker.try_insert("pairs", &columns, &[&string("a|b"), &string("c")]));
+        assert!(!tracker.contains("pairs", &columns, &[&string("a"), &string("b|c")]));
+    }
 
     #[test]
     fn test_unique_tracking() {
