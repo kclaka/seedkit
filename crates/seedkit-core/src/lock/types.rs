@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::classify::semantic::SemanticType;
-use crate::config::ColumnConfig;
+use crate::config::{ColumnConfig, FixtureValue};
 use crate::schema::types::DatabaseSchema;
 
 /// The seedkit.lock file structure for deterministic reproducibility.
@@ -100,7 +100,7 @@ pub struct LockConfig {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ColumnOverrideLock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub values: Option<Vec<String>>,
+    pub values: Option<Vec<FixtureValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weights: Option<Vec<f64>>,
 }

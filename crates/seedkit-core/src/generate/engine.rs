@@ -5,6 +5,7 @@ use rand::Rng;
 use std::borrow::Cow;
 use tracing::warn;
 
+use crate::config::FixtureValue;
 use crate::error::{Result, SeedKitError};
 use crate::generate::foreign_key::ForeignKeyPool;
 use crate::generate::plan::*;
@@ -298,7 +299,26 @@ fn generate_row_candidate(
         }
     }
 
+    let record = table_plan.records.get(row_index);
     for col_plan in &table_plan.column_plans {
+        if let Some(value) = record.and_then(|r| r.get(&col_plan.column_name)) {
+            if unique_tracker.contains(
+                &table_plan.table_name,
+                std::slice::from_ref(&col_plan.column_name),
+                &[value],
+            ) {
+                return Err(SeedKitError::Config {
+                    message: format!(
+                        "Duplicate fixed value for {}.{} in scenario record {}",
+                        table_plan.table_name,
+                        col_plan.column_name,
+                        row_index + 1
+                    ),
+                });
+            }
+            row.insert(col_plan.column_name.clone(), value.clone());
+            continue;
+        }
         if matches!(col_plan.strategy, GenerationStrategy::CompositeReference) {
             continue;
         }
@@ -444,18 +464,8 @@ fn generate_row_candidate(
                     ),
                 });
             }
-            GenerationStrategy::ValueList {
-                ref values,
-                ref weights,
-            } => {
-                if values.is_empty() {
-                    Value::Null
-                } else if let Some(ref w) = weights {
-                    weighted_pick(values, w, rng)
-                } else {
-                    let idx = rng.random_range(0..values.len());
-                    Value::String(Cow::Owned(values[idx].clone()))
-                }
+            GenerationStrategy::ValueList { values, weights } => {
+                pick_literal(values, weights.as_deref(), rng)
             }
             GenerationStrategy::Distribution { ref distribution } => {
                 generate_from_distribution(distribution, rng)
@@ -491,7 +501,12 @@ fn generate_row_candidate(
                             max_retries: unique_tracker.max_retries,
                         });
                     }
-                    final_value = provider_value(rng, row_index + col_attempts)?;
+                    final_value = match &col_plan.strategy {
+                        GenerationStrategy::ValueList { values, weights } => {
+                            pick_literal(values, weights.as_deref(), rng)
+                        }
+                        _ => provider_value(rng, row_index + col_attempts)?,
+                    };
                 }
                 row.insert(col_plan.column_name.clone(), final_value);
                 continue;
@@ -597,6 +612,16 @@ fn generate_row_candidate(
     Ok(row)
 }
 
+fn pick_literal(values: &[FixtureValue], weights: Option<&[f64]>, rng: &mut impl Rng) -> Value {
+    if values.is_empty() {
+        return Value::Null;
+    }
+    match weights {
+        Some(weights) => weighted_pick(values, weights, rng),
+        None => values[rng.random_range(0..values.len())].to_value(),
+    }
+}
+
 /// Weighted random selection from a value list.
 ///
 /// Uses cumulative distribution for O(n) selection.
@@ -604,9 +629,9 @@ fn generate_row_candidate(
 /// - All weights zero → uniform fallback
 /// - Negative weights → clamped to zero
 /// - Single value → always returns it
-fn weighted_pick(values: &[String], weights: &[f64], rng: &mut impl Rng) -> Value {
+fn weighted_pick(values: &[FixtureValue], weights: &[f64], rng: &mut impl Rng) -> Value {
     if values.len() == 1 {
-        return Value::String(Cow::Owned(values[0].clone()));
+        return values[0].to_value();
     }
 
     // Clamp negative weights to zero
@@ -616,7 +641,7 @@ fn weighted_pick(values: &[String], weights: &[f64], rng: &mut impl Rng) -> Valu
     if total <= 0.0 {
         // All weights are zero — uniform fallback
         let idx = rng.random_range(0..values.len());
-        return Value::String(Cow::Owned(values[idx].clone()));
+        return values[idx].to_value();
     }
 
     let roll: f64 = rng.random::<f64>() * total;
@@ -624,12 +649,12 @@ fn weighted_pick(values: &[String], weights: &[f64], rng: &mut impl Rng) -> Valu
     for (i, w) in clamped.iter().enumerate() {
         cumulative += w;
         if roll < cumulative {
-            return Value::String(Cow::Owned(values[i].clone()));
+            return values[i].to_value();
         }
     }
 
     // Floating-point edge case — return last value
-    Value::String(Cow::Owned(values.last().unwrap().clone()))
+    values.last().unwrap().to_value()
 }
 
 /// Generate a value from a sampled production distribution profile.
@@ -704,6 +729,7 @@ mod tests {
         GenerationPlan {
             scenario: Default::default(),
             table_plans: vec![TableGenerationPlan {
+                records: Vec::new(),
                 table_name: table.to_string(),
                 row_count,
                 column_plans: vec![ColumnGenerationPlan {

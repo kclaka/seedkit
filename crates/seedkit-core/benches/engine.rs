@@ -250,6 +250,7 @@ fn bench_value_list_strategy(c: &mut Criterion) {
     let plan = GenerationPlan {
         scenario: Default::default(),
         table_plans: vec![TableGenerationPlan {
+            records: Vec::new(),
             table_name: "items".to_string(),
             row_count: 10_000,
             column_plans: vec![ColumnGenerationPlan {
@@ -305,6 +306,7 @@ fn bench_distribution_strategy(c: &mut Criterion) {
     let plan = GenerationPlan {
         scenario: Default::default(),
         table_plans: vec![TableGenerationPlan {
+            records: Vec::new(),
             table_name: "items".to_string(),
             row_count: 10_000,
             column_plans: vec![ColumnGenerationPlan {

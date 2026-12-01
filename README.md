@@ -240,6 +240,28 @@ target_scope = "workspace_id"  # on members
 
 Scenario counts take precedence over general row settings for the tables they size. Per-parent counts and scope paths use single-column foreign keys. Both scope columns must reference the same table and key. If a workspace needs an assignee and has no eligible member, generation stops before output. Lock replay restores the selected definition even if the configuration file changes.
 
+Scenario records pin fields on the first rows of a table in declaration order. The remaining rows and fields use their normal generators. Records count toward the planned row total. Use scalar fields or natural keys in records and use the relationship settings above for foreign keys.
+
+```toml
+[scenarios.accounts.rows]
+users = 10
+
+[[scenarios.accounts.records.users]]
+username = "owner"
+is_admin = true
+quota = 25
+
+[[scenarios.accounts.records.users]]
+username = "paused-user"
+status = "suspended"
+
+[columns."users.quota"]
+values = [2, 5]
+weights = [0.7, 0.3]
+```
+
+Lists and records preserve string, integer, boolean, and finite floating-point literals in JSON exports and lock replay.
+
 ## Configuration
 
 Create a `seedkit.toml` in your project root:

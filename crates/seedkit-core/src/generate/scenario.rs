@@ -22,6 +22,9 @@ pub struct NamedScenario {
 #[serde(default, deny_unknown_fields)]
 pub struct Scenario {
     pub rows: BTreeMap<String, usize>,
+    /// Ordered scalar overrides within the table's planned rows.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub records: BTreeMap<String, Vec<BTreeMap<String, crate::config::FixtureValue>>>,
     /// "child.fk" -> exact number of children for every generated parent.
     pub per_parent: BTreeMap<String, usize>,
     pub scope: BTreeMap<String, Scope>,
@@ -88,7 +91,7 @@ impl Scenario {
     /// in dependency order so nested per-parent counts compose exactly.
     pub fn apply(&self, plan: &mut GenerationPlan, schema: &DatabaseSchema) -> Result<()> {
         let mut rules: BTreeMap<String, TableRules> = BTreeMap::new();
-        for name in self.rows.keys() {
+        for name in self.rows.keys().chain(self.records.keys()) {
             ensure!(
                 schema.tables.contains_key(name),
                 "Unknown scenario table {name}"
@@ -192,6 +195,41 @@ impl Scenario {
                     table.row_count = count
                         .checked_mul(*each)
                         .context("Scenario row count overflow")?;
+                }
+            }
+            if let Some(records) = self.records.get(&table.table_name) {
+                ensure!(
+                    records.len() <= table.row_count,
+                    "{} scenario records exceed the {} planned rows for {}",
+                    records.len(),
+                    table.row_count,
+                    table.table_name
+                );
+                let source = &schema.tables[&table.table_name];
+                for (index, record) in records.iter().enumerate() {
+                    let mut fixed = BTreeMap::new();
+                    for (name, literal) in record {
+                        let column = source.columns.get(name).with_context(|| {
+                            format!(
+                                "Unknown scenario column {}.{name} in record {}",
+                                source.name,
+                                index + 1
+                            )
+                        })?;
+                        ensure!(!column.is_auto_increment && !column.data_type.is_serial()
+                            && table.column_plans.iter().any(|c| &c.column_name == name && !matches!(c.strategy, GenerationStrategy::Skip))
+                            && !source.foreign_keys.iter().any(|fk| fk.source_columns.contains(name)),
+                            "Scenario record {} cannot assign database- or relationship-managed column {}.{name}",index+1,source.name);
+                        ensure!(
+                            literal.fits(column),
+                            "Value for {}.{name} in scenario record {} is incompatible with {}",
+                            source.name,
+                            index + 1,
+                            column.raw_type
+                        );
+                        fixed.insert(name.clone(), literal.to_value());
+                    }
+                    table.records.push(fixed);
                 }
             }
             counts.insert(table.table_name.clone(), table.row_count);
