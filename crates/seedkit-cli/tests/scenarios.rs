@@ -218,3 +218,97 @@ async fn empty_and_invalid_scenarios_are_checked_before_output() {
         0
     );
 }
+
+#[tokio::test]
+async fn typed_records_fill_the_first_rows_and_survive_lock_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let p = dir.path();
+    let mut db = setup(p).await;
+    sqlx::query("CREATE TABLE accounts (id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, enabled BOOLEAN NOT NULL, quota INTEGER NOT NULL, rate REAL NOT NULL)")
+        .execute(&mut db).await.unwrap();
+    let config = r#"
+[columns."accounts.enabled"]
+values = [true, false]
+weights = [0, 1]
+[columns."accounts.quota"]
+values = [2, 5]
+[columns."accounts.rate"]
+values = [0.75]
+[scenarios.demo.rows]
+accounts = 8
+[[scenarios.demo.records.accounts]]
+username = 'owner'
+enabled = true
+quota = 25
+[[scenarios.demo.records.accounts]]
+username = 'paused'
+"#;
+    fs::write(p.join("seedkit.toml"), config).unwrap();
+    let args = [
+        "generate",
+        "--include",
+        "accounts",
+        "--scenario",
+        "demo",
+        "--seed",
+        "5",
+        "--format",
+        "json",
+    ];
+    let expected = ok(run(p, &args));
+    let data: Value = serde_json::from_str(&expected).unwrap();
+    let rows = data["accounts"].as_array().unwrap();
+    assert_eq!(rows.len(), 8);
+    assert_eq!(rows[0]["username"], "owner");
+    assert_eq!(rows[0]["enabled"], true);
+    assert_eq!(rows[0]["quota"], 25);
+    assert_eq!(rows[1]["username"], "paused");
+    assert!(rows[1..]
+        .iter()
+        .all(|r| r["enabled"] == false && matches!(r["quota"].as_i64(), Some(2 | 5))));
+    assert!(rows.iter().all(|r| r["rate"].as_f64() == Some(0.75)));
+    fs::remove_file(p.join("seedkit.toml")).unwrap();
+    assert_eq!(
+        ok(run(p, &["generate", "--from-lock", "--format", "json"])),
+        expected
+    );
+    assert!(ok(run(p, &["preview", "--from-lock"])).contains("owner"));
+    ok(run(p, &["generate", "--from-lock", "--output", "direct"]));
+    let quota: i64 =
+        sqlx::query_scalar("SELECT quota FROM accounts WHERE username='owner' AND enabled")
+            .fetch_one(&mut db)
+            .await
+            .unwrap();
+    assert_eq!(quota, 25);
+    for (invalid, error) in [
+        (
+            config.replace("accounts = 8", "accounts = 1"),
+            "planned rows",
+        ),
+        (
+            config.replace("username = 'owner'", "id = 10"),
+            "managed column",
+        ),
+        (
+            config.replace("username = 'owner'", "unrecognized = 10"),
+            "Unknown scenario column",
+        ),
+        (
+            config.replace("username = 'paused'", "username = 'owner'"),
+            "Duplicate fixed value",
+        ),
+        (
+            config.replace("username = 'owner'", "username = true"),
+            "incompatible",
+        ),
+    ] {
+        fs::write(p.join("seedkit.toml"), invalid).unwrap();
+        let out = run(p, &args);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains(error),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    }
+}

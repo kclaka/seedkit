@@ -40,7 +40,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 
 use crate::error::{Result, SeedKitError};
 
@@ -108,12 +108,69 @@ pub struct TableConfig {
     pub rows: Option<usize>,
 }
 
+/// Scalar fixture literals keep their TOML and JSON types through lock replay.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum FixtureValue {
+    Text(String),
+    Integer(i64),
+    Boolean(bool),
+    Float(#[serde(deserialize_with = "finite_float")] f64),
+}
+
+fn finite_float<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<f64, D::Error> {
+    let value = f64::deserialize(deserializer)?;
+    if value.is_finite() {
+        Ok(value)
+    } else {
+        Err(serde::de::Error::custom("fixture number must be finite"))
+    }
+}
+
+impl From<&str> for FixtureValue {
+    fn from(value: &str) -> Self {
+        Self::Text(value.into())
+    }
+}
+
+impl FixtureValue {
+    pub(crate) fn fits(&self, column: &crate::schema::types::Column) -> bool {
+        use crate::schema::types::DataType;
+        match self {
+            Self::Text(s) => column
+                .enum_values
+                .as_ref()
+                .is_none_or(|labels| labels.contains(s)),
+            Self::Boolean(_) => {
+                matches!(column.data_type, DataType::Boolean) || column.raw_type == "tinyint"
+            }
+            Self::Integer(_) => column.data_type.is_numeric(),
+            Self::Float(_) => matches!(
+                column.data_type,
+                DataType::Float | DataType::Double | DataType::Numeric | DataType::Money
+            ),
+        }
+    }
+
+    pub fn to_value(&self) -> crate::generate::value::Value {
+        use crate::generate::value::Value;
+        match self {
+            Self::Text(s) => Value::String(s.clone().into()),
+            Self::Integer(i) => Value::Int(*i),
+            Self::Boolean(b) => Value::Bool(*b),
+            Self::Float(f) => Value::Float(*f),
+        }
+    }
+}
+
 /// Per-column configuration override.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default)]
 pub struct ColumnConfig {
     /// Fixed list of values to pick from.
-    pub values: Option<Vec<String>>,
+    pub values: Option<Vec<FixtureValue>>,
     /// Weights for each value (must be same length as `values`).
     pub weights: Option<Vec<f64>>,
     /// Path to a custom JS or WASM provider.
@@ -319,7 +376,7 @@ break_cycle_at = ["users.invited_by_id", "comments.parent_id"]
         assert_eq!(config.tables["orders"].rows, Some(5000));
 
         let colors = config.columns["products.color"].values.as_ref().unwrap();
-        assert_eq!(colors, &["red", "blue", "green"]);
+        assert_eq!(colors, &["red", "blue", "green"].map(FixtureValue::from));
 
         let weights = config.columns["products.color"].weights.as_ref().unwrap();
         assert_eq!(weights.len(), 3);

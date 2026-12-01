@@ -40,6 +40,8 @@ pub struct GenerationPlan {
 /// Generation plan for a single table.
 #[derive(Debug, Clone)]
 pub struct TableGenerationPlan {
+    /// Field overrides for the first scenario rows, in declaration order.
+    pub records: Vec<BTreeMap<String, crate::generate::value::Value>>,
     pub table_name: String,
     pub row_count: usize,
     pub column_plans: Vec<ColumnGenerationPlan>,
@@ -93,7 +95,7 @@ pub enum GenerationStrategy {
     /// Pick from a user-configured value list (from seedkit.toml).
     /// Distinct from EnumValue which comes from database schema enum types.
     ValueList {
-        values: Vec<String>,
+        values: Vec<crate::config::FixtureValue>,
         weights: Option<Vec<f64>>,
     },
     /// Keys bound by a scenario or existing-parent pool, in child row order.
@@ -367,6 +369,7 @@ impl GenerationPlan {
             }
 
             table_plans.push(TableGenerationPlan {
+                records: Vec::new(),
                 table_name: table_name.clone(),
                 row_count,
                 column_plans,
