@@ -118,6 +118,9 @@ pub struct Column {
     pub nullable: bool,
     pub has_default: bool,
     pub is_auto_increment: bool,
+    /// Value is computed by the database from a generation expression.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub is_generated: bool,
     pub max_length: Option<u32>,
     pub numeric_precision: Option<u32>,
     pub numeric_scale: Option<u32>,
@@ -134,6 +137,7 @@ impl Column {
             nullable: true,
             has_default: false,
             is_auto_increment: false,
+            is_generated: false,
             max_length: None,
             numeric_precision: None,
             numeric_scale: None,

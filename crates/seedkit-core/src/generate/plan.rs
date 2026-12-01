@@ -206,7 +206,8 @@ impl GenerationPlan {
             // Group columns by their correlation group
             let mut group_map: BTreeMap<CorrelationGroup, Vec<(String, SemanticType)>> =
                 BTreeMap::new();
-            for (col_name, _column) in &table.columns {
+            let writable_columns = || table.columns.iter().filter(|(_, c)| !c.is_generated);
+            for (col_name, _) in writable_columns() {
                 if let Some(st) = classifications.get(&(table_name.clone(), col_name.clone())) {
                     if let Some(group) = st.correlation_group() {
                         group_map
@@ -235,7 +236,7 @@ impl GenerationPlan {
                 .map(|pk| pk.columns.iter().map(|s| s.as_str()).collect())
                 .unwrap_or_default();
 
-            for (col_name, column) in &table.columns {
+            for (col_name, column) in writable_columns() {
                 let semantic_type = classifications
                     .get(&(table_name.clone(), col_name.clone()))
                     .copied()

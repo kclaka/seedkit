@@ -96,6 +96,8 @@ impl MySqlIntrospector {
             column.nullable = is_nullable == "YES";
             column.has_default = column_default.is_some();
             column.is_auto_increment = is_auto;
+            column.is_generated =
+                extra.contains("VIRTUAL GENERATED") || extra.contains("STORED GENERATED");
             column.max_length = max_length.map(|v| v as u32);
             column.numeric_precision = numeric_precision.map(|v| v as u32);
             column.numeric_scale = numeric_scale.map(|v| v as u32);

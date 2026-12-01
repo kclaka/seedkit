@@ -36,12 +36,13 @@ impl SqliteIntrospector {
     async fn introspect_columns(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
         let table_names: Vec<String> = tables.keys().cloned().collect();
         for table_name in table_names {
-            let query = format!("PRAGMA table_info(\"{}\")", table_name);
-            let rows = sqlx::query(&query)
+            let query = "SELECT * FROM pragma_table_xinfo(?) WHERE hidden != 1 ORDER BY cid";
+            let rows = sqlx::query(query)
+                .bind(&table_name)
                 .fetch_all(&self.pool)
                 .await
                 .map_err(|e| SeedKitError::Introspection {
-                    query: format!("PRAGMA table_info({})", table_name),
+                    query: format!("PRAGMA table_xinfo({})", table_name),
                     source: e,
                 })?;
 
@@ -61,6 +62,7 @@ impl SqliteIntrospector {
                 column.nullable = notnull == 0;
                 column.has_default = dflt_value.is_some();
                 column.is_auto_increment = is_auto;
+                column.is_generated = matches!(row.get::<i32, _>("hidden"), 2 | 3);
                 column.ordinal_position = cid as u32;
 
                 if let Some(table) = tables.get_mut(&table_name) {
