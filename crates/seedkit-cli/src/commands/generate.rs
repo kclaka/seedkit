@@ -21,9 +21,16 @@ use seedkit_core::lock::types::{LockConfig, LockFile};
 use seedkit_core::output;
 use seedkit_core::schema::types::{DatabaseSchema, DatabaseType};
 
-use crate::args::{GenerateArgs, OutputFormat};
+use crate::args::{GenerateArgs, GenerationOptions, OutputFormat};
 
-pub async fn run(args: &GenerateArgs) -> Result<()> {
+pub(super) struct Prepared {
+    pub plan: GenerationPlan,
+    pub schema: DatabaseSchema,
+    db_url: String,
+    lock_config: LockConfig,
+}
+
+pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
 
@@ -106,7 +113,10 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     let rule_classifications = classify_schema(&schema);
 
     // Optionally enhance with LLM classification (--ai flag)
-    let (classifications, ai_cache) = if args.ai {
+    let use_ai = args.ai
+        || (restored_lock.is_none()
+            && config.as_ref().and_then(|c| c.generate.ai).unwrap_or(false));
+    let (classifications, ai_cache) = if use_ai {
         enhance_with_llm(&rule_classifications, &schema, args.model.as_deref()).await?
     } else if let Some(ref lf) = restored_lock {
         // Restore cached AI classifications from lock file
@@ -148,14 +158,10 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         }
 
         // Row count: CLI --rows takes priority, then seedkit.toml, then default (100)
-        let rows = if args.rows != 100 {
-            args.rows
-        } else {
-            config
-                .as_ref()
-                .and_then(|c| c.generate.rows)
-                .unwrap_or(args.rows)
-        };
+        let rows = args
+            .rows
+            .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
+            .unwrap_or(100);
 
         (seed, rows, overrides, None)
     };
@@ -168,7 +174,24 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             lf.config.exclude_tables.clone(),
         )
     } else {
-        (args.include.clone(), args.exclude.clone())
+        (
+            if args.include.is_empty() {
+                config
+                    .as_ref()
+                    .and_then(|c| c.generate.include.clone())
+                    .unwrap_or_default()
+            } else {
+                args.include.clone()
+            },
+            if args.exclude.is_empty() {
+                config
+                    .as_ref()
+                    .and_then(|c| c.generate.exclude.clone())
+                    .unwrap_or_default()
+            } else {
+                args.exclude.clone()
+            },
+        )
     };
     let filtered_order =
         filter_insertion_order(&insertion_order.tables, &schema, &include, &exclude);
@@ -214,6 +237,52 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         &column_overrides,
         dist_profiles.as_deref(),
     );
+
+    let lock_config = LockConfig {
+        default_row_count: row_count,
+        table_row_overrides,
+        ai_enabled: use_ai
+            || restored_lock
+                .as_ref()
+                .is_some_and(|lf| lf.config.ai_enabled),
+        include_tables: include,
+        exclude_tables: exclude,
+        ai_classifications: ai_cache,
+        column_overrides: if column_overrides.is_empty() {
+            None
+        } else {
+            Some(
+                column_overrides
+                    .iter()
+                    .filter(|(_, cfg)| cfg.values.is_some())
+                    .map(|(k, cfg)| {
+                        (
+                            k.clone(),
+                            seedkit_core::lock::types::ColumnOverrideLock {
+                                values: cfg.values.clone(),
+                                weights: cfg.weights.clone(),
+                            },
+                        )
+                    })
+                    .collect(),
+            )
+        },
+    };
+    Ok(Prepared {
+        plan,
+        schema,
+        db_url,
+        lock_config,
+    })
+}
+
+pub async fn run(args: &GenerateArgs) -> Result<()> {
+    let Prepared {
+        plan,
+        schema,
+        db_url,
+        lock_config,
+    } = prepare(&args.options).await?;
 
     // Phase 3: Generate data
     let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
@@ -313,41 +382,12 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     // Write lock file (always, so teammates can reproduce)
     let lock_file = LockFile::new(
         compute_schema_hash(&schema),
-        seed,
+        plan.seed,
         plan.base_time,
-        LockConfig {
-            default_row_count: row_count,
-            table_row_overrides,
-            ai_enabled: args.ai
-                || restored_lock
-                    .as_ref()
-                    .is_some_and(|lf| lf.config.ai_enabled),
-            include_tables: include,
-            exclude_tables: exclude,
-            ai_classifications: ai_cache,
-            column_overrides: if column_overrides.is_empty() {
-                None
-            } else {
-                Some(
-                    column_overrides
-                        .iter()
-                        .filter(|(_, cfg)| cfg.values.is_some())
-                        .map(|(k, cfg)| {
-                            (
-                                k.clone(),
-                                seedkit_core::lock::types::ColumnOverrideLock {
-                                    values: cfg.values.clone(),
-                                    weights: cfg.weights.clone(),
-                                },
-                            )
-                        })
-                        .collect(),
-                )
-            },
-        },
+        lock_config,
         schema,
     );
-    lock::write_lock_file(&lock_file, lock_path)?;
+    lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 
     Ok(())
