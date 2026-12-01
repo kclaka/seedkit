@@ -158,25 +158,25 @@ Foreign keys can reference a primary key, a unique column, or an ordered set of 
 
 ### `seedkit sample`
 
-Extract statistical distributions from a production database (read-only replica recommended). Automatically masks PII columns.
+SeedKit samples numeric aggregates, row-count ratios and database enum frequencies. To record literal labels from a text column, select it with `--allow-text table.column`. SeedKit skips known PII columns before querying labels.
 
 ```bash
 # Sample all tables
 seedkit sample --db postgres://readonly-replica:5432/myapp
 
 # Sample specific tables with custom limits
-seedkit sample --db postgres://localhost/myapp --tables users,orders --categorical-limit 100
+seedkit sample --db postgres://localhost/myapp --tables users,orders --allow-text orders.status --categorical-limit 100
 
 # Custom output path
 seedkit sample --db postgres://localhost/myapp -o profiles.json
 ```
 
 This creates `seedkit.distributions.json` with:
-- **Categorical distributions** -- value frequencies for text/enum columns (PII columns auto-masked)
+- **Categorical distributions** -- value frequencies for enums and explicitly selected text columns
 - **Numeric distributions** -- min, max, mean, stddev for numeric columns
 - **FK ratios** -- child-to-parent row count ratios (e.g., 3.2 orders per user)
 
-Then use with `seedkit generate --subset seedkit.distributions.json` to produce data that mirrors production patterns.
+Use `seedkit generate --subset seedkit.distributions.json` to generate data with these distributions. Existing profile files retain any literal text saved by earlier versions. Run `sample` again to apply the new defaults.
 
 ### `seedkit introspect`
 

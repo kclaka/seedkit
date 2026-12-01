@@ -2,7 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 
 use crate::error::{Result, SeedKitError};
-use crate::schema::types::{DatabaseSchema, DatabaseType};
+use crate::sample::mask::is_pii_column;
+use crate::schema::types::{Column, DatabaseSchema, DatabaseType};
 
 /// Statistical distribution profile extracted from production data.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -38,6 +39,8 @@ pub enum ColumnDistribution {
 pub struct SampleOptions {
     /// Only sample these tables (None = all tables).
     pub tables: Option<Vec<String>>,
+    /// Qualified free-text columns whose source labels may be recorded.
+    pub allow_text: Vec<(String, String)>,
     /// Maximum number of distinct values to extract for categorical distributions.
     pub categorical_limit: usize,
     /// Minimum number of rows a table must have to be sampled.
@@ -48,9 +51,34 @@ impl Default for SampleOptions {
     fn default() -> Self {
         Self {
             tables: None,
+            allow_text: Vec::new(),
             categorical_limit: 50,
             min_row_count: 10,
         }
+    }
+}
+
+impl SampleOptions {
+    fn sample_labels(&self, table: &str, column: &Column) -> bool {
+        !is_pii_column(&column.name)
+            && (column.enum_values.is_some()
+                || (column.data_type.is_string()
+                    && self
+                        .allow_text
+                        .iter()
+                        .any(|(t, c)| t == table && c == &column.name)))
+    }
+
+    fn validate(&self, schema: &DatabaseSchema) -> Result<()> {
+        for (table, name) in &self.allow_text {
+            let column = schema.tables.get(table).and_then(|t| t.columns.get(name));
+            if !column.is_some_and(|c| self.sample_labels(table, c)) {
+                return Err(SeedKitError::Config {
+                    message: format!("Cannot sample labels for {table}.{name}: expected an existing text or enum column outside the PII mask"),
+                });
+            }
+        }
+        Ok(())
     }
 }
 
@@ -181,6 +209,7 @@ pub async fn extract_distributions(
     schema: &DatabaseSchema,
     options: &SampleOptions,
 ) -> Result<Vec<DistributionProfile>> {
+    options.validate(schema)?;
     let tables_to_sample: Vec<&String> = if let Some(ref include) = options.tables {
         schema
             .tables
@@ -317,8 +346,7 @@ async fn extract_table_profile_pg(
                     );
                 }
             }
-        } else if column.data_type.is_string() || column.enum_values.is_some() {
-            // Only sample categoricals if cardinality is reasonable
+        } else if options.sample_labels(table_name, column) {
             let sql = categorical_from(
                 &quoted_table,
                 col_name,
@@ -406,7 +434,7 @@ async fn extract_table_profile_mysql(
                     );
                 }
             }
-        } else if column.data_type.is_string() || column.enum_values.is_some() {
+        } else if options.sample_labels(table_name, column) {
             let sql = categorical_query(
                 table_name,
                 col_name,
@@ -494,7 +522,7 @@ async fn extract_table_profile_sqlite(
                     );
                 }
             }
-        } else if column.data_type.is_string() || column.enum_values.is_some() {
+        } else if options.sample_labels(table_name, column) {
             let sql = categorical_query(
                 table_name,
                 col_name,
@@ -643,6 +671,19 @@ mod tests {
     fn test_row_count_query() {
         let sql = row_count_query("users", DatabaseType::PostgreSQL);
         assert_eq!(sql, "SELECT COUNT(*) AS cnt FROM \"users\"");
+    }
+
+    #[test]
+    fn samples_declared_enums_without_text_opt_in() {
+        let mut col = Column::new(
+            "status".into(),
+            crate::schema::types::DataType::Enum("state".into()),
+            "state".into(),
+        );
+        col.enum_values = Some(vec!["open".into()]);
+        assert!(SampleOptions::default().sample_labels("orders", &col));
+        col.name = "email".into();
+        assert!(!SampleOptions::default().sample_labels("orders", &col));
     }
 
     #[test]
