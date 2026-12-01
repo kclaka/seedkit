@@ -30,6 +30,8 @@ pub struct LockFile {
     pub schema_hash: String,
     /// Random seed used for generation.
     pub seed: u64,
+    #[serde(default = "crate::generate::random::GeneratorVersion::legacy")]
+    pub generator_version: crate::generate::random::GeneratorVersion,
     /// SeedKit version that generated this lock file.
     pub seedkit_version: String,
     /// Generation configuration.
@@ -116,6 +118,7 @@ impl LockFile {
         Self {
             schema_hash,
             seed,
+            generator_version: Default::default(),
             seedkit_version: env!("CARGO_PKG_VERSION").to_string(),
             config,
             schema_snapshot: schema,

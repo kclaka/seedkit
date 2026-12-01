@@ -1,0 +1,59 @@
+use rand::{rngs::StdRng, SeedableRng};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+/// The random-stream layout is part of the lock-file format.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum GeneratorVersion {
+    SequentialV1,
+    #[default]
+    FieldsV2,
+}
+
+impl GeneratorVersion {
+    pub(crate) fn legacy() -> Self {
+        Self::SequentialV1
+    }
+}
+
+pub(super) struct RandomStreams {
+    version: GeneratorVersion,
+    seed: u64,
+    rng: StdRng,
+}
+
+impl RandomStreams {
+    pub fn new(seed: u64, version: GeneratorVersion) -> Self {
+        Self {
+            version,
+            seed,
+            rng: StdRng::seed_from_u64(seed),
+        }
+    }
+
+    /// V1 consumes a single stream in plan order. V2 starts an independent
+    /// stream for each field or correlation group and each candidate retry.
+    pub fn stream(
+        &mut self,
+        table: &str,
+        row: usize,
+        attempt: usize,
+        domain: &str,
+        name: &str,
+    ) -> &mut StdRng {
+        if self.version == GeneratorVersion::FieldsV2 {
+            let mut hash = Sha256::new();
+            hash.update(b"seedkit/fields-v2");
+            hash.update(self.seed.to_le_bytes());
+            hash.update((row as u64).to_le_bytes());
+            hash.update((attempt as u64).to_le_bytes());
+            for part in [table, domain, name] {
+                hash.update((part.len() as u64).to_le_bytes());
+                hash.update(part.as_bytes());
+            }
+            self.rng = StdRng::from_seed(hash.finalize().into());
+        }
+        &mut self.rng
+    }
+}

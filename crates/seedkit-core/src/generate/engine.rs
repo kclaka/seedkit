@@ -1,7 +1,7 @@
+use crate::generate::random::RandomStreams;
 use indexmap::IndexMap;
 use rand::rngs::StdRng;
 use rand::Rng;
-use rand::SeedableRng;
 use std::borrow::Cow;
 use tracing::warn;
 
@@ -48,7 +48,7 @@ pub fn execute_plan(
     schema: &DatabaseSchema,
     progress_callback: Option<&dyn Fn(&str, usize, usize)>,
 ) -> Result<GeneratedData> {
-    let mut rng = StdRng::seed_from_u64(plan.seed);
+    let mut streams = RandomStreams::new(plan.seed, plan.generator_version);
     let mut fk_pool = ForeignKeyPool::new();
     let mut unique_tracker = UniqueTracker::new();
     let mut generated = GeneratedData {
@@ -79,7 +79,7 @@ pub fn execute_plan(
             let row = generate_row(
                 table_plan,
                 row_idx,
-                &mut rng,
+                &mut streams,
                 &fk_pool,
                 &mut unique_tracker,
                 schema,
@@ -111,16 +111,18 @@ pub fn execute_plan(
     // after all INSERTs to resolve circular dependencies.
     for deferred in &plan.deferred_edges {
         if let Some(rows) = generated.tables.get(&deferred.source_table) {
+            let edge = deferred.source_columns.join("\0");
             for (row_idx, _row) in rows.iter().enumerate() {
+                let rng = streams.stream(&deferred.source_table, row_idx, 0, "deferred", &edge);
                 let values = if let [col] = deferred.target_columns.as_slice() {
                     fk_pool
-                        .pick_reference(&deferred.target_table, col, &mut rng)
+                        .pick_reference(&deferred.target_table, col, rng)
                         .map(|v| vec![v])
                 } else {
                     use rand::prelude::IndexedRandom;
                     fk_pool
                         .tuples(&deferred.target_table, &deferred.target_columns)
-                        .choose(&mut rng)
+                        .choose(rng)
                         .cloned()
                 };
                 if let Some(values) = values {
@@ -152,7 +154,7 @@ const MAX_ROW_RETRIES: usize = 50;
 fn generate_row(
     table_plan: &TableGenerationPlan,
     row_index: usize,
-    rng: &mut StdRng,
+    streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     schema: &DatabaseSchema,
@@ -181,8 +183,8 @@ fn generate_row(
     loop {
         let row = generate_row_candidate(
             table_plan,
-            row_index,
-            rng,
+            (row_index, attempts),
+            streams,
             fk_pool,
             unique_tracker,
             schema,
@@ -249,8 +251,8 @@ fn generate_row(
 /// Generate a single candidate row (columns only, no composite unique check).
 fn generate_row_candidate(
     table_plan: &TableGenerationPlan,
-    row_index: usize,
-    rng: &mut StdRng,
+    (row_index, attempt): (usize, usize),
+    streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     schema: &DatabaseSchema,
@@ -261,6 +263,13 @@ fn generate_row_candidate(
     // First pass: generate correlated groups
     let mut correlated_values: IndexMap<String, Value> = IndexMap::new();
     for group_plan in &table_plan.correlation_groups {
+        let rng = streams.stream(
+            &table_plan.table_name,
+            row_index,
+            attempt,
+            "group",
+            &group_plan.group.to_string(),
+        );
         let group_values = crate::generate::correlated::generate_correlated_group(
             group_plan, row_index, rng, base_time,
         );
@@ -273,6 +282,13 @@ fn generate_row_candidate(
         if matches!(col_plan.strategy, GenerationStrategy::CompositeReference) {
             continue;
         }
+        let rng = streams.stream(
+            &table_plan.table_name,
+            row_index,
+            attempt,
+            "column",
+            &col_plan.column_name,
+        );
         // Check null probability
         if col_plan.nullable && col_plan.null_probability > 0.0 {
             let roll: f64 = rng.random();
@@ -467,6 +483,14 @@ fn generate_row_candidate(
                 .source_columns
                 .iter()
                 .all(|col| table.columns[col].nullable);
+            let edge = fk.source_columns.join("\0");
+            let rng = streams.stream(
+                &table_plan.table_name,
+                row_index,
+                attempt,
+                "composite",
+                &edge,
+            );
             let one_to_one = table
                 .primary_key
                 .iter()
@@ -628,6 +652,7 @@ mod tests {
             seed: 42,
             default_row_count: row_count,
             base_time: chrono::Utc::now().naive_utc(),
+            generator_version: Default::default(),
             sequence_offset: 0,
         }
     }
