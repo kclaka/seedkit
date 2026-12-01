@@ -376,10 +376,10 @@ pub enum ForeignKeyAction {
 impl ForeignKeyAction {
     pub fn parse_action(s: &str) -> Self {
         match s.to_uppercase().as_str() {
-            "CASCADE" => ForeignKeyAction::Cascade,
-            "SET NULL" => ForeignKeyAction::SetNull,
-            "SET DEFAULT" => ForeignKeyAction::SetDefault,
-            "RESTRICT" => ForeignKeyAction::Restrict,
+            "CASCADE" | "C" => ForeignKeyAction::Cascade,
+            "SET NULL" | "N" => ForeignKeyAction::SetNull,
+            "SET DEFAULT" | "D" => ForeignKeyAction::SetDefault,
+            "RESTRICT" | "R" => ForeignKeyAction::Restrict,
             _ => ForeignKeyAction::NoAction,
         }
     }

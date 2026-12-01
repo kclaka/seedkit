@@ -86,35 +86,6 @@ pub fn execute_plan(
                 plan.base_time,
             )?;
 
-            // Record PK values into the FK pool so child tables can reference them.
-            // For auto-increment PKs that we skip during generation,
-            // synthesize sequential IDs offset by `sequence_offset`.
-            if let Some(table) = schema.tables.get(&table_plan.table_name) {
-                if let Some(pk) = &table.primary_key {
-                    for pk_col in &pk.columns {
-                        if let Some(value) = row.get(pk_col) {
-                            if !value.is_null() {
-                                fk_pool.record_value(&table_plan.table_name, pk_col, value.clone());
-                            }
-                        } else {
-                            // Auto-increment PK not in row — synthesize sequential ID
-                            let col = table.columns.get(pk_col);
-                            let is_auto = col
-                                .map(|c| c.is_auto_increment || c.data_type.is_serial())
-                                .unwrap_or(false);
-                            if is_auto {
-                                let id = plan.sequence_offset as i64 + row_idx as i64 + 1;
-                                fk_pool.record_value(
-                                    &table_plan.table_name,
-                                    pk_col,
-                                    Value::Int(id),
-                                );
-                            }
-                        }
-                    }
-                }
-            }
-
             table_rows.push(row);
             rows_generated += 1;
 
@@ -128,6 +99,9 @@ pub fn execute_plan(
             }
         }
 
+        if let Some(table) = schema.tables.get(&table_plan.table_name) {
+            fk_pool.record_table(table, &table_rows, schema, plan.sequence_offset);
+        }
         generated
             .tables
             .insert(table_plan.table_name.clone(), table_rows);
@@ -138,18 +112,23 @@ pub fn execute_plan(
     for deferred in &plan.deferred_edges {
         if let Some(rows) = generated.tables.get(&deferred.source_table) {
             for (row_idx, _row) in rows.iter().enumerate() {
-                for (src_col, tgt_col) in deferred
-                    .source_columns
-                    .iter()
-                    .zip(deferred.target_columns.iter())
-                {
-                    if let Some(value) =
-                        fk_pool.pick_reference(&deferred.target_table, tgt_col, &mut rng)
-                    {
+                let values = if let [col] = deferred.target_columns.as_slice() {
+                    fk_pool
+                        .pick_reference(&deferred.target_table, col, &mut rng)
+                        .map(|v| vec![v])
+                } else {
+                    use rand::prelude::IndexedRandom;
+                    fk_pool
+                        .tuples(&deferred.target_table, &deferred.target_columns)
+                        .choose(&mut rng)
+                        .cloned()
+                };
+                if let Some(values) = values {
+                    for (col, value) in deferred.source_columns.iter().zip(values) {
                         generated.deferred_updates.push(DeferredUpdate {
                             table_name: deferred.source_table.clone(),
                             row_index: row_idx,
-                            column_name: src_col.clone(),
+                            column_name: col.clone(),
                             value,
                         });
                     }
@@ -179,17 +158,24 @@ fn generate_row(
     schema: &DatabaseSchema,
     base_time: chrono::NaiveDateTime,
 ) -> Result<IndexMap<String, Value>> {
-    let composite_constraints: Vec<&Vec<String>> = schema
-        .tables
-        .get(&table_plan.table_name)
-        .map(|t| {
-            t.unique_constraints
-                .iter()
-                .filter(|uc| uc.columns.len() > 1)
-                .map(|uc| &uc.columns)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut composite_constraints = Vec::new();
+    if let Some(table) = schema.tables.get(&table_plan.table_name) {
+        for columns in table
+            .unique_constraints
+            .iter()
+            .map(|u| &u.columns)
+            .chain(table.primary_key.iter().map(|pk| &pk.columns))
+        {
+            let grouped = columns.len() > 1
+                || table_plan.column_plans.iter().any(|c| {
+                    matches!(c.strategy, GenerationStrategy::CompositeReference)
+                        && columns.contains(&c.column_name)
+                });
+            if grouped && !composite_constraints.contains(&columns) {
+                composite_constraints.push(columns);
+            }
+        }
+    }
 
     let mut attempts = 0;
     loop {
@@ -209,7 +195,8 @@ fn generate_row(
             let values: Vec<&Value> = columns.iter().filter_map(|col| row.get(col)).collect();
 
             if values.len() == columns.len()
-                && !unique_tracker.try_insert(&table_plan.table_name, columns, &values)
+                && values.iter().all(|v| !v.is_null())
+                && unique_tracker.contains(&table_plan.table_name, columns, &values)
             {
                 collision = true;
                 break;
@@ -217,6 +204,22 @@ fn generate_row(
         }
 
         if !collision {
+            if let Some(table) = schema.tables.get(&table_plan.table_name) {
+                for columns in table
+                    .unique_constraints
+                    .iter()
+                    .map(|u| &u.columns)
+                    .chain(table.primary_key.iter().map(|p| &p.columns))
+                {
+                    let values: Option<Vec<_>> = columns
+                        .iter()
+                        .map(|c| row.get(c).filter(|v| !v.is_null()))
+                        .collect();
+                    if let Some(values) = values {
+                        unique_tracker.try_insert(&table.name, columns, &values);
+                    }
+                }
+            }
             return Ok(row);
         }
 
@@ -267,6 +270,9 @@ fn generate_row_candidate(
     }
 
     for col_plan in &table_plan.column_plans {
+        if matches!(col_plan.strategy, GenerationStrategy::CompositeReference) {
+            continue;
+        }
         // Check null probability
         if col_plan.nullable && col_plan.null_probability > 0.0 {
             let roll: f64 = rng.random();
@@ -296,6 +302,7 @@ fn generate_row_candidate(
             }
         };
         let value = match &col_plan.strategy {
+            GenerationStrategy::CompositeReference => unreachable!("assigned as a tuple"),
             GenerationStrategy::AutoIncrement => {
                 // Skip — database handles this
                 continue;
@@ -410,10 +417,10 @@ fn generate_row_candidate(
             if needs_unique && !value.is_null() {
                 let mut final_value = value;
                 let mut col_attempts = 0;
-                while !unique_tracker.try_insert_single(
+                while unique_tracker.contains(
                     &table_plan.table_name,
-                    &col_plan.column_name,
-                    &final_value,
+                    std::slice::from_ref(&col_plan.column_name),
+                    &[&final_value],
                 ) {
                     col_attempts += 1;
                     if col_attempts >= unique_tracker.max_retries {
@@ -434,6 +441,68 @@ fn generate_row_candidate(
         row.insert(col_plan.column_name.clone(), value);
     }
 
+    if table_plan
+        .column_plans
+        .iter()
+        .any(|c| matches!(c.strategy, GenerationStrategy::CompositeReference))
+    {
+        let table = &schema.tables[&table_plan.table_name];
+        for fk in &table.foreign_keys {
+            if fk.source_columns.len() < 2
+                || !table_plan.column_plans.iter().any(|c| {
+                    matches!(c.strategy, GenerationStrategy::CompositeReference)
+                        && fk.source_columns.contains(&c.column_name)
+                })
+            {
+                continue;
+            }
+            let pool = fk_pool.tuples(&fk.referenced_table, &fk.referenced_columns);
+            let fixed = fk
+                .source_columns
+                .iter()
+                .enumerate()
+                .filter_map(|(i, name)| row.get(name).map(|v| (i, v)))
+                .collect::<Vec<_>>();
+            let all_nullable = fk
+                .source_columns
+                .iter()
+                .all(|col| table.columns[col].nullable);
+            let one_to_one = table
+                .primary_key
+                .iter()
+                .map(|p| &p.columns)
+                .chain(table.unique_constraints.iter().map(|u| &u.columns))
+                .any(|key| {
+                    key.len() == fk.source_columns.len()
+                        && key.iter().all(|c| fk.source_columns.contains(c))
+                });
+            let values = if fixed.is_empty() && one_to_one {
+                // The parent tuple is unique. Pair rows directly rather than
+                // exhausting random retries as the available keys run out.
+                pool.get(row_index)
+            } else if fixed.is_empty() {
+                use rand::prelude::IndexedRandom;
+                pool.choose(rng)
+            } else {
+                use rand::seq::IteratorRandom;
+                pool.iter()
+                    .filter(|tuple| fixed.iter().all(|(i, v)| &tuple[*i] == *v))
+                    .choose(rng)
+            };
+            if let Some(tuple) = values {
+                row.extend(fk.source_columns.iter().cloned().zip(tuple.iter().cloned()));
+            } else if all_nullable && fixed.is_empty() {
+                row.extend(fk.source_columns.iter().cloned().map(|c| (c, Value::Null)));
+            } else {
+                return Err(SeedKitError::ForeignKeyResolution {
+                    source_table: table.name.clone(),
+                    source_column: fk.source_columns.join(", "),
+                    target_table: fk.referenced_table.clone(),
+                    target_column: fk.referenced_columns.join(", "),
+                });
+            }
+        }
+    }
     Ok(row)
 }
 

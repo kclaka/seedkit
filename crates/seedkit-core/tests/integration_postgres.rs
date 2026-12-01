@@ -21,6 +21,30 @@ use seedkit_core::output;
 use seedkit_core::schema::introspect::SchemaIntrospector;
 use seedkit_core::schema::postgres::PostgresIntrospector;
 
+#[tokio::test]
+async fn references_alternate_and_composite_keys() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        include_str!("../../../tests/fixtures/schemas/referenced_keys.sql"),
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 42, 12).await;
+    let fk = schema.tables["tasks"]
+        .foreign_keys
+        .iter()
+        .find(|fk| fk.source_columns.len() == 2)
+        .unwrap();
+    assert_eq!(fk.source_columns, ["tenant_fk", "project_fk"]);
+    assert_eq!(fk.referenced_columns, ["tenant_code", "project_code"]);
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let valid: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks t JOIN projects p ON p.tenant_code = t.tenant_fk AND p.project_code = t.project_fk JOIN projects r ON r.role_code = t.role_code").fetch_one(&pool).await.unwrap();
+    assert_eq!(valid, 12);
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }

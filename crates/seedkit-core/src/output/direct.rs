@@ -178,8 +178,12 @@ pub async fn insert_direct_with_offset(
                 .map_err(|e| insert_error(name, 0, &sql, e))?;
         }
     }
-    for update in &data.deferred_updates {
-        let sql = build_deferred_update(update, data, schema, &keys, sequence_offset)?;
+    for updates in data
+        .deferred_updates
+        .chunk_by(|a, b| a.table_name == b.table_name && a.row_index == b.row_index)
+    {
+        let update = &updates[0];
+        let sql = build_deferred_update(updates, data, schema, &keys, sequence_offset)?;
         sqlx::query(&sql)
             .execute(&mut *tx)
             .await
@@ -202,11 +206,14 @@ fn insert_error(table: &str, row_index: usize, sql: &str, source: sqlx::Error) -
 }
 
 fn auto_key(table: &Table) -> Option<&str> {
-    let [key] = table.primary_key.as_ref()?.columns.as_slice() else {
-        return None;
-    };
-    let col = table.columns.get(key)?;
-    (col.is_auto_increment || col.data_type.is_serial()).then_some(key.as_str())
+    let mut keys = table.primary_key.as_ref()?.columns.iter().filter(|key| {
+        table
+            .columns
+            .get(*key)
+            .is_some_and(|col| col.is_auto_increment || col.data_type.is_serial())
+    });
+    let key = keys.next()?;
+    keys.next().is_none().then_some(key.as_str())
 }
 
 fn logical_id(offset: u64, index: usize) -> Result<i64> {
@@ -303,12 +310,13 @@ fn build_batched_insert(
 }
 
 fn build_deferred_update(
-    update: &DeferredUpdate,
+    updates: &[DeferredUpdate],
     data: &GeneratedData,
     schema: &DatabaseSchema,
     keys: &KeyMap<'_>,
     sequence_offset: u64,
 ) -> Result<String> {
+    let update = &updates[0];
     let invalid = || SeedKitError::DeferredUpdateTarget {
         table: update.table_name.clone(),
         row_index: update.row_index,
@@ -349,21 +357,30 @@ fn build_deferred_update(
             value.to_sql_literal(db_type)
         ));
     }
-    let mut value = update.value.clone();
-    for fk in &table.foreign_keys {
-        for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
-            if src == &update.column_name {
-                if let Some(actual) = resolved(keys, (&fk.referenced_table, dst), &update.value)? {
-                    value = Value::Int(actual);
+    let mut assignments = Vec::new();
+    for update in updates {
+        let mut value = update.value.clone();
+        for fk in &table.foreign_keys {
+            for (src, dst) in fk.source_columns.iter().zip(&fk.referenced_columns) {
+                if src == &update.column_name {
+                    if let Some(actual) =
+                        resolved(keys, (&fk.referenced_table, dst), &update.value)?
+                    {
+                        value = Value::Int(actual);
+                    }
                 }
             }
         }
+        assignments.push(format!(
+            "{} = {}",
+            quote_identifier(&update.column_name, db_type),
+            value.to_sql_literal(db_type)
+        ));
     }
     Ok(format!(
-        "UPDATE {} SET {} = {} WHERE {}",
+        "UPDATE {} SET {} WHERE {}",
         schema.quoted_table(&table.name),
-        quote_identifier(&update.column_name, db_type),
-        value.to_sql_literal(db_type),
+        assignments.join(", "),
         predicates.join(" AND ")
     ))
 }
@@ -575,7 +592,7 @@ mod tests {
             value: Value::Int(3),
         };
 
-        let sql = build_deferred_update(&update, &data, &schema, &KeyMap::new(), 0);
+        let sql = build_deferred_update(&[update], &data, &schema, &KeyMap::new(), 0);
         let sql = sql.unwrap();
         assert!(sql.contains("UPDATE \"users\""));
         assert!(sql.contains("SET \"manager_id\" = 3"));

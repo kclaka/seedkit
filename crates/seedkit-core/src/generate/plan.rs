@@ -66,6 +66,8 @@ pub enum GenerationStrategy {
         referenced_table: String,
         referenced_column: String,
     },
+    /// This column is assigned together with the other columns of its foreign key.
+    CompositeReference,
     /// One-to-one relationship in which the child's primary key is the parent key.
     SharedPrimaryKey {
         referenced_table: String,
@@ -253,13 +255,25 @@ impl GenerationPlan {
                         && fk.source_columns[0] == *col_name
                 });
                 let shared_key = foreign_key.filter(|fk| {
-                    pk_columns.as_slice() == [col_name.as_str()]
+                    (pk_columns.as_slice() == [col_name.as_str()]
+                        || table
+                            .unique_constraints
+                            .iter()
+                            .any(|u| u.columns.as_slice() == [col_name.as_str()]))
                         && fk.referenced_table != *table_name
                         && insertion_order.contains(&fk.referenced_table)
                 });
                 // Determine generation strategy — config overrides take priority
                 let strategy = if let Some(s) = config_strategy {
                     s
+                } else if deferred_columns.contains_key(&(table_name.as_str(), col_name.as_str())) {
+                    GenerationStrategy::Deferred
+                } else if table.foreign_keys.iter().any(|fk| {
+                    fk.source_columns.len() > 1
+                        && fk.source_columns.contains(col_name)
+                        && insertion_order.contains(&fk.referenced_table)
+                }) {
+                    GenerationStrategy::CompositeReference
                 } else if let Some(fk) = shared_key {
                     GenerationStrategy::SharedPrimaryKey {
                         referenced_table: fk.referenced_table.clone(),
@@ -271,8 +285,6 @@ impl GenerationPlan {
                     } else {
                         GenerationStrategy::SemanticProvider
                     }
-                } else if deferred_columns.contains_key(&(table_name.as_str(), col_name.as_str())) {
-                    GenerationStrategy::Deferred
                 } else if let Some(fk) = foreign_key {
                     // GUARD: Only use ForeignKeyReference if the referenced table
                     // is actually in this generation plan's insertion order.

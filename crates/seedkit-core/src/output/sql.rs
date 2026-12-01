@@ -71,28 +71,7 @@ pub fn write_sql<W: Write>(
         }
     }
 
-    // Deferred FK updates (cycle resolution)
-    if !data.deferred_updates.is_empty() {
-        writeln!(writer, "-- Deferred foreign key updates (cycle resolution)").map_err(|e| {
-            SeedKitError::Output {
-                message: "writing deferred header".to_string(),
-                source: e,
-            }
-        })?;
-
-        for update in &data.deferred_updates {
-            if let Some(sql) = build_deferred_update_sql(update, data, schema) {
-                writeln!(writer, "{};", sql).map_err(|e| SeedKitError::Output {
-                    message: "writing deferred update".to_string(),
-                    source: e,
-                })?;
-            }
-        }
-        writeln!(writer).map_err(|e| SeedKitError::Output {
-            message: "writing newline".to_string(),
-            source: e,
-        })?;
-    }
+    write_deferred_updates(writer, data, schema)?;
 
     // End transaction for SQLite
     if matches!(db_type, DatabaseType::SQLite) {
@@ -140,7 +119,38 @@ pub fn write_postgres_copy<W: Write>(
         }
     }
 
-    Ok(())
+    write_deferred_updates(writer, data, schema)
+}
+
+fn write_deferred_updates<W: Write>(
+    writer: &mut W,
+    data: &GeneratedData,
+    schema: &DatabaseSchema,
+) -> Result<()> {
+    if data.deferred_updates.is_empty() {
+        return Ok(());
+    }
+    writeln!(writer, "-- Deferred foreign key updates (cycle resolution)").map_err(|source| {
+        SeedKitError::Output {
+            message: "writing deferred header".into(),
+            source,
+        }
+    })?;
+    for group in data
+        .deferred_updates
+        .chunk_by(|a, b| a.table_name == b.table_name && a.row_index == b.row_index)
+    {
+        if let Some(sql) = build_deferred_update_sql(group, data, schema) {
+            writeln!(writer, "{sql};").map_err(|source| SeedKitError::Output {
+                message: "writing deferred update".into(),
+                source,
+            })?;
+        }
+    }
+    writeln!(writer).map_err(|source| SeedKitError::Output {
+        message: "writing newline".into(),
+        source,
+    })
 }
 
 type Row = IndexMap<String, Value>;
@@ -314,11 +324,12 @@ fn value_to_copy_format(value: &Value) -> String {
 /// Build a real UPDATE statement for a deferred FK update by looking up
 /// the primary key value from the generated data.
 fn build_deferred_update_sql(
-    update: &crate::generate::engine::DeferredUpdate,
+    updates: &[crate::generate::engine::DeferredUpdate],
     data: &GeneratedData,
     schema: &DatabaseSchema,
 ) -> Option<String> {
     let db_type = &schema.database_type;
+    let update = updates.first()?;
     let table = schema.tables.get(&update.table_name)?;
     let pk = table.primary_key.as_ref()?;
     let rows = data.tables.get(&update.table_name)?;
@@ -343,11 +354,20 @@ fn build_deferred_update_sql(
         return None;
     }
 
+    let assignments = updates
+        .iter()
+        .map(|u| {
+            format!(
+                "{} = {}",
+                quote_identifier(&u.column_name, db_type),
+                u.value.to_sql_literal(db_type)
+            )
+        })
+        .collect::<Vec<_>>();
     Some(format!(
-        "UPDATE {} SET {} = {} WHERE {}",
+        "UPDATE {} SET {} WHERE {}",
         schema.quoted_table(&update.table_name),
-        quote_identifier(&update.column_name, db_type),
-        update.value.to_sql_literal(db_type),
+        assignments.join(", "),
         where_parts.join(" AND "),
     ))
 }
