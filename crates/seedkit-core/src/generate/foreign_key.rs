@@ -5,8 +5,10 @@
 //! their PK values are recorded here. Child table columns with
 //! `GenerationStrategy::ForeignKeyReference` then sample from the pool.
 
+use crate::schema::types::{DatabaseSchema, Table};
+use indexmap::IndexMap;
 use rand::Rng;
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use crate::generate::value::Value;
 
@@ -14,13 +16,74 @@ use crate::generate::value::Value;
 pub struct ForeignKeyPool {
     /// Map from (table_name, column_name) to list of generated values.
     pools: HashMap<(String, String), Vec<Value>>,
+    tuples: HashMap<String, HashMap<Vec<String>, Vec<Vec<Value>>>>,
 }
 
 impl ForeignKeyPool {
     pub fn new() -> Self {
         Self {
             pools: HashMap::new(),
+            tuples: HashMap::new(),
         }
+    }
+
+    /// Build ordered key pools from complete parent rows. Null components cannot
+    /// identify a parent. Omitted identity values use the logical IDs consumed
+    /// by the direct writer when the database assigns the physical values.
+    pub(crate) fn record_table(
+        &mut self,
+        table: &Table,
+        rows: &[IndexMap<String, Value>],
+        schema: &DatabaseSchema,
+        offset: u64,
+    ) {
+        let mut keys: BTreeSet<&[String]> = schema
+            .tables
+            .values()
+            .flat_map(|t| &t.foreign_keys)
+            .filter(|fk| fk.referenced_table == table.name)
+            .map(|fk| fk.referenced_columns.as_slice())
+            .collect();
+        if let Some(pk) = &table.primary_key {
+            keys.extend(pk.columns.iter().map(std::slice::from_ref));
+        }
+        for columns in keys {
+            for (index, row) in rows.iter().enumerate() {
+                let tuple: Option<Vec<_>> = columns
+                    .iter()
+                    .map(|name| {
+                        row.get(name)
+                            .cloned()
+                            .or_else(|| {
+                                let col = table.columns.get(name)?;
+                                (col.is_auto_increment || col.data_type.is_serial())
+                                    .then(|| Value::Int((offset + index as u64 + 1) as i64))
+                            })
+                            .filter(|v| !v.is_null())
+                    })
+                    .collect();
+                if let Some(values) = tuple {
+                    if let [name] = columns {
+                        self.record_value(&table.name, name, values.into_iter().next().unwrap());
+                    } else {
+                        self.tuples
+                            .entry(table.name.clone())
+                            .or_default()
+                            .entry(columns.to_vec())
+                            .or_default()
+                            .push(values);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(crate) fn tuples(&self, table: &str, columns: &[String]) -> &[Vec<Value>] {
+        self.tuples
+            .get(table)
+            .and_then(|keys| keys.get(columns))
+            .map(Vec::as_slice)
+            .unwrap_or_default()
     }
 
     /// Record a generated value for a column (typically a PK column).

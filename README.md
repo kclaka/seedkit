@@ -158,6 +158,8 @@ seedkit generate --rows 1000 --subset seedkit.distributions.json
 
 With no output path, `generate` writes SQL to stdout. When importing a SQL file with references to auto-increment keys, use a fresh database whose sequences start at 1. To append to a populated database, use `--output direct`. SeedKit uses the keys assigned during that run for child inserts and deferred updates, all in one transaction.
 
+Foreign keys can reference a primary key, a unique column, or an ordered set of columns. SeedKit draws all components of a composite reference from the same generated parent row.
+
 ### `seedkit sample`
 
 Extract statistical distributions from a production database (read-only replica recommended). Automatically masks PII columns.
