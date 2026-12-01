@@ -340,6 +340,14 @@ fn generate_row_candidate(
                 // Skip — database handles this
                 continue;
             }
+            GenerationStrategy::ExternalReference { target } => {
+                if !col_plan.nullable {
+                    return Err(SeedKitError::Config {
+                        message: format!("{}.{} references {target} outside the write schema; configure [[existing_parents]] for this relationship", table_plan.table_name, col_plan.column_name),
+                    });
+                }
+                Value::Null
+            }
             GenerationStrategy::ReferenceKeys(keys) => keys[row_index % keys.len()].clone(),
             GenerationStrategy::Skip => {
                 continue;
@@ -483,7 +491,7 @@ fn generate_row_candidate(
         .any(|c| matches!(c.strategy, GenerationStrategy::CompositeReference))
     {
         let table = &schema.tables[&table_plan.table_name];
-        for fk in &table.foreign_keys {
+        for fk in table.local_foreign_keys() {
             if fk.source_columns.len() < 2
                 || !table_plan.column_plans.iter().any(|c| {
                     matches!(c.strategy, GenerationStrategy::CompositeReference)

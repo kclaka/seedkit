@@ -278,6 +278,8 @@ columns = ["role_id"]
 
 Run `seedkit generate --include users --output direct` to add users. SeedKit reads only the referenced role keys. Other relationships still select newly generated parents. If another relationship requires new roles, those new rows can coexist with this existing-role pool. For a composite foreign key, list all child columns in constraint order. Each child takes the complete key from one parent row.
 
+For PostgreSQL, the write scope is the namespace selected by `--schema`. For example, when `public.profiles.id` references `auth.users.id`, select `table = "profiles"` and `columns = ["id"]` in `[[existing_parents]]`. SeedKit reads the referenced keys from `auth.users` and writes only to the selected namespace. Without a configured pool, optional cross-schema references receive NULL and required ones report a planning error before output.
+
 Preview and exports use the same selection. The lock records a fingerprint so replay detects changes to the parent keys. An empty pool stops generation before output.
 
 ## How It Works

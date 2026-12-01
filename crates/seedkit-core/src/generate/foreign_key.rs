@@ -40,7 +40,7 @@ impl ForeignKeyPool {
         let mut keys: BTreeSet<&[String]> = schema
             .tables
             .values()
-            .flat_map(|t| &t.foreign_keys)
+            .flat_map(|t| t.local_foreign_keys())
             .filter(|fk| fk.referenced_table == table.name)
             .map(|fk| fk.referenced_columns.as_slice())
             .collect();

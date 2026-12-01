@@ -108,11 +108,11 @@ pub async fn load(
                 );
             }
             let (mut tuples, fingerprint) =
-                read_keys(connection.as_mut().unwrap(), schema, fk).await?;
+                read_keys(connection.as_mut().unwrap(), schema, spec, fk).await?;
             ensure!(
                 !tuples.is_empty(),
                 "No existing parent keys in {}.({}) for {}.({})",
-                fk.referenced_table,
+                fk.target_name(),
                 fk.referenced_columns.join(", "),
                 spec.table,
                 spec.columns.join(", ")
@@ -191,21 +191,38 @@ pub async fn load(
 async fn read_keys(
     connection: &mut AnyConnection,
     schema: &DatabaseSchema,
+    spec: &ExistingParent,
     fk: &ForeignKey,
 ) -> Result<(Vec<Vec<Value>>, String)> {
-    let target = schema
-        .tables
-        .get(&fk.referenced_table)
-        .context("Existing parent table is outside the introspected schema")?;
     let db = schema.database_type;
+    let (quoted_target, key_table, key_columns) = if let Some(namespace) = &fk.referenced_schema {
+        // The target is outside the write scope. Decode its keys for the corresponding
+        // child columns, preserving the catalog's component order for composite FKs.
+        let target = format!(
+            "{}.{}",
+            db.quote_identifier(namespace),
+            db.quote_identifier(&fk.referenced_table)
+        );
+        (target, &schema.tables[&spec.table], &fk.source_columns)
+    } else {
+        let target = schema
+            .tables
+            .get(&fk.referenced_table)
+            .context("Unknown existing parent table")?;
+        (
+            schema.quoted_table(&target.name),
+            target,
+            &fk.referenced_columns,
+        )
+    };
     let mut expressions = Vec::new();
     let mut present = Vec::new();
     let mut types = Vec::new();
-    for name in &fk.referenced_columns {
-        let column = target
+    for (name, key) in fk.referenced_columns.iter().zip(key_columns) {
+        let column = key_table
             .columns
-            .get(name)
-            .with_context(|| format!("Unknown existing parent column {}.{name}", target.name))?;
+            .get(key)
+            .with_context(|| format!("Unknown key column {}.{key}", key_table.name))?;
         let quoted = db.quote_identifier(name);
         expressions.push(match (&column.data_type, db) {
             (DataType::Binary, DatabaseType::PostgreSQL) => format!("encode({quoted}, 'hex')"),
@@ -219,13 +236,13 @@ async fn read_keys(
     let sql = format!(
         "SELECT {} FROM {} WHERE {}",
         expressions.join(", "),
-        schema.quoted_table(&target.name),
+        quoted_target,
         present.join(" AND ")
     );
     let mut raw: Vec<Vec<String>> = sqlx::query(&sql)
         .fetch_all(connection)
         .await
-        .with_context(|| format!("Reading existing parent keys from {}", target.name))?
+        .with_context(|| format!("Reading existing parent keys from {quoted_target}"))?
         .iter()
         .map(|row| {
             (0..types.len())

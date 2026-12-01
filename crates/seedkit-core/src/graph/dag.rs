@@ -40,7 +40,7 @@ impl DependencyGraph {
 
         // Add FK edges: child table → parent table
         for (table_name, table) in &schema.tables {
-            for fk in &table.foreign_keys {
+            for fk in table.local_foreign_keys() {
                 if let (Some(&from_idx), Some(&to_idx)) = (
                     node_indices.get(table_name),
                     node_indices.get(&fk.referenced_table),
@@ -133,6 +133,7 @@ mod tests {
         orders.foreign_keys.push(ForeignKey {
             name: Some("orders_user_id_fkey".to_string()),
             source_columns: vec!["user_id".to_string()],
+            referenced_schema: None,
             referenced_table: "users".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::Cascade,
@@ -157,6 +158,7 @@ mod tests {
         items.foreign_keys.push(ForeignKey {
             name: Some("items_order_id_fkey".to_string()),
             source_columns: vec!["order_id".to_string()],
+            referenced_schema: None,
             referenced_table: "orders".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::Cascade,

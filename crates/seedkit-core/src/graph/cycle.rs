@@ -177,6 +177,7 @@ mod tests {
         categories.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["parent_id".to_string()],
+            referenced_schema: None,
             referenced_table: "categories".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,
@@ -209,6 +210,7 @@ mod tests {
         table_a.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["b_id".to_string()],
+            referenced_schema: None,
             referenced_table: "table_b".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,
@@ -228,6 +230,7 @@ mod tests {
         table_b.foreign_keys.push(ForeignKey {
             name: None,
             source_columns: vec!["a_id".to_string()],
+            referenced_schema: None,
             referenced_table: "table_a".to_string(),
             referenced_columns: vec!["id".to_string()],
             on_delete: ForeignKeyAction::NoAction,

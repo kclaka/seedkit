@@ -89,6 +89,13 @@ pub struct Table {
 }
 
 impl Table {
+    /// Relationships between tables in the same generation scope.
+    pub fn local_foreign_keys(&self) -> impl Iterator<Item = &ForeignKey> {
+        self.foreign_keys
+            .iter()
+            .filter(|fk| fk.referenced_schema.is_none())
+    }
+
     pub fn new(name: String) -> Self {
         Self {
             name,
@@ -357,6 +364,9 @@ pub struct PrimaryKey {
 pub struct ForeignKey {
     pub name: Option<String>,
     pub source_columns: Vec<String>,
+    /// PostgreSQL parent namespace when it differs from the selected write schema.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub referenced_schema: Option<String>,
     pub referenced_table: String,
     pub referenced_columns: Vec<String>,
     pub on_delete: ForeignKeyAction,
@@ -371,6 +381,15 @@ pub enum ForeignKeyAction {
     Cascade,
     SetNull,
     SetDefault,
+}
+
+impl ForeignKey {
+    pub fn target_name(&self) -> String {
+        match &self.referenced_schema {
+            Some(ns) => format!("{ns}.{}", self.referenced_table),
+            None => self.referenced_table.clone(),
+        }
+    }
 }
 
 impl ForeignKeyAction {

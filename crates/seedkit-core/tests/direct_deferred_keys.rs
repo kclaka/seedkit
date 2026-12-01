@@ -10,6 +10,7 @@ fn reference(column: &str, target: &str) -> ForeignKey {
     ForeignKey {
         name: None,
         source_columns: vec![column.into()],
+        referenced_schema: None,
         referenced_table: target.into(),
         referenced_columns: vec!["id".into()],
         on_delete: ForeignKeyAction::NoAction,
