@@ -16,6 +16,7 @@ pub struct GenerationPlan {
     pub deferred_edges: Vec<DeferredEdge>,
     /// Global seed for deterministic generation.
     pub seed: u64,
+    pub generator_version: crate::generate::random::GeneratorVersion,
     /// Default row count per table (can be overridden per-table).
     pub default_row_count: usize,
     /// Pinned base timestamp for deterministic temporal generation.
@@ -362,6 +363,7 @@ impl GenerationPlan {
             seed,
             default_row_count,
             base_time: base_time.unwrap_or_else(|| chrono::Utc::now().naive_utc()),
+            generator_version: Default::default(),
             sequence_offset: 0,
         }
     }

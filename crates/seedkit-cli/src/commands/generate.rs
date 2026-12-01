@@ -202,7 +202,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         None
     };
 
-    let plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build(
         &schema,
         &classifications,
         &filtered_order,
@@ -214,6 +214,9 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         &column_overrides,
         dist_profiles.as_deref(),
     );
+    if let Some(lf) = &restored_lock {
+        plan.generator_version = lf.generator_version;
+    }
 
     // Phase 3: Generate data
     let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
@@ -311,7 +314,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
-    let lock_file = LockFile::new(
+    let mut lock_file = LockFile::new(
         compute_schema_hash(&schema),
         seed,
         plan.base_time,
@@ -347,6 +350,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         },
         schema,
     );
+    lock_file.generator_version = plan.generator_version;
     lock::write_lock_file(&lock_file, lock_path)?;
     eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
 

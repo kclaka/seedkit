@@ -291,6 +291,8 @@ seedkit generate --rows 100
 seedkit generate --from-lock
 ```
 
+New locks use a random stream per table, row, and field. Adding an unrelated column preserves existing fixture values. Correlated fields share a stream. Locks written before this change replay with the original sequential generator.
+
 If there's a merge conflict in `seedkit.lock`, don't resolve by hand:
 
 ```bash

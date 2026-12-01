@@ -5,5 +5,6 @@ pub mod foreign_key;
 pub mod numeric;
 pub mod plan;
 pub mod providers;
+pub mod random;
 pub mod unique;
 pub mod value;
