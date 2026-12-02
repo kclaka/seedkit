@@ -32,27 +32,7 @@ struct LlmClassification {
 /// (e.g., `"UserEmail"` instead of `"Email"`) only drops that one row
 /// instead of nuking the entire array.
 fn parse_llm_response(response: &str) -> Result<Vec<LlmClassification>> {
-    // Stage 1: Parse into an untyped JSON array. Claude's structured output and
-    // OpenAI's JSON mode return `{"classifications": [...]}`; otherwise look
-    // for a bare array in the text.
-    let wrapped = serde_json::from_str::<serde_json::Value>(response.trim())
-        .ok()
-        .and_then(|mut value| match value.get_mut("classifications")?.take() {
-            serde_json::Value::Array(rows) => Some(rows),
-            _ => None,
-        });
-    let raw_array: Vec<serde_json::Value> = match wrapped {
-        Some(rows) => rows,
-        None => serde_json::from_str(extract_json_array(response)).map_err(|e| {
-            SeedKitError::LlmError {
-                message: format!(
-                    "Failed to parse LLM response as JSON array: {}. Response: {}",
-                    e,
-                    truncate(response, 200),
-                ),
-            }
-        })?,
-    };
+    let raw_array = raw_rows(response)?;
 
     // Stage 2: Parse each object individually, dropping invalid rows
     let mut classifications = Vec::new();
@@ -70,6 +50,30 @@ fn parse_llm_response(response: &str) -> Result<Vec<LlmClassification>> {
     }
 
     Ok(classifications)
+}
+
+/// Stage 1: the untyped rows of a response. Claude's structured output and
+/// OpenAI's JSON schema mode return `{"classifications": [...]}`; otherwise
+/// look for a bare array in the text.
+pub(crate) fn raw_rows(response: &str) -> Result<Vec<serde_json::Value>> {
+    let wrapped = serde_json::from_str::<serde_json::Value>(response.trim())
+        .ok()
+        .and_then(|mut value| match value.get_mut("classifications")?.take() {
+            serde_json::Value::Array(rows) => Some(rows),
+            _ => None,
+        });
+    match wrapped {
+        Some(rows) => Ok(rows),
+        None => {
+            serde_json::from_str(extract_json_array(response)).map_err(|e| SeedKitError::LlmError {
+                message: format!(
+                    "Failed to parse LLM response as JSON array: {}. Response: {}",
+                    e,
+                    truncate(response, 200),
+                ),
+            })
+        }
+    }
 }
 
 /// Extract the JSON array from a response that may contain markdown fences

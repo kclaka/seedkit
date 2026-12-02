@@ -147,10 +147,13 @@ seedkit generate --exclude audit_logs,migrations --rows 100
 export ANTHROPIC_API_KEY=sk-ant-...
 seedkit generate --rows 100 --ai --output seed.sql
 seedkit generate --rows 100 --ai --model claude-sonnet-5-5 --output seed.sql
+seedkit generate --rows 100 --ai --model gpt-6-luna --output seed.sql   # OpenAI
 
 # Production-like with sampled distributions
 seedkit generate --rows 1000 --subset seedkit.distributions.json
 ```
+
+`--ai` sends the schema and the columns the naming rules could not classify. It uses `claude-opus-5-5` by default, or `gpt-6-luna` when only `OPENAI_API_KEY` is set. A `--model` name selects its provider, so `claude-*` calls Anthropic and `gpt-*` or `o*` calls OpenAI.
 
 With no output path, `generate` writes SQL to stdout. When importing a SQL file with references to auto-increment keys, use a fresh database whose sequences start at 1. To append to a populated database, use `--output direct`. SeedKit uses the keys assigned during that run for child inserts and deferred updates, all in one transaction.
 

@@ -24,6 +24,10 @@ pub enum LlmProvider {
 /// Claude model used when `--model` is not given.
 pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
 
+/// OpenAI model used when `--model` is not given. OpenAI's deprecations page
+/// names it as the replacement for gpt-4o, gpt-4o-mini, and gpt-4.1.
+pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6-luna";
+
 /// Model families that enforce `output_config.format` JSON schemas and accept
 /// `effort`. Other models get a plain request and follow the prompt's format.
 const STRUCTURED_OUTPUT_PREFIXES: &[&str] = &[
@@ -47,7 +51,7 @@ const SERVER_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 
 /// Changes whenever the prompt or response format changes, so cached
 /// responses in the old format are not reused.
-const CACHE_FORMAT: &str = "classifications-v2";
+const CACHE_FORMAT: &str = "classifications-v3";
 
 impl LlmProvider {
     /// Auto-detect provider from environment variables.
@@ -63,11 +67,34 @@ impl LlmProvider {
         )
     }
 
+    /// A `--model` name selects its provider (`claude-*` or an OpenAI name).
+    /// Without one, Anthropic is preferred when both keys are set.
     fn from_keys(
         anthropic: Option<String>,
         openai: Option<String>,
         model_override: Option<&str>,
     ) -> Result<Self> {
+        let missing = |variable: &str, model: &str| SeedKitError::LlmError {
+            message: format!("--model {model} needs {variable} to be set."),
+        };
+        match model_override {
+            Some(model) if is_openai_model(model) => {
+                let api_key = openai.ok_or_else(|| missing("OPENAI_API_KEY", model))?;
+                return Ok(LlmProvider::OpenAI {
+                    api_key,
+                    model: model.to_owned(),
+                });
+            }
+            Some(model) if model.starts_with("claude") => {
+                let api_key = anthropic.ok_or_else(|| missing("ANTHROPIC_API_KEY", model))?;
+                return Ok(LlmProvider::Claude {
+                    api_key,
+                    model: model.to_owned(),
+                });
+            }
+            _ => {}
+        }
+
         if let Some(key) = anthropic {
             return Ok(LlmProvider::Claude {
                 api_key: key,
@@ -78,7 +105,7 @@ impl LlmProvider {
         if let Some(key) = openai {
             return Ok(LlmProvider::OpenAI {
                 api_key: key,
-                model: model_override.unwrap_or("gpt-4o").to_string(),
+                model: model_override.unwrap_or(DEFAULT_OPENAI_MODEL).to_string(),
             });
         }
 
@@ -87,14 +114,22 @@ impl LlmProvider {
         })
     }
 
-    /// Cache file key for this provider, model, and response format.
-    pub fn cache_key(&self, schema_hash: &str) -> String {
+    /// The model that answers classification requests.
+    pub fn model(&self) -> &str {
+        match self {
+            LlmProvider::Claude { model, .. } | LlmProvider::OpenAI { model, .. } => model,
+        }
+    }
+
+    /// Cache file key for this provider, model, response format, and request
+    /// input (the schema hash and the columns being classified).
+    pub fn cache_key(&self, input: &str) -> String {
         let (provider, model) = match self {
             LlmProvider::Claude { model, .. } => ("anthropic", model),
             LlmProvider::OpenAI { model, .. } => ("openai", model),
         };
         let mut hash = Sha256::new();
-        for part in [CACHE_FORMAT, provider, model.as_str(), schema_hash] {
+        for part in [CACHE_FORMAT, provider, model.as_str(), input] {
             hash.update((part.len() as u64).to_le_bytes());
             hash.update(part.as_bytes());
         }
@@ -178,10 +213,11 @@ fn claude_request(model: &str, prompt: &str) -> (serde_json::Value, Option<&'sta
         .iter()
         .any(|prefix| model.starts_with(prefix))
     {
-        // Labeling columns needs little reasoning, and low effort keeps a
-        // large schema fast and inexpensive.
+        // Measured on Claude Opus 5.5: at low effort some answers stopped
+        // after one column; medium answered every column, without thinking
+        // tokens on this task.
         body["output_config"] = serde_json::json!({
-            "effort": "low",
+            "effort": "medium",
             "format": {
                 "type": "json_schema",
                 "schema": super::prompt::classification_schema(),
@@ -240,23 +276,9 @@ fn claude_text(response_text: &str) -> Result<String> {
 }
 
 /// Call the OpenAI Chat Completions API.
-///
-/// Uses `response_format: { "type": "json_object" }` to force the model
-/// to return valid JSON without markdown wrapping or preamble text.
 async fn call_openai(api_key: &str, model: &str, prompt: &str) -> Result<String> {
     let client = build_http_client();
-
-    let body = serde_json::json!({
-        "model": model,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            }
-        ],
-        "max_tokens": 4096,
-        "response_format": { "type": "json_object" }
-    });
+    let body = openai_request(model, prompt);
 
     let response = client
         .post("https://api.openai.com/v1/chat/completions")
@@ -284,20 +306,75 @@ async fn call_openai(api_key: &str, model: &str, prompt: &str) -> Result<String>
         });
     }
 
+    openai_text(&response_text)
+}
+
+/// OpenAI model names: `gpt-*`, `chatgpt-*`, and the o-series (`o3`, `o4-mini`).
+fn is_openai_model(model: &str) -> bool {
+    model.starts_with("gpt-")
+        || model.starts_with("chatgpt-")
+        || model
+            .strip_prefix('o')
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// GPT-5 and later and the o-series reason, and only they accept `reasoning_effort`.
+fn is_openai_reasoning_model(model: &str) -> bool {
+    let generation = model
+        .strip_prefix("gpt-")
+        .and_then(|rest| rest.split(|c: char| !c.is_ascii_digit()).next())
+        .and_then(|major| major.parse::<u32>().ok());
+    generation.is_some_and(|major| major >= 5) || (is_openai_model(model) && model.starts_with('o'))
+}
+
+/// Chat Completions request with the response held to the classification schema.
+fn openai_request(model: &str, prompt: &str) -> serde_json::Value {
+    let mut body = serde_json::json!({
+        "model": model,
+        "messages": [{"role": "user", "content": prompt}],
+        // Reasoning models reject max_tokens; every chat model accepts this.
+        "max_completion_tokens": 16000,
+        "response_format": {
+            "type": "json_schema",
+            "json_schema": {
+                "name": "column_classifications",
+                "strict": true,
+                "schema": super::prompt::classification_schema(),
+            },
+        },
+    });
+    if is_openai_reasoning_model(model) {
+        // Low effort answered every column when measured on gpt-6-luna.
+        body["reasoning_effort"] = serde_json::json!("low");
+    }
+    body
+}
+
+/// The content of a Chat Completions response, after checking why it stopped.
+fn openai_text(response_text: &str) -> Result<String> {
     let parsed: serde_json::Value =
-        serde_json::from_str(&response_text).map_err(|e| SeedKitError::LlmError {
+        serde_json::from_str(response_text).map_err(|e| SeedKitError::LlmError {
             message: format!("Failed to parse OpenAI API response JSON: {}", e),
         })?;
-
-    let text = parsed["choices"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|choice| choice["message"]["content"].as_str())
+    let choice = &parsed["choices"][0];
+    if let Some(refusal) = choice["message"]["refusal"].as_str() {
+        return Err(SeedKitError::LlmError {
+            message: format!("OpenAI declined to classify the schema: {refusal}"),
+        });
+    }
+    if choice["finish_reason"] == "length" {
+        return Err(SeedKitError::LlmError {
+            message: "OpenAI's classification stopped at max_completion_tokens before the JSON \
+                      was complete; the schema may be too large for one request"
+                .to_string(),
+        });
+    }
+    choice["message"]["content"]
+        .as_str()
+        .map(str::to_owned)
         .ok_or_else(|| SeedKitError::LlmError {
             message: "OpenAI API response missing choices[0].message.content".to_string(),
-        })?;
-
-    Ok(text.to_string())
+        })
 }
 
 // ---------------------------------------------------------------------------
@@ -469,7 +546,7 @@ mod tests {
         assert_eq!(body["messages"][0]["role"], "user");
         assert_eq!(body["max_tokens"], 16000);
         let output = &body["output_config"];
-        assert_eq!(output["effort"], "low");
+        assert_eq!(output["effort"], "medium");
         assert_eq!(output["format"]["type"], "json_schema");
         let item = &output["format"]["schema"]["properties"]["classifications"]["items"];
         let labels = item["properties"]["semantic_type"]["enum"]
@@ -534,6 +611,77 @@ mod tests {
         assert!(keys
             .iter()
             .all(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())));
+    }
+
+    fn openai(model: &str) -> serde_json::Value {
+        openai_request(model, "classify these columns")
+    }
+
+    #[test]
+    fn default_openai_model_replaces_gpt_4o() {
+        // OpenAI's deprecations page names gpt-6-luna as gpt-4o's replacement.
+        match LlmProvider::from_keys(None, Some("key".into()), None).unwrap() {
+            LlmProvider::OpenAI { model, .. } => assert_eq!(model, "gpt-6-luna"),
+            other => panic!("expected OpenAI, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn openai_requests_use_a_strict_schema_and_completion_token_limit() {
+        let body = openai(DEFAULT_OPENAI_MODEL);
+        // gpt-6-luna rejects max_tokens; max_completion_tokens works on every model.
+        assert!(body.get("max_tokens").is_none());
+        assert_eq!(body["max_completion_tokens"], 16000);
+        assert_eq!(body["reasoning_effort"], "low");
+        let format = &body["response_format"];
+        assert_eq!(format["type"], "json_schema");
+        assert_eq!(format["json_schema"]["strict"], true);
+        assert_eq!(
+            format["json_schema"]["schema"]["required"],
+            serde_json::json!(["classifications"])
+        );
+        // Models without reasoning reject reasoning_effort.
+        for model in ["gpt-4o", "gpt-4.1-mini"] {
+            let pinned = openai(model);
+            assert!(pinned.get("reasoning_effort").is_none(), "{model}");
+            assert_eq!(pinned["max_completion_tokens"], 16000, "{model}");
+        }
+    }
+
+    #[test]
+    fn openai_text_reports_refusals_and_truncation() {
+        let ok = r#"{"choices": [{"finish_reason": "stop",
+            "message": {"content": "{\"classifications\": []}", "refusal": null}}]}"#;
+        assert_eq!(openai_text(ok).unwrap(), r#"{"classifications": []}"#);
+        let refused = r#"{"choices": [{"finish_reason": "stop",
+            "message": {"content": null, "refusal": "I can't help with that."}}]}"#;
+        let err = openai_text(refused).unwrap_err().to_string();
+        assert!(err.contains("can't help"), "{err}");
+        let cut = r#"{"choices": [{"finish_reason": "length",
+            "message": {"content": "{\"classif", "refusal": null}}]}"#;
+        let err = openai_text(cut).unwrap_err().to_string();
+        assert!(err.contains("max_completion_tokens"), "{err}");
+    }
+
+    #[test]
+    fn model_name_selects_the_provider() {
+        let both = |model| LlmProvider::from_keys(Some("a".into()), Some("o".into()), model);
+        assert!(matches!(
+            both(Some("gpt-6-luna")),
+            Ok(LlmProvider::OpenAI { .. })
+        ));
+        assert!(matches!(both(Some("o3")), Ok(LlmProvider::OpenAI { .. })));
+        assert!(matches!(
+            both(Some("claude-sonnet-5-5")),
+            Ok(LlmProvider::Claude { .. })
+        ));
+        assert!(matches!(both(None), Ok(LlmProvider::Claude { .. })));
+        // A model whose provider has no key is an error, not a silent switch.
+        let err = LlmProvider::from_keys(Some("a".into()), None, Some("gpt-6-luna")).unwrap_err();
+        assert!(err.to_string().contains("OPENAI_API_KEY"), "{err}");
+        let err =
+            LlmProvider::from_keys(None, Some("o".into()), Some("claude-opus-5-5")).unwrap_err();
+        assert!(err.to_string().contains("ANTHROPIC_API_KEY"), "{err}");
     }
 
     #[test]
