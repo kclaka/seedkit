@@ -2,6 +2,7 @@ use std::io::Write;
 
 use base64::Engine;
 
+use super::WriteResultExt;
 use crate::error::{Result, SeedKitError};
 use crate::generate::engine::GeneratedData;
 use crate::generate::value::Value;
@@ -79,12 +80,7 @@ pub fn write_json<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> 
 
 /// Helper to write a string slice and map IO errors.
 fn write_str<W: Write>(writer: &mut W, s: &str) -> Result<()> {
-    writer
-        .write_all(s.as_bytes())
-        .map_err(|e| SeedKitError::Output {
-            message: "writing JSON".to_string(),
-            source: e,
-        })
+    writer.write_all(s.as_bytes()).context("writing JSON")
 }
 
 /// Serialize a string as an RFC 8259-compliant JSON key.

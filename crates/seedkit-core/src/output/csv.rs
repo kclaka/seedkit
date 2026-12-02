@@ -1,6 +1,7 @@
 use std::io::Write;
 
-use crate::error::{Result, SeedKitError};
+use super::WriteResultExt;
+use crate::error::Result;
 use crate::generate::engine::GeneratedData;
 use crate::generate::value::Value;
 
@@ -13,10 +14,8 @@ pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
         }
 
         // Table header
-        writeln!(writer, "# Table: {}", table_name).map_err(|e| SeedKitError::Output {
-            message: format!("writing CSV header for {}", table_name),
-            source: e,
-        })?;
+        writeln!(writer, "# Table: {}", table_name)
+            .with_context(|| format!("writing CSV header for {}", table_name))?;
 
         // Column headers
         let columns: Vec<&String> = rows[0].keys().collect();
@@ -29,10 +28,7 @@ pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
                 .collect::<Vec<_>>()
                 .join(",")
         )
-        .map_err(|e| SeedKitError::Output {
-            message: format!("writing CSV columns for {}", table_name),
-            source: e,
-        })?;
+        .with_context(|| format!("writing CSV columns for {}", table_name))?;
 
         // Data rows
         for row in rows {
@@ -45,16 +41,11 @@ pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
                 })
                 .collect();
 
-            writeln!(writer, "{}", values.join(",")).map_err(|e| SeedKitError::Output {
-                message: format!("writing CSV row for {}", table_name),
-                source: e,
-            })?;
+            writeln!(writer, "{}", values.join(","))
+                .with_context(|| format!("writing CSV row for {}", table_name))?;
         }
 
-        writeln!(writer).map_err(|e| SeedKitError::Output {
-            message: "writing newline".to_string(),
-            source: e,
-        })?;
+        writeln!(writer).context("writing newline")?;
     }
 
     Ok(())
@@ -80,10 +71,7 @@ pub fn write_csv_table<W: Write>(
             .collect::<Vec<_>>()
             .join(",")
     )
-    .map_err(|e| SeedKitError::Output {
-        message: format!("writing CSV columns for {}", table_name),
-        source: e,
-    })?;
+    .with_context(|| format!("writing CSV columns for {}", table_name))?;
 
     for row in rows {
         let values: Vec<String> = columns
@@ -95,10 +83,8 @@ pub fn write_csv_table<W: Write>(
             })
             .collect();
 
-        writeln!(writer, "{}", values.join(",")).map_err(|e| SeedKitError::Output {
-            message: format!("writing CSV row for {}", table_name),
-            source: e,
-        })?;
+        writeln!(writer, "{}", values.join(","))
+            .with_context(|| format!("writing CSV row for {}", table_name))?;
     }
 
     Ok(())
