@@ -10,6 +10,7 @@ use std::future::Future;
 
 use super::prompt::classification_prompt;
 pub use super::prompt::ClassificationTarget;
+use crate::classify::semantic::SemanticType;
 use crate::error::Result;
 
 /// Columns per request. 150 columns took Claude Opus 5.5 about 6,300 output
@@ -53,7 +54,10 @@ where
                     row["column"].as_str().unwrap_or_default().to_owned(),
                 );
                 let requested = batch.iter().any(|t| t.table == key.0 && t.column == key.1);
-                if requested && answered.insert(key) {
+                // A type SeedKit does not have leaves the column unanswered.
+                let known =
+                    serde_json::from_value::<SemanticType>(row["semantic_type"].clone()).is_ok();
+                if requested && known && answered.insert(key) {
                     rows.push(row);
                 }
             }
@@ -157,6 +161,30 @@ mod tests {
         .unwrap();
         assert_eq!(columns(&response), ["c0"]);
         assert_eq!(calls.into_inner(), MAX_ROUNDS);
+    }
+
+    #[tokio::test]
+    async fn rows_with_unknown_semantic_types_are_requested_again() {
+        // Gemini's schema cannot enumerate the types, so a row may name one
+        // SeedKit does not have.
+        let calls = RefCell::new(0);
+        let response = classify_columns("DDL", &targets(1), |_| {
+            *calls.borrow_mut() += 1;
+            let semantic = if *calls.borrow() == 1 {
+                "ProductCode"
+            } else {
+                "Sku"
+            };
+            let reply = serde_json::json!({"classifications": [
+                {"table": "items", "column": "c0", "semantic_type": semantic, "confidence": 0.9}
+            ]})
+            .to_string();
+            async move { Ok(reply) }
+        })
+        .await
+        .unwrap();
+        assert_eq!(calls.into_inner(), 2);
+        assert!(response.contains("\"Sku\"") && !response.contains("ProductCode"));
     }
 
     #[tokio::test]
