@@ -6,36 +6,168 @@
 
 use crate::schema::types::DatabaseSchema;
 
-/// Generate a classification prompt from a schema DDL string.
-pub fn classification_prompt(ddl: &str) -> String {
+/// Semantic types a classifier may return, spelled as `SemanticType` deserializes them.
+pub const SEMANTIC_TYPE_NAMES: &[&str] = &[
+    "FirstName",
+    "LastName",
+    "FullName",
+    "Username",
+    "DisplayName",
+    "Email",
+    "Phone",
+    "PhoneCountryCode",
+    "StreetAddress",
+    "City",
+    "State",
+    "ZipCode",
+    "PostalCode",
+    "Country",
+    "CountryCode",
+    "Latitude",
+    "Longitude",
+    "CompanyName",
+    "JobTitle",
+    "Department",
+    "Industry",
+    "Url",
+    "DomainName",
+    "IpAddress",
+    "MacAddress",
+    "UserAgent",
+    "Slug",
+    "Title",
+    "Description",
+    "Bio",
+    "Paragraph",
+    "Sentence",
+    "HtmlContent",
+    "MarkdownContent",
+    "ImageUrl",
+    "AvatarUrl",
+    "ThumbnailUrl",
+    "FileUrl",
+    "FileName",
+    "MimeType",
+    "FileSize",
+    "Price",
+    "Currency",
+    "CurrencyCode",
+    "Amount",
+    "Percentage",
+    "CreatedAt",
+    "UpdatedAt",
+    "DeletedAt",
+    "StartDate",
+    "EndDate",
+    "BirthDate",
+    "DateOnly",
+    "TimeOnly",
+    "Timestamp",
+    "PasswordHash",
+    "Token",
+    "ApiKey",
+    "SecretKey",
+    "Uuid",
+    "AutoIncrement",
+    "ExternalId",
+    "Sku",
+    "OrderNumber",
+    "InvoiceNumber",
+    "TrackingNumber",
+    "Status",
+    "Role",
+    "Priority",
+    "Category",
+    "Tag",
+    "BooleanFlag",
+    "EnumValue",
+    "Quantity",
+    "Rating",
+    "Score",
+    "Weight",
+    "Height",
+    "Age",
+    "Duration",
+    "SortOrder",
+    "JsonData",
+    "Color",
+    "HexColor",
+    "Locale",
+    "Timezone",
+    "Unknown",
+];
+
+/// A column the rule-based classifier could not place.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClassificationTarget {
+    pub table: String,
+    pub column: String,
+    pub sql_type: String,
+}
+
+impl ClassificationTarget {
+    pub fn new(table: &str, column: &str, sql_type: &str) -> Self {
+        Self {
+            table: table.to_owned(),
+            column: column.to_owned(),
+            sql_type: sql_type.to_owned(),
+        }
+    }
+}
+
+/// Ask for the semantic type of each target column.
+///
+/// The schema comes first, then the exact columns to classify. An earlier
+/// prompt put the schema last and asked the model to skip "obvious" columns;
+/// it sometimes returned a single placeholder row instead of classifying.
+pub fn classification_prompt(ddl: &str, targets: &[ClassificationTarget]) -> String {
+    let listed: String = targets
+        .iter()
+        .map(|t| format!("- {}.{} ({})\n", t.table, t.column, t.sql_type))
+        .collect();
     format!(
-        r#"You are a database schema analyst. Analyze the following database schema and classify each column with a semantic type.
+        r#"<schema>
+{ddl}
+</schema>
 
-For each column, return a JSON object with:
-- table: the table name
-- column: the column name
-- semantic_type: one of these exact variants: FirstName, LastName, FullName, Username, DisplayName, Email, Phone, PhoneCountryCode, StreetAddress, City, State, ZipCode, PostalCode, Country, CountryCode, Latitude, Longitude, CompanyName, JobTitle, Department, Industry, Url, DomainName, IpAddress, MacAddress, UserAgent, Slug, Title, Description, Bio, Paragraph, Sentence, HtmlContent, MarkdownContent, ImageUrl, AvatarUrl, ThumbnailUrl, FileUrl, FileName, MimeType, FileSize, Price, Currency, CurrencyCode, Amount, Percentage, CreatedAt, UpdatedAt, DeletedAt, StartDate, EndDate, BirthDate, DateOnly, TimeOnly, Timestamp, PasswordHash, Token, ApiKey, SecretKey, Uuid, AutoIncrement, ExternalId, Sku, OrderNumber, InvoiceNumber, TrackingNumber, Status, Role, Priority, Category, Tag, BooleanFlag, EnumValue, Quantity, Rating, Score, Weight, Height, Age, Duration, SortOrder, JsonData, Color, HexColor, Locale, Timezone, Unknown
-- confidence: a number from 0.0 to 1.0 indicating your confidence
+SeedKit generates realistic test data for the database schema above. Its name-based rules could not tell what kind of value these columns hold:
 
-**To save tokens, skip columns whose names are already unambiguous.** For example:
-- Columns named exactly `email`, `created_at`, `updated_at`, `deleted_at` do not need classification — we already know them.
-- Foreign key columns ending in `_id` (like `user_id`, `order_id`) should be skipped.
-- Only classify columns where the name alone is ambiguous or domain-specific.
+{listed}
+For each listed column, choose the semantic type that best describes the values it stores. Use the table, the column name, its SQL type, and neighboring columns as evidence. Choose from: {types}. Use Unknown when no type fits.
 
-Here is an example of the expected output format:
-[
-  {{"table": "users", "column": "display_name", "semantic_type": "FullName", "confidence": 0.8}},
-  {{"table": "products", "column": "margin", "semantic_type": "Percentage", "confidence": 0.7}}
-]
-
-Return ONLY a JSON array with no surrounding text.
-
-Schema DDL:
-```sql
-{}
-```"#,
-        ddl
+Give each choice a confidence from 0.0 to 1.0, and return one entry per listed column in this form:
+{{"classifications": [
+  {{"table": "users", "column": "display_name", "semantic_type": "FullName", "confidence": 0.8}}
+]}}"#,
+        ddl = ddl.trim(),
+        types = SEMANTIC_TYPE_NAMES.join(", "),
     )
+}
+
+/// JSON schema of the classification response. Providers with structured
+/// outputs enforce it, so every `semantic_type` is a known variant.
+pub fn classification_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "classifications": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "table": {"type": "string"},
+                        "column": {"type": "string"},
+                        "semantic_type": {"type": "string", "enum": SEMANTIC_TYPE_NAMES},
+                        "confidence": {"type": "number"}
+                    },
+                    "required": ["table", "column", "semantic_type", "confidence"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["classifications"],
+        "additionalProperties": false
+    })
 }
 
 /// Build a compact DDL representation from an introspected schema.
@@ -98,15 +230,41 @@ mod tests {
 
     #[test]
     fn test_classification_prompt_contains_ddl() {
-        let prompt = classification_prompt("CREATE TABLE users (id SERIAL PRIMARY KEY);");
+        let prompt = classification_prompt("CREATE TABLE users (id SERIAL PRIMARY KEY);", &[]);
         assert!(prompt.contains("CREATE TABLE users"));
         assert!(prompt.contains("semantic_type"));
-        assert!(prompt.contains("JSON array"));
+        assert!(prompt.contains(r#"{"classifications": ["#));
+    }
+
+    #[test]
+    fn every_listed_semantic_type_deserializes() {
+        use crate::classify::semantic::SemanticType;
+        for name in SEMANTIC_TYPE_NAMES {
+            let parsed = serde_json::from_value::<SemanticType>(serde_json::json!(name));
+            assert!(parsed.is_ok(), "{name} is not a SemanticType");
+        }
+        assert!(SEMANTIC_TYPE_NAMES.contains(&"Unknown"));
+    }
+
+    #[test]
+    fn response_schema_constrains_every_field() {
+        let schema = classification_schema();
+        let item = &schema["properties"]["classifications"]["items"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(item["additionalProperties"], false);
+        assert_eq!(
+            item["required"],
+            serde_json::json!(["table", "column", "semantic_type", "confidence"])
+        );
+        let labels = item["properties"]["semantic_type"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(labels.len(), SEMANTIC_TYPE_NAMES.len());
     }
 
     #[test]
     fn test_classification_prompt_lists_semantic_types() {
-        let prompt = classification_prompt("");
+        let prompt = classification_prompt("", &[]);
         assert!(prompt.contains("FirstName"));
         assert!(prompt.contains("Email"));
         assert!(prompt.contains("PasswordHash"));
@@ -234,31 +392,28 @@ mod tests {
         );
     }
 
-    // --- Fix 2: Output token savings ---
+    // --- Explicit targets ---
 
     #[test]
-    fn test_prompt_instructs_skip_obvious_columns() {
-        let prompt = classification_prompt("");
-        // Should tell the LLM to skip obvious columns to save output tokens
-        assert!(
-            prompt.contains("email"),
-            "Prompt should mention skipping 'email'"
-        );
-        assert!(
-            prompt.contains("created_at"),
-            "Prompt should mention skipping 'created_at'"
-        );
-        assert!(
-            prompt.contains("_id"),
-            "Prompt should mention skipping FK '_id' columns"
-        );
+    fn prompt_puts_the_schema_first_and_lists_each_target_column() {
+        let targets = [
+            ClassificationTarget::new("products", "margin", "REAL"),
+            ClassificationTarget::new("shipments", "kg", "REAL"),
+        ];
+        let prompt = classification_prompt("CREATE TABLE products (margin REAL);", &targets);
+        // Claude follows a long input more reliably when the data comes first.
+        assert!(prompt.starts_with("<schema>\nCREATE TABLE products (margin REAL);\n</schema>"));
+        assert!(prompt.contains("\n- products.margin (REAL)\n- shipments.kg (REAL)\n"));
+        // An open-ended "skip obvious columns" instruction let the model return
+        // a placeholder row instead of classifying anything.
+        assert!(!prompt.contains("skip"));
     }
 
     // --- Fix 3: Few-shot example ---
 
     #[test]
     fn test_prompt_contains_few_shot_example() {
-        let prompt = classification_prompt("");
+        let prompt = classification_prompt("", &[]);
         // Should contain a concrete JSON example to prevent hallucination
         assert!(
             prompt.contains("\"table\""),

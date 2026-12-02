@@ -16,6 +16,7 @@ use seedkit_core::graph::cycle::break_cycles;
 use seedkit_core::graph::dag::DependencyGraph;
 use seedkit_core::graph::topo::topological_sort;
 use seedkit_core::llm;
+use seedkit_core::llm::classify::ClassificationTarget;
 use seedkit_core::lock;
 use seedkit_core::lock::types::{LockConfig, LockFile};
 use seedkit_core::output;
@@ -594,21 +595,44 @@ async fn enhance_with_llm(
     let provider = llm::client::LlmProvider::from_env(model_override)
         .context("--ai flag requires an LLM API key")?;
 
-    let schema_hash = compute_schema_hash(schema);
+    // Ask only about the columns the rules could not place; the merge keeps
+    // rule-based types for every other column.
+    let targets: Vec<ClassificationTarget> = rule_classifications
+        .iter()
+        .filter(|(_, semantic)| **semantic == SemanticType::Unknown)
+        .filter_map(|((table, column), _)| {
+            let col = schema.tables.get(table)?.columns.get(column)?;
+            (!col.is_generated).then(|| ClassificationTarget::new(table, column, &col.raw_type))
+        })
+        .collect();
+    if targets.is_empty() {
+        eprintln!("Every column already has a semantic type; skipping LLM classification");
+        return Ok((rule_classifications.clone(), None));
+    }
+    let requested: String = targets
+        .iter()
+        .map(|t| format!("{}.{}\n", t.table, t.column))
+        .collect();
+    let cache_key = provider.cache_key(&format!("{}\n{requested}", compute_schema_hash(schema)));
 
     // Check cache first
-    let response = if let Some(cached) = llm::client::load_cached_response(&schema_hash) {
+    let response = if let Some(cached) = llm::client::load_cached_response(&cache_key) {
         eprintln!("Using cached LLM classification (schema unchanged)");
         cached
     } else {
-        eprintln!("Sending schema to LLM for classification...");
+        eprintln!(
+            "Asking {} to classify {} columns...",
+            provider.model(),
+            targets.len()
+        );
         let ddl = llm::prompt::schema_to_compact_ddl(schema);
-        let prompt = llm::prompt::classification_prompt(&ddl);
-        let resp = provider
-            .classify(&prompt)
-            .await
-            .context("LLM classification request failed")?;
-        llm::client::save_cached_response(&schema_hash, &resp);
+        let provider = &provider;
+        let resp = llm::classify::classify_columns(&ddl, &targets, |prompt| async move {
+            provider.classify(&prompt).await
+        })
+        .await
+        .context("LLM classification request failed")?;
+        llm::client::save_cached_response(&cache_key, &resp);
         resp
     };
 

@@ -33,17 +33,7 @@ struct LlmClassification {
 /// (e.g., `"UserEmail"` instead of `"Email"`) only drops that one row
 /// instead of nuking the entire array.
 fn parse_llm_response(response: &str) -> Result<Vec<LlmClassification>> {
-    let json_str = extract_json_array(response);
-
-    // Stage 1: Parse into untyped JSON array
-    let raw_array: Vec<serde_json::Value> =
-        serde_json::from_str(json_str).map_err(|e| SeedKitError::LlmError {
-            message: format!(
-                "Failed to parse LLM response as JSON array: {}. Response: {}",
-                e,
-                truncate(response, 200),
-            ),
-        })?;
+    let raw_array = raw_rows(response)?;
 
     // Stage 2: Parse each object individually, dropping invalid rows
     let mut classifications = Vec::new();
@@ -61,6 +51,30 @@ fn parse_llm_response(response: &str) -> Result<Vec<LlmClassification>> {
     }
 
     Ok(classifications)
+}
+
+/// Stage 1: the untyped rows of a response. Claude's structured output and
+/// OpenAI's JSON schema mode return `{"classifications": [...]}`; otherwise
+/// look for a bare array in the text.
+pub(crate) fn raw_rows(response: &str) -> Result<Vec<serde_json::Value>> {
+    let wrapped = serde_json::from_str::<serde_json::Value>(response.trim())
+        .ok()
+        .and_then(|mut value| match value.get_mut("classifications")?.take() {
+            serde_json::Value::Array(rows) => Some(rows),
+            _ => None,
+        });
+    match wrapped {
+        Some(rows) => Ok(rows),
+        None => {
+            serde_json::from_str(extract_json_array(response)).map_err(|e| SeedKitError::LlmError {
+                message: format!(
+                    "Failed to parse LLM response as JSON array: {}. Response: {}",
+                    e,
+                    truncate(response, 200),
+                ),
+            })
+        }
+    }
 }
 
 /// Extract the JSON array from a response that may contain markdown fences
@@ -384,5 +398,18 @@ These are my best guesses."#;
         let results = parse_llm_response(response).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].column, "email");
+    }
+
+    #[test]
+    fn parses_the_structured_output_object() {
+        let response = r#"{"classifications": [
+            {"table": "users", "column": "bio", "semantic_type": "Bio", "confidence": 0.9}
+        ]}"#;
+        let results = parse_llm_response(response).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].semantic_type, SemanticType::Bio);
+
+        let empty = parse_llm_response(r#"{"classifications": []}"#).unwrap();
+        assert!(empty.is_empty());
     }
 }
