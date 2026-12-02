@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-use crate::schema::types::DatabaseSchema;
+use crate::schema::types::{Column, DataType, DatabaseSchema};
 
 /// Result of schema drift detection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -35,7 +35,10 @@ impl DriftReport {
             lines.push(format!("  - column: {}.{}", c.table, c.column));
         }
         for c in &self.changed_columns {
-            if c.column.is_empty() {
+            if c.table.is_empty() {
+                // Database-level change (enum type, schema metadata)
+                lines.push(format!("  ~ {} ({})", c.change_type, c.details));
+            } else if c.column.is_empty() {
                 // Table-level constraint change (FK, unique, check)
                 lines.push(format!(
                     "  ~ {}: {} ({})",
@@ -145,7 +148,41 @@ pub fn check_drift(
         };
     }
 
-    check_drift_detailed(schema_snapshot, current_schema)
+    let mut report = check_drift_detailed(schema_snapshot, current_schema);
+    if !report.has_drift {
+        // `generate --from-lock` rejects every hash mismatch, so report one
+        // even when the difference is outside the itemized properties.
+        report.has_drift = true;
+        report.changed_columns.push(ColumnChange {
+            table: String::new(),
+            column: String::new(),
+            change_type: "schema_changed".to_string(),
+            details: "the schema hash differs from seedkit.lock (for example a constraint \
+                      name, foreign key action, or column order)"
+                .to_string(),
+        });
+    }
+    report
+}
+
+/// Declared column type with its length or numeric precision, e.g. `varchar(10)`.
+fn column_type(column: &Column) -> String {
+    let base = column.data_type.to_string();
+    match (
+        column.max_length,
+        column.numeric_precision,
+        column.numeric_scale,
+    ) {
+        (Some(length), _, _) => format!("{base}({length})"),
+        (None, Some(precision), Some(scale)) if column.data_type == DataType::Numeric => {
+            format!("{base}({precision},{scale})")
+        }
+        _ => base,
+    }
+}
+
+fn labels(values: Option<&[String]>) -> String {
+    values.map_or("(none)".to_owned(), |v| format!("[{}]", v.join(", ")))
 }
 
 /// Detailed drift detection comparing two schema snapshots.
@@ -201,16 +238,54 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
             }
         }
 
-        // Changed columns (type or nullability)
+        // Changed columns (type, identity, defaults, enum labels, nullability)
         for (col_name, current_col) in &current_table.columns {
             if let Some(old_col) = old_table.columns.get(col_name) {
-                if current_col.data_type != old_col.data_type {
-                    changed_columns.push(ColumnChange {
-                        table: table_name.clone(),
-                        column: col_name.clone(),
-                        change_type: "type_changed".to_string(),
-                        details: format!("{} → {}", old_col.data_type, current_col.data_type),
-                    });
+                let change = |change_type: &str, details: String| ColumnChange {
+                    table: table_name.clone(),
+                    column: col_name.clone(),
+                    change_type: change_type.into(),
+                    details,
+                };
+                let (old_type, current_type) = (column_type(old_col), column_type(current_col));
+                if old_type != current_type {
+                    changed_columns.push(change(
+                        "type_changed",
+                        format!("{old_type} → {current_type}"),
+                    ));
+                } else if old_col.raw_type != current_col.raw_type {
+                    changed_columns.push(change(
+                        "type_changed",
+                        format!("{} → {}", old_col.raw_type, current_col.raw_type),
+                    ));
+                }
+                if current_col.is_auto_increment != old_col.is_auto_increment {
+                    changed_columns.push(change(
+                        "identity_changed",
+                        format!(
+                            "auto increment: {} → {}",
+                            old_col.is_auto_increment, current_col.is_auto_increment
+                        ),
+                    ));
+                }
+                if current_col.has_default != old_col.has_default {
+                    changed_columns.push(change(
+                        "default_changed",
+                        format!(
+                            "has default: {} → {}",
+                            old_col.has_default, current_col.has_default
+                        ),
+                    ));
+                }
+                if current_col.enum_values != old_col.enum_values {
+                    changed_columns.push(change(
+                        "enum_changed",
+                        format!(
+                            "labels: {} → {}",
+                            labels(old_col.enum_values.as_deref()),
+                            labels(current_col.enum_values.as_deref())
+                        ),
+                    ));
                 }
                 if current_col.is_generated != old_col.is_generated {
                     changed_columns.push(ColumnChange {
@@ -235,6 +310,24 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                     });
                 }
             }
+        }
+
+        let primary_key = |table: &crate::schema::types::Table| {
+            table
+                .primary_key
+                .as_ref()
+                .map_or("(none)".to_owned(), |pk| {
+                    format!("({})", pk.columns.join(","))
+                })
+        };
+        let (old_pk, current_pk) = (primary_key(old_table), primary_key(current_table));
+        if old_pk != current_pk {
+            changed_columns.push(ColumnChange {
+                table: table_name.clone(),
+                column: String::new(),
+                change_type: "pk_changed".to_string(),
+                details: format!("PRIMARY KEY {old_pk} → {current_pk}"),
+            });
         }
 
         // Diff foreign keys
@@ -332,6 +425,25 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                 column: String::new(),
                 change_type: "check_removed".to_string(),
                 details: format!("CHECK ({})", removed),
+            });
+        }
+    }
+
+    // Database-level enum types (PostgreSQL) can change without touching a table.
+    let enum_names: std::collections::BTreeSet<&String> =
+        old.enums.keys().chain(current.enums.keys()).collect();
+    for name in enum_names {
+        let (old_labels, current_labels) = (old.enums.get(name), current.enums.get(name));
+        if old_labels != current_labels {
+            changed_columns.push(ColumnChange {
+                table: String::new(),
+                column: String::new(),
+                change_type: "enum_changed".to_string(),
+                details: format!(
+                    "ENUM {name}: {} → {}",
+                    labels(old_labels.map(Vec::as_slice)),
+                    labels(current_labels.map(Vec::as_slice))
+                ),
             });
         }
     }
@@ -833,5 +945,118 @@ mod tests {
             !report.has_drift,
             "Identical schemas with constraints should not report drift"
         );
+    }
+
+    fn change_types(report: &DriftReport) -> Vec<&str> {
+        report
+            .changed_columns
+            .iter()
+            .map(|c| c.change_type.as_str())
+            .collect()
+    }
+
+    #[test]
+    fn test_drift_detects_length_change() {
+        let old = make_schema(vec![("users", vec![("name", DataType::VarChar, false)])]);
+        let mut current = old.clone();
+        current.tables["users"].columns["name"].max_length = Some(20);
+        let mut old = old;
+        old.tables["users"].columns["name"].max_length = Some(10);
+
+        let report = check_drift_detailed(&old, &current);
+        assert!(report.has_drift);
+        assert_eq!(change_types(&report), ["type_changed"]);
+        assert_eq!(
+            report.changed_columns[0].details,
+            "varchar(10) → varchar(20)"
+        );
+    }
+
+    #[test]
+    fn test_drift_detects_primary_key_change() {
+        let old = make_schema(vec![(
+            "memberships",
+            vec![
+                ("user_id", DataType::Integer, false),
+                ("team_id", DataType::Integer, false),
+            ],
+        )]);
+        let mut current = old.clone();
+        let mut old = old;
+        old.tables["memberships"].primary_key = Some(PrimaryKey {
+            columns: vec!["user_id".into()],
+            name: None,
+        });
+        current.tables["memberships"].primary_key = Some(PrimaryKey {
+            columns: vec!["user_id".into(), "team_id".into()],
+            name: None,
+        });
+
+        let report = check_drift_detailed(&old, &current);
+        assert!(report.has_drift);
+        assert_eq!(change_types(&report), ["pk_changed"]);
+        assert_eq!(
+            report.changed_columns[0].details,
+            "PRIMARY KEY (user_id) → (user_id,team_id)"
+        );
+    }
+
+    #[test]
+    fn test_drift_detects_enum_label_change() {
+        let mut old = make_schema(vec![("orders", vec![("status", DataType::Text, false)])]);
+        let mut current = old.clone();
+        old.tables["orders"].columns["status"].enum_values =
+            Some(vec!["open".into(), "closed".into()]);
+        current.tables["orders"].columns["status"].enum_values =
+            Some(vec!["open".into(), "closed".into(), "archived".into()]);
+        old.enums.insert("order_status".into(), vec!["open".into()]);
+        current.enums.insert(
+            "order_status".into(),
+            vec!["open".into(), "archived".into()],
+        );
+
+        let report = check_drift_detailed(&old, &current);
+        assert!(report.has_drift);
+        assert_eq!(change_types(&report), ["enum_changed", "enum_changed"]);
+        assert_eq!(report.changed_columns[0].table, "orders");
+        assert_eq!(report.changed_columns[1].table, "");
+        assert!(report.changed_columns[1].details.contains("order_status"));
+    }
+
+    #[test]
+    fn test_drift_detects_identity_change() {
+        let mut old = make_schema(vec![("users", vec![("id", DataType::Integer, false)])]);
+        let mut current = old.clone();
+        old.tables["users"].columns["id"].is_auto_increment = false;
+        current.tables["users"].columns["id"].is_auto_increment = true;
+        current.tables["users"].columns["id"].has_default = true;
+
+        let report = check_drift_detailed(&old, &current);
+        assert_eq!(
+            change_types(&report),
+            ["identity_changed", "default_changed"]
+        );
+    }
+
+    #[test]
+    fn test_hash_mismatch_is_always_reported_as_drift() {
+        // `generate --from-lock` refuses any hash mismatch, so `check` must too,
+        // even when no listed property differs (here: only a constraint name).
+        let mut old = make_schema(vec![("users", vec![("email", DataType::Text, false)])]);
+        old.tables["users"]
+            .unique_constraints
+            .push(UniqueConstraint {
+                name: Some("users_email_key".into()),
+                columns: vec!["email".into()],
+            });
+        let mut current = old.clone();
+        current.tables["users"].unique_constraints[0].name = Some("users_email_idx".into());
+        let old_hash = compute_schema_hash(&old);
+        assert_ne!(old_hash, compute_schema_hash(&current));
+
+        let report = check_drift(&old, &old_hash, &current);
+        assert!(report.has_drift);
+        assert_eq!(change_types(&report), ["schema_changed"]);
+        assert!(report.summary().contains("schema_changed"));
     }
 }
