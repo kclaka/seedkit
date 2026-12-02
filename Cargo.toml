@@ -5,6 +5,8 @@ resolver = "2"
 [workspace.package]
 version = "1.8.0"
 edition = "2021"
+# Oldest toolchain CI builds with. 1.91 stabilized str::floor_char_boundary.
+rust-version = "1.91"
 authors = ["Kenny Igbechi"]
 license = "MIT"
 description = "Generate realistic, constraint-safe seed data for any database"
