@@ -154,10 +154,12 @@ fn numeric_from(qt: &str, column: &str, db_type: DatabaseType) -> String {
             col = qc,
             tbl = qt,
         ),
-        // SQLite has no built-in stddev; we compute min/max/avg and set stddev=0
+        // SQLite has no STDDEV and math functions are optional, so return the
+        // population variance; `extract_table_profile_sqlite` takes its root.
         DatabaseType::SQLite => format!(
             "SELECT CAST(MIN({col}) AS REAL) AS min_val, CAST(MAX({col}) AS REAL) AS max_val, \
-             AVG({col}) AS mean_val, 0.0 AS stddev_val \
+             AVG({col}) AS mean_val, \
+             AVG(CAST({col} AS REAL) * {col}) - AVG({col}) * AVG({col}) AS variance_val \
              FROM {tbl} WHERE {col} IS NOT NULL",
             col = qc,
             tbl = qt,
@@ -508,7 +510,10 @@ async fn extract_table_profile_sqlite(
                 let min_val: Option<f64> = row.get("min_val");
                 let max_val: Option<f64> = row.get("max_val");
                 let mean_val: Option<f64> = row.get("mean_val");
-                let stddev_val: Option<f64> = row.get("stddev_val");
+                // Rounding can leave a tiny negative variance for constant columns.
+                let stddev_val = row
+                    .get::<Option<f64>, _>("variance_val")
+                    .map(|variance| variance.max(0.0).sqrt());
                 if let (Some(min), Some(max), Some(mean), Some(stddev)) =
                     (min_val, max_val, mean_val, stddev_val)
                 {
@@ -654,9 +659,11 @@ mod tests {
     }
 
     #[test]
-    fn test_numeric_query_sqlite_no_stddev() {
+    fn test_numeric_query_sqlite_population_variance() {
         let sql = numeric_query("products", "price", DatabaseType::SQLite);
-        assert!(sql.contains("0.0 AS stddev_val"));
+        assert!(sql.contains(
+            "AVG(CAST(\"price\" AS REAL) * \"price\") - AVG(\"price\") * AVG(\"price\") AS variance_val"
+        ));
         assert!(!sql.contains("STDDEV"));
     }
 

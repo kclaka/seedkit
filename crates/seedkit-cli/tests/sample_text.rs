@@ -45,10 +45,14 @@ async fn only_selected_text_reaches_profiles_and_generated_rows() {
         let profile = fs::read_to_string(dir.path().join("profile.json")).unwrap();
         let json: Value = serde_json::from_str(&profile).unwrap();
         let cols = &json[0]["column_distributions"];
+        let quantity = &cols["quantity"]["Numeric"];
         assert_eq!(
-            cols["quantity"]["Numeric"],
-            serde_json::json!({"min": -3.0, "max": 7.0, "mean": 2.0, "stddev": 0.0})
+            [&quantity["min"], &quantity["max"], &quantity["mean"]],
+            [-3.0, 7.0, 2.0]
         );
+        // Population standard deviation of [-3, 2, 7].
+        let stddev = quantity["stddev"].as_f64().unwrap();
+        assert!((stddev - (50.0_f64 / 3.0).sqrt()).abs() < 1e-9, "{stddev}");
         assert!(
             cols.get("name").is_none() && cols.get("note").is_none() && cols.get("email").is_none()
         );

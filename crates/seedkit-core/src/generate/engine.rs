@@ -483,6 +483,21 @@ fn generate_row_candidate(
             }
         };
 
+        // Sampled numeric profiles are continuous. Integer columns store whole numbers.
+        let value = match value {
+            Value::Float(sampled)
+                if matches!(col_plan.strategy, GenerationStrategy::Distribution { .. })
+                    && schema
+                        .tables
+                        .get(&table_plan.table_name)
+                        .and_then(|t| t.columns.get(&col_plan.column_name))
+                        .is_some_and(|c| c.data_type.is_integer()) =>
+            {
+                Value::Int(sampled.round() as i64)
+            }
+            value => value,
+        };
+
         // Single-column unique constraint check with retry
         if let Some(table) = schema.tables.get(&table_plan.table_name) {
             let needs_unique = table
