@@ -40,7 +40,7 @@ The community-maintained Snaplet Seed project provides a schema-aware TypeScript
 | **Determinism** | Lock file (`seedkit.lock`) + seed guarantees identical output across machines |
 | **Custom Values** | Weighted value lists via `seedkit.toml` config |
 | **Smart Sampling** | Extract production distributions and generate data that mirrors real patterns (with PII masking) |
-| **LLM-Enhanced** | Optional `--ai` flag sends schema to Claude/GPT for smarter classification |
+| **LLM-Enhanced** | Optional `--ai` flag sends schema to Claude, GPT, or Gemini for smarter classification |
 | **Output Formats** | SQL (`INSERT`/`COPY`), JSON, CSV, or direct database insertion |
 | **CI Integration** | `seedkit check` detects schema drift (exit code 0/1) |
 | **Visualization** | `seedkit graph` exports Mermaid.js or Graphviz DOT dependency diagrams |
@@ -143,17 +143,18 @@ seedkit generate --rows 100 --table-rows users=500,orders=2000
 seedkit generate --include users,orders --rows 100
 seedkit generate --exclude audit_logs,migrations --rows 100
 
-# LLM-enhanced classification (requires ANTHROPIC_API_KEY or OPENAI_API_KEY)
+# LLM-enhanced classification (requires ANTHROPIC_API_KEY, OPENAI_API_KEY, or GEMINI_API_KEY)
 export ANTHROPIC_API_KEY=sk-ant-...
 seedkit generate --rows 100 --ai --output seed.sql
 seedkit generate --rows 100 --ai --model claude-sonnet-5-5 --output seed.sql
 seedkit generate --rows 100 --ai --model gpt-6-luna --output seed.sql   # OpenAI
+seedkit generate --rows 100 --ai --model gemini-3.5-flash-lite --output seed.sql   # Gemini
 
 # Production-like with sampled distributions
 seedkit generate --rows 1000 --subset seedkit.distributions.json
 ```
 
-`--ai` sends the schema and the columns the naming rules could not classify. It uses `claude-opus-5-5` by default, or `gpt-6-luna` when only `OPENAI_API_KEY` is set. A `--model` name selects its provider, so `claude-*` calls Anthropic and `gpt-*` or `o*` calls OpenAI.
+`--ai` sends the schema and the columns the naming rules could not classify. Without `--model`, SeedKit uses the first key it finds, in this order: `ANTHROPIC_API_KEY` (`claude-opus-5-5`), `OPENAI_API_KEY` (`gpt-6-luna`), and `GEMINI_API_KEY` or `GOOGLE_API_KEY` (`gemini-3.5-flash-lite`). A `--model` name selects its provider: `claude-*` calls Anthropic, `gpt-*` or `o*` calls OpenAI, and `gemini-*` calls Gemini. Rate-limit and overload errors are retried twice.
 
 With no output path, `generate` writes SQL to stdout. When importing a SQL file with references to auto-increment keys, use a fresh database whose sequences start at 1. To append to a populated database, use `--output direct`. SeedKit uses the keys assigned during that run for child inserts and deferred updates, all in one transaction.
 

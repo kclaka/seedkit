@@ -19,6 +19,28 @@ use crate::error::{Result, SeedKitError};
 pub enum LlmProvider {
     Claude { api_key: String, model: String },
     OpenAI { api_key: String, model: String },
+    Gemini { api_key: String, model: String },
+}
+
+/// API keys found in the environment, one per provider.
+#[derive(Clone, Default)]
+pub struct ApiKeys {
+    pub anthropic: Option<String>,
+    pub openai: Option<String>,
+    pub gemini: Option<String>,
+}
+
+impl ApiKeys {
+    /// `ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, and `GEMINI_API_KEY` (or
+    /// `GOOGLE_API_KEY`, which Google's SDKs also read).
+    pub fn from_env() -> Self {
+        let var = |name: &str| std::env::var(name).ok().filter(|v| !v.is_empty());
+        Self {
+            anthropic: var("ANTHROPIC_API_KEY"),
+            openai: var("OPENAI_API_KEY"),
+            gemini: var("GEMINI_API_KEY").or_else(|| var("GOOGLE_API_KEY")),
+        }
+    }
 }
 
 /// Claude model used when `--model` is not given.
@@ -27,6 +49,10 @@ pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
 /// OpenAI model used when `--model` is not given. OpenAI's deprecations page
 /// names it as the replacement for gpt-4o, gpt-4o-mini, and gpt-4.1.
 pub const DEFAULT_OPENAI_MODEL: &str = "gpt-6-luna";
+
+/// Gemini model used when `--model` is not given. Google recommends it for
+/// new projects, and it answered every column in testing.
+pub const DEFAULT_GEMINI_MODEL: &str = "gemini-3.5-flash-lite";
 
 /// Model families that enforce `output_config.format` JSON schemas and accept
 /// `effort`. Other models get a plain request and follow the prompt's format.
@@ -54,40 +80,44 @@ const SERVER_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const CACHE_FORMAT: &str = "classifications-v3";
 
 impl LlmProvider {
-    /// Auto-detect provider from environment variables.
+    /// Pick a provider from the API keys in the environment.
     ///
-    /// Checks `ANTHROPIC_API_KEY` first, then `OPENAI_API_KEY`. Falls back to
-    /// a sensible default model for each provider unless `model_override` is
-    /// specified.
+    /// Without `--model`, Anthropic is preferred, then OpenAI, then Gemini,
+    /// each with its default model.
     pub fn from_env(model_override: Option<&str>) -> Result<Self> {
-        Self::from_keys(
-            std::env::var("ANTHROPIC_API_KEY").ok(),
-            std::env::var("OPENAI_API_KEY").ok(),
-            model_override,
-        )
+        Self::from_keys(ApiKeys::from_env(), model_override)
     }
 
-    /// A `--model` name selects its provider (`claude-*` or an OpenAI name).
-    /// Without one, Anthropic is preferred when both keys are set.
-    fn from_keys(
-        anthropic: Option<String>,
-        openai: Option<String>,
-        model_override: Option<&str>,
-    ) -> Result<Self> {
+    /// A `--model` name selects its provider (`claude-*`, an OpenAI name, or
+    /// `gemini-*`); the matching key must be set.
+    fn from_keys(keys: ApiKeys, model_override: Option<&str>) -> Result<Self> {
         let missing = |variable: &str, model: &str| SeedKitError::LlmError {
             message: format!("--model {model} needs {variable} to be set."),
         };
         match model_override {
             Some(model) if is_openai_model(model) => {
-                let api_key = openai.ok_or_else(|| missing("OPENAI_API_KEY", model))?;
+                let api_key = keys
+                    .openai
+                    .ok_or_else(|| missing("OPENAI_API_KEY", model))?;
                 return Ok(LlmProvider::OpenAI {
                     api_key,
                     model: model.to_owned(),
                 });
             }
             Some(model) if model.starts_with("claude") => {
-                let api_key = anthropic.ok_or_else(|| missing("ANTHROPIC_API_KEY", model))?;
+                let api_key = keys
+                    .anthropic
+                    .ok_or_else(|| missing("ANTHROPIC_API_KEY", model))?;
                 return Ok(LlmProvider::Claude {
+                    api_key,
+                    model: model.to_owned(),
+                });
+            }
+            Some(model) if model.starts_with("gemini") => {
+                let api_key = keys
+                    .gemini
+                    .ok_or_else(|| missing("GEMINI_API_KEY", model))?;
+                return Ok(LlmProvider::Gemini {
                     api_key,
                     model: model.to_owned(),
                 });
@@ -95,29 +125,39 @@ impl LlmProvider {
             _ => {}
         }
 
-        if let Some(key) = anthropic {
+        let model = |default: &str| model_override.unwrap_or(default).to_string();
+        if let Some(api_key) = keys.anthropic {
             return Ok(LlmProvider::Claude {
-                api_key: key,
-                model: model_override.unwrap_or(DEFAULT_CLAUDE_MODEL).to_string(),
+                api_key,
+                model: model(DEFAULT_CLAUDE_MODEL),
             });
         }
-
-        if let Some(key) = openai {
+        if let Some(api_key) = keys.openai {
             return Ok(LlmProvider::OpenAI {
-                api_key: key,
-                model: model_override.unwrap_or(DEFAULT_OPENAI_MODEL).to_string(),
+                api_key,
+                model: model(DEFAULT_OPENAI_MODEL),
+            });
+        }
+        if let Some(api_key) = keys.gemini {
+            return Ok(LlmProvider::Gemini {
+                api_key,
+                model: model(DEFAULT_GEMINI_MODEL),
             });
         }
 
         Err(SeedKitError::LlmError {
-            message: "No LLM API key found. Set ANTHROPIC_API_KEY or OPENAI_API_KEY environment variable.".to_string(),
+            message: "No LLM API key found. Set ANTHROPIC_API_KEY, OPENAI_API_KEY, or \
+                      GEMINI_API_KEY."
+                .to_string(),
         })
     }
 
     /// The model that answers classification requests.
     pub fn model(&self) -> &str {
         match self {
-            LlmProvider::Claude { model, .. } | LlmProvider::OpenAI { model, .. } => model,
+            LlmProvider::Claude { model, .. }
+            | LlmProvider::OpenAI { model, .. }
+            | LlmProvider::Gemini { model, .. } => model,
         }
     }
 
@@ -127,6 +167,7 @@ impl LlmProvider {
         let (provider, model) = match self {
             LlmProvider::Claude { model, .. } => ("anthropic", model),
             LlmProvider::OpenAI { model, .. } => ("openai", model),
+            LlmProvider::Gemini { model, .. } => ("google", model),
         };
         let mut hash = Sha256::new();
         for part in [CACHE_FORMAT, provider, model.as_str(), input] {
@@ -141,6 +182,7 @@ impl LlmProvider {
         match self {
             LlmProvider::Claude { api_key, model } => call_claude(api_key, model, prompt).await,
             LlmProvider::OpenAI { api_key, model } => call_openai(api_key, model, prompt).await,
+            LlmProvider::Gemini { api_key, model } => call_gemini(api_key, model, prompt).await,
         }
     }
 }
@@ -159,6 +201,77 @@ fn build_http_client() -> reqwest::Client {
         .unwrap_or_else(|_| reqwest::Client::new())
 }
 
+/// Retries after a rate limit, overload, or server error, as the official
+/// SDKs do.
+const MAX_RETRIES: u32 = 2;
+const MAX_RETRY_DELAY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// How long to wait before retrying a failed request, or `None` to give up.
+/// A `Retry-After` header in seconds takes precedence over the 1 s, 2 s backoff.
+fn retry_delay(
+    status: reqwest::StatusCode,
+    retry_after: Option<&str>,
+    attempt: u32,
+) -> Option<std::time::Duration> {
+    let transient = matches!(status.as_u16(), 408 | 409 | 429) || status.is_server_error();
+    if !transient || attempt >= MAX_RETRIES {
+        return None;
+    }
+    let delay = retry_after
+        .and_then(|seconds| seconds.trim().parse::<u64>().ok())
+        .map(std::time::Duration::from_secs)
+        .unwrap_or(std::time::Duration::from_secs(1 << attempt));
+    Some(delay.min(MAX_RETRY_DELAY))
+}
+
+/// Send a JSON request and return the body of a successful response,
+/// retrying connection failures and transient HTTP errors.
+async fn send(request: reqwest::RequestBuilder, api: &str) -> Result<String> {
+    let mut attempt = 0;
+    loop {
+        let this_try = request
+            .try_clone()
+            .expect("a JSON request body can be cloned");
+        let response = match this_try.send().await {
+            Ok(response) => response,
+            Err(err) if err.is_connect() && attempt < MAX_RETRIES => {
+                tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
+                attempt += 1;
+                continue;
+            }
+            Err(err) => {
+                return Err(SeedKitError::LlmError {
+                    message: format!("Failed to call {api} API: {err}"),
+                })
+            }
+        };
+        let status = response.status();
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_owned);
+        let text = response.text().await.map_err(|e| SeedKitError::LlmError {
+            message: format!("Failed to read {api} API response: {e}"),
+        })?;
+        if status.is_success() {
+            return Ok(text);
+        }
+        match retry_delay(status, retry_after.as_deref(), attempt) {
+            Some(delay) => {
+                tracing::debug!("{api} API returned {status}; retrying in {delay:?}");
+                tokio::time::sleep(delay).await;
+                attempt += 1;
+            }
+            None => {
+                return Err(SeedKitError::LlmError {
+                    message: format!("{api} API returned {status}: {}", truncate(&text, 500)),
+                })
+            }
+        }
+    }
+}
+
 /// Call the Anthropic Messages API.
 async fn call_claude(api_key: &str, model: &str, prompt: &str) -> Result<String> {
     let client = build_http_client();
@@ -172,29 +285,7 @@ async fn call_claude(api_key: &str, model: &str, prompt: &str) -> Result<String>
     if let Some(beta) = beta {
         request = request.header("anthropic-beta", beta);
     }
-    let response = request
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| SeedKitError::LlmError {
-            message: format!("Failed to call Claude API: {}", e),
-        })?;
-
-    let status = response.status();
-    let response_text = response.text().await.map_err(|e| SeedKitError::LlmError {
-        message: format!("Failed to read Claude API response: {}", e),
-    })?;
-
-    if !status.is_success() {
-        return Err(SeedKitError::LlmError {
-            message: format!(
-                "Claude API returned {}: {}",
-                status,
-                truncate(&response_text, 500),
-            ),
-        });
-    }
-
+    let response_text = send(request.json(&body), "Claude").await?;
     claude_text(&response_text)
 }
 
@@ -220,7 +311,7 @@ fn claude_request(model: &str, prompt: &str) -> (serde_json::Value, Option<&'sta
             "effort": "medium",
             "format": {
                 "type": "json_schema",
-                "schema": super::prompt::classification_schema(),
+                "schema": super::prompt::classification_schema(true),
             },
         });
     }
@@ -280,32 +371,12 @@ async fn call_openai(api_key: &str, model: &str, prompt: &str) -> Result<String>
     let client = build_http_client();
     let body = openai_request(model, prompt);
 
-    let response = client
+    let request = client
         .post("https://api.openai.com/v1/chat/completions")
         .header("Authorization", format!("Bearer {}", api_key))
         .header("content-type", "application/json")
-        .json(&body)
-        .send()
-        .await
-        .map_err(|e| SeedKitError::LlmError {
-            message: format!("Failed to call OpenAI API: {}", e),
-        })?;
-
-    let status = response.status();
-    let response_text = response.text().await.map_err(|e| SeedKitError::LlmError {
-        message: format!("Failed to read OpenAI API response: {}", e),
-    })?;
-
-    if !status.is_success() {
-        return Err(SeedKitError::LlmError {
-            message: format!(
-                "OpenAI API returned {}: {}",
-                status,
-                truncate(&response_text, 500),
-            ),
-        });
-    }
-
+        .json(&body);
+    let response_text = send(request, "OpenAI").await?;
     openai_text(&response_text)
 }
 
@@ -339,7 +410,7 @@ fn openai_request(model: &str, prompt: &str) -> serde_json::Value {
             "json_schema": {
                 "name": "column_classifications",
                 "strict": true,
-                "schema": super::prompt::classification_schema(),
+                "schema": super::prompt::classification_schema(true),
             },
         },
     });
@@ -375,6 +446,106 @@ fn openai_text(response_text: &str) -> Result<String> {
         .ok_or_else(|| SeedKitError::LlmError {
             message: "OpenAI API response missing choices[0].message.content".to_string(),
         })
+}
+
+/// Call the Gemini `generateContent` API.
+async fn call_gemini(api_key: &str, model: &str, prompt: &str) -> Result<String> {
+    let request = build_http_client()
+        .post(gemini_url(model)?)
+        .header("x-goog-api-key", api_key)
+        .header("content-type", "application/json")
+        .json(&gemini_request(model, prompt));
+    gemini_text(&send(request, "Gemini").await?)
+}
+
+/// The `generateContent` URL for a model. The name becomes part of the path,
+/// so only plain model names are accepted.
+fn gemini_url(model: &str) -> Result<String> {
+    let plain = !model.is_empty()
+        && model
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_'));
+    if !plain {
+        return Err(SeedKitError::LlmError {
+            message: format!("Invalid Gemini model name: {model:?}"),
+        });
+    }
+    Ok(format!(
+        "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    ))
+}
+
+/// The major version in a Gemini model name (`gemini-3.5-flash-lite` -> 3).
+fn gemini_generation(model: &str) -> Option<u32> {
+    model
+        .strip_prefix("gemini-")?
+        .split(|c: char| !c.is_ascii_digit())
+        .next()?
+        .parse()
+        .ok()
+}
+
+/// `generateContent` request with the response held to the classification
+/// schema. Gemini rejects the semantic-type enum ("too much branching for
+/// serving"), so types are checked after parsing instead.
+fn gemini_request(model: &str, prompt: &str) -> serde_json::Value {
+    let mut config = serde_json::json!({
+        "responseMimeType": "application/json",
+        "responseJsonSchema": super::prompt::classification_schema(false),
+        // Thinking tokens count toward this limit on Gemini.
+        "maxOutputTokens": 16000,
+    });
+    // thinkingLevel is an error on models before Gemini 3.
+    if gemini_generation(model).is_some_and(|major| major >= 3) {
+        config["thinkingConfig"] = serde_json::json!({"thinkingLevel": "low"});
+    }
+    serde_json::json!({
+        "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+        "generationConfig": config,
+    })
+}
+
+/// The answer text of a `generateContent` response, after checking for a
+/// blocked prompt and why generation stopped. Thought parts are skipped.
+fn gemini_text(response_text: &str) -> Result<String> {
+    let parsed: serde_json::Value =
+        serde_json::from_str(response_text).map_err(|e| SeedKitError::LlmError {
+            message: format!("Failed to parse Gemini API response JSON: {}", e),
+        })?;
+    if let Some(reason) = parsed["promptFeedback"]["blockReason"].as_str() {
+        return Err(SeedKitError::LlmError {
+            message: format!("Gemini blocked the classification request ({reason})"),
+        });
+    }
+    let candidate = &parsed["candidates"][0];
+    match candidate["finishReason"].as_str() {
+        None | Some("STOP") => {}
+        Some("MAX_TOKENS") => {
+            return Err(SeedKitError::LlmError {
+                message: "Gemini's classification stopped at maxOutputTokens before the JSON \
+                          was complete; the schema may be too large for one request"
+                    .to_string(),
+            })
+        }
+        Some(reason) => {
+            return Err(SeedKitError::LlmError {
+                message: format!("Gemini stopped without an answer ({reason})"),
+            })
+        }
+    }
+    let text: String = candidate["content"]["parts"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|part| part["thought"] != true)
+        .filter_map(|part| part["text"].as_str())
+        .collect();
+    if text.is_empty() {
+        return Err(SeedKitError::LlmError {
+            message: "Gemini API response has no text content".to_string(),
+        });
+    }
+    Ok(text)
 }
 
 // ---------------------------------------------------------------------------
@@ -435,16 +606,143 @@ fn truncate(s: &str, max: usize) -> &str {
 mod tests {
     use super::*;
 
+    fn keys(anthropic: Option<&str>, openai: Option<&str>, gemini: Option<&str>) -> ApiKeys {
+        ApiKeys {
+            anthropic: anthropic.map(Into::into),
+            openai: openai.map(Into::into),
+            gemini: gemini.map(Into::into),
+        }
+    }
+
+    fn gemini(model: &str) -> serde_json::Value {
+        gemini_request(model, "classify these columns")
+    }
+
+    #[test]
+    fn default_gemini_model_is_current() {
+        match LlmProvider::from_keys(keys(None, None, Some("g")), None).unwrap() {
+            LlmProvider::Gemini { model, .. } => assert_eq!(model, "gemini-3.5-flash-lite"),
+            other => panic!("expected Gemini, got {other:?}"),
+        }
+        // Without a --model, Anthropic and then OpenAI keys take precedence.
+        let all = LlmProvider::from_keys(keys(Some("a"), Some("o"), Some("g")), None).unwrap();
+        assert!(matches!(all, LlmProvider::Claude { .. }));
+        let two = LlmProvider::from_keys(keys(None, Some("o"), Some("g")), None).unwrap();
+        assert!(matches!(two, LlmProvider::OpenAI { .. }));
+    }
+
+    #[test]
+    fn gemini_model_names_select_gemini() {
+        let all = keys(Some("a"), Some("o"), Some("g"));
+        let chosen = LlmProvider::from_keys(all, Some("gemini-4-hydrogen")).unwrap();
+        assert_eq!(chosen.model(), "gemini-4-hydrogen");
+        assert!(matches!(chosen, LlmProvider::Gemini { .. }));
+        let err =
+            LlmProvider::from_keys(keys(Some("a"), None, None), Some("gemini-3.5-flash-lite"))
+                .unwrap_err();
+        assert!(err.to_string().contains("GEMINI_API_KEY"), "{err}");
+    }
+
+    #[test]
+    fn gemini_requests_use_a_json_schema_without_the_type_enum() {
+        let body = gemini(DEFAULT_GEMINI_MODEL);
+        assert_eq!(body["contents"][0]["role"], "user");
+        assert_eq!(
+            body["contents"][0]["parts"][0]["text"],
+            "classify these columns"
+        );
+        let config = &body["generationConfig"];
+        assert_eq!(config["responseMimeType"], "application/json");
+        assert_eq!(config["maxOutputTokens"], 16000);
+        let item = &config["responseJsonSchema"]["properties"]["classifications"]["items"];
+        // Gemini rejects the 87-value enum as "too much branching for serving".
+        assert!(item["properties"]["semantic_type"].get("enum").is_none());
+        assert_eq!(item["properties"]["semantic_type"]["type"], "string");
+        assert_eq!(config["thinkingConfig"]["thinkingLevel"], "low");
+        assert_eq!(
+            gemini("gemini-4-hydrogen")["generationConfig"]["thinkingConfig"]["thinkingLevel"],
+            "low"
+        );
+        // thinkingLevel is an error before Gemini 3, and aliases name no version.
+        for model in ["gemini-2.5-flash-lite", "gemini-flash-latest"] {
+            assert!(
+                gemini(model)["generationConfig"]
+                    .get("thinkingConfig")
+                    .is_none(),
+                "{model}"
+            );
+        }
+    }
+
+    #[test]
+    fn gemini_text_skips_thoughts_and_reports_blocks_and_stops() {
+        let ok = r#"{"candidates": [{"finishReason": "STOP", "content": {"role": "model", "parts": [
+            {"text": "planning", "thought": true},
+            {"text": "{\"classifications\": []}"}]}}]}"#;
+        assert_eq!(gemini_text(ok).unwrap(), r#"{"classifications": []}"#);
+
+        let blocked = r#"{"promptFeedback": {"blockReason": "PROHIBITED_CONTENT"}}"#;
+        let err = gemini_text(blocked).unwrap_err().to_string();
+        assert!(err.contains("PROHIBITED_CONTENT"), "{err}");
+
+        let cut = r#"{"candidates": [{"finishReason": "MAX_TOKENS", "content": {"parts": [{"text": "{\"cl"}]}}]}"#;
+        let err = gemini_text(cut).unwrap_err().to_string();
+        assert!(err.contains("maxOutputTokens"), "{err}");
+
+        let unsafe_stop =
+            r#"{"candidates": [{"finishReason": "SAFETY", "content": {"parts": []}}]}"#;
+        let err = gemini_text(unsafe_stop).unwrap_err().to_string();
+        assert!(err.contains("SAFETY"), "{err}");
+    }
+
+    #[test]
+    fn gemini_urls_accept_only_plain_model_names() {
+        assert_eq!(
+            gemini_url("gemini-3.5-flash-lite").unwrap(),
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent"
+        );
+        for model in ["gemini-x/../tunedModels/y", "gemini x", "gemini?key=1"] {
+            assert!(gemini_url(model).is_err(), "{model}");
+        }
+    }
+
+    #[test]
+    fn transient_failures_are_retried_with_backoff() {
+        use reqwest::StatusCode;
+        let seconds = |status, retry_after, attempt| {
+            retry_delay(StatusCode::from_u16(status).unwrap(), retry_after, attempt)
+                .map(|d| d.as_secs())
+        };
+        assert_eq!(seconds(429, None, 0), Some(1));
+        assert_eq!(seconds(503, None, 1), Some(2));
+        assert_eq!(seconds(529, Some("7"), 0), Some(7));
+        assert_eq!(
+            seconds(429, Some("3600"), 0),
+            Some(MAX_RETRY_DELAY.as_secs())
+        );
+        assert_eq!(seconds(500, None, MAX_RETRIES), None);
+        for status in [400, 401, 403, 404] {
+            assert_eq!(seconds(status, None, 0), None, "{status}");
+        }
+    }
+
+    #[test]
+    fn cache_keys_separate_gemini() {
+        let claude = LlmProvider::from_keys(keys(Some("a"), None, None), None).unwrap();
+        let gemini = LlmProvider::from_keys(keys(None, None, Some("g")), None).unwrap();
+        assert_ne!(claude.cache_key("schema"), gemini.cache_key("schema"));
+    }
+
     #[test]
     fn test_no_keys() {
-        assert!(LlmProvider::from_keys(None, None, None).is_err());
+        let err = LlmProvider::from_keys(keys(None, None, None), None).unwrap_err();
+        assert!(err.to_string().contains("GEMINI_API_KEY"), "{err}");
     }
 
     #[test]
     fn test_anthropic_key_takes_precedence() {
         let provider =
-            LlmProvider::from_keys(Some("test-key-123".into()), Some("other".into()), None)
-                .unwrap();
+            LlmProvider::from_keys(keys(Some("test-key-123"), Some("other"), None), None).unwrap();
         match provider {
             LlmProvider::Claude { api_key, model } => {
                 assert_eq!(api_key, "test-key-123");
@@ -456,9 +754,11 @@ mod tests {
 
     #[test]
     fn test_model_override() {
-        let provider =
-            LlmProvider::from_keys(Some("test-key".into()), None, Some("claude-sonnet-5-5"))
-                .unwrap();
+        let provider = LlmProvider::from_keys(
+            keys(Some("test-key"), None, None),
+            Some("claude-sonnet-5-5"),
+        )
+        .unwrap();
         match provider {
             LlmProvider::Claude { model, .. } => {
                 assert_eq!(model, "claude-sonnet-5-5");
@@ -532,7 +832,7 @@ mod tests {
     #[test]
     fn default_claude_model_is_current() {
         // claude-sonnet-4-20250514 was retired on 2026-06-15.
-        match LlmProvider::from_keys(Some("key".into()), None, None).unwrap() {
+        match LlmProvider::from_keys(keys(Some("key"), None, None), None).unwrap() {
             LlmProvider::Claude { model, .. } => assert_eq!(model, "claude-opus-5-5"),
             other => panic!("expected Claude, got {other:?}"),
         }
@@ -597,10 +897,10 @@ mod tests {
 
     #[test]
     fn cache_keys_separate_providers_and_models() {
-        let opus = LlmProvider::from_keys(Some("k".into()), None, None).unwrap();
+        let opus = LlmProvider::from_keys(keys(Some("k"), None, None), None).unwrap();
         let sonnet =
-            LlmProvider::from_keys(Some("k".into()), None, Some("claude-sonnet-5-5")).unwrap();
-        let openai = LlmProvider::from_keys(None, Some("k".into()), None).unwrap();
+            LlmProvider::from_keys(keys(Some("k"), None, None), Some("claude-sonnet-5-5")).unwrap();
+        let openai = LlmProvider::from_keys(keys(None, Some("k"), None), None).unwrap();
         let keys = [&opus, &sonnet, &openai].map(|p| p.cache_key("schema"));
         assert_eq!(
             keys.iter().collect::<std::collections::HashSet<_>>().len(),
@@ -620,7 +920,7 @@ mod tests {
     #[test]
     fn default_openai_model_replaces_gpt_4o() {
         // OpenAI's deprecations page names gpt-6-luna as gpt-4o's replacement.
-        match LlmProvider::from_keys(None, Some("key".into()), None).unwrap() {
+        match LlmProvider::from_keys(keys(None, Some("key"), None), None).unwrap() {
             LlmProvider::OpenAI { model, .. } => assert_eq!(model, "gpt-6-luna"),
             other => panic!("expected OpenAI, got {other:?}"),
         }
@@ -665,7 +965,7 @@ mod tests {
 
     #[test]
     fn model_name_selects_the_provider() {
-        let both = |model| LlmProvider::from_keys(Some("a".into()), Some("o".into()), model);
+        let both = |model| LlmProvider::from_keys(keys(Some("a"), Some("o"), None), model);
         assert!(matches!(
             both(Some("gpt-6-luna")),
             Ok(LlmProvider::OpenAI { .. })
@@ -677,10 +977,11 @@ mod tests {
         ));
         assert!(matches!(both(None), Ok(LlmProvider::Claude { .. })));
         // A model whose provider has no key is an error, not a silent switch.
-        let err = LlmProvider::from_keys(Some("a".into()), None, Some("gpt-6-luna")).unwrap_err();
-        assert!(err.to_string().contains("OPENAI_API_KEY"), "{err}");
         let err =
-            LlmProvider::from_keys(None, Some("o".into()), Some("claude-opus-5-5")).unwrap_err();
+            LlmProvider::from_keys(keys(Some("a"), None, None), Some("gpt-6-luna")).unwrap_err();
+        assert!(err.to_string().contains("OPENAI_API_KEY"), "{err}");
+        let err = LlmProvider::from_keys(keys(None, Some("o"), None), Some("claude-opus-5-5"))
+            .unwrap_err();
         assert!(err.to_string().contains("ANTHROPIC_API_KEY"), "{err}");
     }
 

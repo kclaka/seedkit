@@ -144,10 +144,11 @@ Give each choice a confidence from 0.0 to 1.0, and return one entry per listed c
     )
 }
 
-/// JSON schema of the classification response. Providers with structured
-/// outputs enforce it, so every `semantic_type` is a known variant.
-pub fn classification_schema() -> serde_json::Value {
-    serde_json::json!({
+/// JSON schema of the classification response. With `enumerate_types`, the
+/// schema lists every semantic type, so providers that enforce it can only
+/// return known variants. Gemini rejects an enum this large.
+pub fn classification_schema(enumerate_types: bool) -> serde_json::Value {
+    let mut schema = serde_json::json!({
         "type": "object",
         "properties": {
             "classifications": {
@@ -167,7 +168,16 @@ pub fn classification_schema() -> serde_json::Value {
         },
         "required": ["classifications"],
         "additionalProperties": false
-    })
+    });
+    if !enumerate_types {
+        let semantic_type =
+            &mut schema["properties"]["classifications"]["items"]["properties"]["semantic_type"];
+        semantic_type
+            .as_object_mut()
+            .expect("semantic_type is an object")
+            .remove("enum");
+    }
+    schema
 }
 
 /// Build a compact DDL representation from an introspected schema.
@@ -248,7 +258,7 @@ mod tests {
 
     #[test]
     fn response_schema_constrains_every_field() {
-        let schema = classification_schema();
+        let schema = classification_schema(true);
         let item = &schema["properties"]["classifications"]["items"];
         assert_eq!(schema["additionalProperties"], false);
         assert_eq!(item["additionalProperties"], false);
