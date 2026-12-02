@@ -182,19 +182,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn parses_the_structured_output_object() {
-        let response = r#"{"classifications": [
-            {"table": "users", "column": "bio", "semantic_type": "Bio", "confidence": 0.9}
-        ]}"#;
-        let results = parse_llm_response(response).unwrap();
-        assert_eq!(results.len(), 1);
-        assert_eq!(results[0].semantic_type, SemanticType::Bio);
-
-        let empty = parse_llm_response(r#"{"classifications": []}"#).unwrap();
-        assert!(empty.is_empty());
-    }
-
-    #[test]
     fn test_parse_bare_json_array() {
         let response = r#"[
             {"table": "users", "column": "bio", "semantic_type": "Bio", "confidence": 0.9}
@@ -406,5 +393,18 @@ These are my best guesses."#;
         let results = parse_llm_response(response).unwrap();
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].column, "email");
+    }
+
+    #[test]
+    fn parses_the_structured_output_object() {
+        let response = r#"{"classifications": [
+            {"table": "users", "column": "bio", "semantic_type": "Bio", "confidence": 0.9}
+        ]}"#;
+        let results = parse_llm_response(response).unwrap();
+        assert_eq!(results.len(), 1);
+        assert_eq!(results[0].semantic_type, SemanticType::Bio);
+
+        let empty = parse_llm_response(r#"{"classifications": []}"#).unwrap();
+        assert!(empty.is_empty());
     }
 }
