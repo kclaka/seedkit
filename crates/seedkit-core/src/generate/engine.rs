@@ -3,7 +3,7 @@ use indexmap::IndexMap;
 use rand::rngs::StdRng;
 use rand::Rng;
 use std::borrow::Cow;
-use tracing::warn;
+use tracing::debug;
 
 use crate::config::FixtureValue;
 use crate::error::{Result, SeedKitError};
@@ -262,7 +262,7 @@ fn generate_row(
             });
         }
 
-        warn!(
+        debug!(
             "Composite unique collision on {} at row {}, retrying (attempt {}/{})",
             table_plan.table_name, row_index, attempts, MAX_ROW_RETRIES
         );

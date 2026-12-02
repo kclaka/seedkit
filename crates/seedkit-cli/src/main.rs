@@ -8,23 +8,21 @@ use args::{Cli, Command};
 
 #[tokio::main]
 async fn main() {
-    // Initialize logging
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("warn")),
-        )
-        .with_target(false)
-        .init();
-
-    // Load .env file if present
+    // Load .env first: clap reads DATABASE_URL for --db while parsing.
     let _ = dotenvy::dotenv();
 
     let cli = Cli::parse();
 
-    if cli.verbose {
-        // Re-init with debug level
-        // (In practice, would need to handle this before init, but this is fine for now)
-    }
+    // Logs go to stderr: stdout carries generated SQL, JSON, CSV, and graphs.
+    // RUST_LOG takes precedence over --verbose.
+    let default_level = if cli.verbose { "debug" } else { "warn" };
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new(default_level)),
+        )
+        .with_writer(std::io::stderr)
+        .with_target(false)
+        .init();
 
     let result = match &cli.command {
         Command::Generate(args) => commands::generate::run(args).await,

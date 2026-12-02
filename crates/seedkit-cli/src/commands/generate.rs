@@ -58,6 +58,29 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         schema.foreign_key_count()
     ));
 
+    // A mistyped table would silently produce an empty or unchanged dataset.
+    let flag_tables = [
+        ("--include", args.include.iter().collect::<Vec<_>>()),
+        ("--exclude", args.exclude.iter().collect()),
+        (
+            "--table-rows",
+            args.table_rows.iter().map(|(t, _)| t).collect(),
+        ),
+    ];
+    for (flag, names) in flag_tables {
+        if let Some(unknown) = names.into_iter().find(|t| !schema.tables.contains_key(*t)) {
+            bail!(
+                "Unknown table '{unknown}' in {flag}. Tables in this schema: {}",
+                table_list(&schema)
+            );
+        }
+    }
+    if let (Some(cfg), false) = (&config, args.from_lock) {
+        for warning in config_warnings(cfg, &schema) {
+            eprintln!("Warning: {warning}");
+        }
+    }
+
     // If --from-lock, load the lock file and validate schema hash
     let lock_path = Path::new(lock::LOCK_FILE_NAME);
     let restored_lock = if args.from_lock {
@@ -342,6 +365,45 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     })
 }
 
+fn table_list(schema: &DatabaseSchema) -> String {
+    let mut names: Vec<&str> = schema.tables.keys().map(String::as_str).collect();
+    names.sort_unstable();
+    names.join(", ")
+}
+
+/// Config entries that name tables or columns missing from the schema. They
+/// may belong to another environment, so they warn instead of failing.
+fn config_warnings(
+    config: &seedkit_core::config::SeedKitConfig,
+    schema: &DatabaseSchema,
+) -> Vec<String> {
+    let missing = |table: &String| !schema.tables.contains_key(table);
+    let generate = &config.generate;
+    let listed = [
+        ("include", generate.include.iter().flatten()),
+        ("exclude", generate.exclude.iter().flatten()),
+    ];
+    let mut warnings: Vec<String> = listed
+        .into_iter()
+        .flat_map(|(key, names)| {
+            names.filter(|t| missing(t)).map(move |t| {
+                format!(
+                    "seedkit.toml: [generate] {key} names table '{t}', which is not in this schema"
+                )
+            })
+        })
+        .collect();
+    warnings.extend(
+        config
+            .tables
+            .keys()
+            .filter(|t| missing(t))
+            .map(|t| format!("seedkit.toml: [tables.{t}] does not match a table in this schema")),
+    );
+    warnings.extend(config.validate_against_schema(schema));
+    warnings
+}
+
 // The lock lives in the working directory. Keep relative inputs portable, including
 // an absolute input that shares an ancestor with the project directory.
 fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
@@ -393,6 +455,13 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
 
     // Phase 4: Output
     let is_direct = args.output.as_deref() == Some("direct");
+    if args.copy
+        && (is_direct
+            || schema.database_type != DatabaseType::PostgreSQL
+            || !matches!(args.output_format(), OutputFormat::Sql))
+    {
+        eprintln!("Warning: --copy applies only to PostgreSQL SQL output; ignoring it");
+    }
 
     if is_direct {
         // Direct database insertion
