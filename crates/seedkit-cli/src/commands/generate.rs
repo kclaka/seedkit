@@ -497,10 +497,10 @@ async fn enhance_with_llm(
     let provider = llm::client::LlmProvider::from_env(model_override)
         .context("--ai flag requires an LLM API key")?;
 
-    let schema_hash = compute_schema_hash(schema);
+    let cache_key = provider.cache_key(&compute_schema_hash(schema));
 
     // Check cache first
-    let response = if let Some(cached) = llm::client::load_cached_response(&schema_hash) {
+    let response = if let Some(cached) = llm::client::load_cached_response(&cache_key) {
         eprintln!("Using cached LLM classification (schema unchanged)");
         cached
     } else {
@@ -511,7 +511,7 @@ async fn enhance_with_llm(
             .classify(&prompt)
             .await
             .context("LLM classification request failed")?;
-        llm::client::save_cached_response(&schema_hash, &resp);
+        llm::client::save_cached_response(&cache_key, &resp);
         resp
     };
 

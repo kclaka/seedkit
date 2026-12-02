@@ -6,6 +6,97 @@
 
 use crate::schema::types::DatabaseSchema;
 
+/// Semantic types a classifier may return, spelled as `SemanticType` deserializes them.
+pub const SEMANTIC_TYPE_NAMES: &[&str] = &[
+    "FirstName",
+    "LastName",
+    "FullName",
+    "Username",
+    "DisplayName",
+    "Email",
+    "Phone",
+    "PhoneCountryCode",
+    "StreetAddress",
+    "City",
+    "State",
+    "ZipCode",
+    "PostalCode",
+    "Country",
+    "CountryCode",
+    "Latitude",
+    "Longitude",
+    "CompanyName",
+    "JobTitle",
+    "Department",
+    "Industry",
+    "Url",
+    "DomainName",
+    "IpAddress",
+    "MacAddress",
+    "UserAgent",
+    "Slug",
+    "Title",
+    "Description",
+    "Bio",
+    "Paragraph",
+    "Sentence",
+    "HtmlContent",
+    "MarkdownContent",
+    "ImageUrl",
+    "AvatarUrl",
+    "ThumbnailUrl",
+    "FileUrl",
+    "FileName",
+    "MimeType",
+    "FileSize",
+    "Price",
+    "Currency",
+    "CurrencyCode",
+    "Amount",
+    "Percentage",
+    "CreatedAt",
+    "UpdatedAt",
+    "DeletedAt",
+    "StartDate",
+    "EndDate",
+    "BirthDate",
+    "DateOnly",
+    "TimeOnly",
+    "Timestamp",
+    "PasswordHash",
+    "Token",
+    "ApiKey",
+    "SecretKey",
+    "Uuid",
+    "AutoIncrement",
+    "ExternalId",
+    "Sku",
+    "OrderNumber",
+    "InvoiceNumber",
+    "TrackingNumber",
+    "Status",
+    "Role",
+    "Priority",
+    "Category",
+    "Tag",
+    "BooleanFlag",
+    "EnumValue",
+    "Quantity",
+    "Rating",
+    "Score",
+    "Weight",
+    "Height",
+    "Age",
+    "Duration",
+    "SortOrder",
+    "JsonData",
+    "Color",
+    "HexColor",
+    "Locale",
+    "Timezone",
+    "Unknown",
+];
+
 /// Generate a classification prompt from a schema DDL string.
 pub fn classification_prompt(ddl: &str) -> String {
     format!(
@@ -14,7 +105,7 @@ pub fn classification_prompt(ddl: &str) -> String {
 For each column, return a JSON object with:
 - table: the table name
 - column: the column name
-- semantic_type: one of these exact variants: FirstName, LastName, FullName, Username, DisplayName, Email, Phone, PhoneCountryCode, StreetAddress, City, State, ZipCode, PostalCode, Country, CountryCode, Latitude, Longitude, CompanyName, JobTitle, Department, Industry, Url, DomainName, IpAddress, MacAddress, UserAgent, Slug, Title, Description, Bio, Paragraph, Sentence, HtmlContent, MarkdownContent, ImageUrl, AvatarUrl, ThumbnailUrl, FileUrl, FileName, MimeType, FileSize, Price, Currency, CurrencyCode, Amount, Percentage, CreatedAt, UpdatedAt, DeletedAt, StartDate, EndDate, BirthDate, DateOnly, TimeOnly, Timestamp, PasswordHash, Token, ApiKey, SecretKey, Uuid, AutoIncrement, ExternalId, Sku, OrderNumber, InvoiceNumber, TrackingNumber, Status, Role, Priority, Category, Tag, BooleanFlag, EnumValue, Quantity, Rating, Score, Weight, Height, Age, Duration, SortOrder, JsonData, Color, HexColor, Locale, Timezone, Unknown
+- semantic_type: one of these exact variants: {types}
 - confidence: a number from 0.0 to 1.0 indicating your confidence
 
 **To save tokens, skip columns whose names are already unambiguous.** For example:
@@ -23,19 +114,45 @@ For each column, return a JSON object with:
 - Only classify columns where the name alone is ambiguous or domain-specific.
 
 Here is an example of the expected output format:
-[
+{{"classifications": [
   {{"table": "users", "column": "display_name", "semantic_type": "FullName", "confidence": 0.8}},
   {{"table": "products", "column": "margin", "semantic_type": "Percentage", "confidence": 0.7}}
-]
+]}}
 
-Return ONLY a JSON array with no surrounding text.
+Return only that JSON object, with no surrounding text.
 
 Schema DDL:
 ```sql
-{}
+{ddl}
 ```"#,
-        ddl
+        types = SEMANTIC_TYPE_NAMES.join(", "),
     )
+}
+
+/// JSON schema of the classification response. Providers with structured
+/// outputs enforce it, so every `semantic_type` is a known variant.
+pub fn classification_schema() -> serde_json::Value {
+    serde_json::json!({
+        "type": "object",
+        "properties": {
+            "classifications": {
+                "type": "array",
+                "items": {
+                    "type": "object",
+                    "properties": {
+                        "table": {"type": "string"},
+                        "column": {"type": "string"},
+                        "semantic_type": {"type": "string", "enum": SEMANTIC_TYPE_NAMES},
+                        "confidence": {"type": "number"}
+                    },
+                    "required": ["table", "column", "semantic_type", "confidence"],
+                    "additionalProperties": false
+                }
+            }
+        },
+        "required": ["classifications"],
+        "additionalProperties": false
+    })
 }
 
 /// Build a compact DDL representation from an introspected schema.
@@ -101,7 +218,33 @@ mod tests {
         let prompt = classification_prompt("CREATE TABLE users (id SERIAL PRIMARY KEY);");
         assert!(prompt.contains("CREATE TABLE users"));
         assert!(prompt.contains("semantic_type"));
-        assert!(prompt.contains("JSON array"));
+        assert!(prompt.contains(r#"{"classifications": ["#));
+    }
+
+    #[test]
+    fn every_listed_semantic_type_deserializes() {
+        use crate::classify::semantic::SemanticType;
+        for name in SEMANTIC_TYPE_NAMES {
+            let parsed = serde_json::from_value::<SemanticType>(serde_json::json!(name));
+            assert!(parsed.is_ok(), "{name} is not a SemanticType");
+        }
+        assert!(SEMANTIC_TYPE_NAMES.contains(&"Unknown"));
+    }
+
+    #[test]
+    fn response_schema_constrains_every_field() {
+        let schema = classification_schema();
+        let item = &schema["properties"]["classifications"]["items"];
+        assert_eq!(schema["additionalProperties"], false);
+        assert_eq!(item["additionalProperties"], false);
+        assert_eq!(
+            item["required"],
+            serde_json::json!(["table", "column", "semantic_type", "confidence"])
+        );
+        let labels = item["properties"]["semantic_type"]["enum"]
+            .as_array()
+            .unwrap();
+        assert_eq!(labels.len(), SEMANTIC_TYPE_NAMES.len());
     }
 
     #[test]

@@ -4,9 +4,11 @@
 //! response text. Supports auto-detection of the API key from environment
 //! variables and optional model overrides via `--model`.
 //!
-//! Responses are cached to `~/.seedkit/cache/` keyed by schema hash so
-//! repeated runs against the same schema avoid redundant API calls.
+//! Responses are cached to `~/.seedkit/cache/`, keyed by provider, model,
+//! and schema hash, so repeated runs against the same schema avoid redundant
+//! API calls.
 
+use sha2::{Digest, Sha256};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
@@ -18,6 +20,34 @@ pub enum LlmProvider {
     Claude { api_key: String, model: String },
     OpenAI { api_key: String, model: String },
 }
+
+/// Claude model used when `--model` is not given.
+pub const DEFAULT_CLAUDE_MODEL: &str = "claude-opus-5-5";
+
+/// Model families that enforce `output_config.format` JSON schemas and accept
+/// `effort`. Other models get a plain request and follow the prompt's format.
+const STRUCTURED_OUTPUT_PREFIXES: &[&str] = &[
+    "claude-fable-5",
+    "claude-mythos-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-sonnet-5",
+    "claude-haiku-5",
+];
+
+/// Models that retry a safety decline on another model server-side.
+const SERVER_FALLBACK_MODELS: &[&str] = &[
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-opus-5-5",
+    "claude-opus-5",
+    "claude-sonnet-5-5",
+];
+const SERVER_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
+
+/// Changes whenever the prompt or response format changes, so cached
+/// responses in the old format are not reused.
+const CACHE_FORMAT: &str = "classifications-v2";
 
 impl LlmProvider {
     /// Auto-detect provider from environment variables.
@@ -41,9 +71,7 @@ impl LlmProvider {
         if let Some(key) = anthropic {
             return Ok(LlmProvider::Claude {
                 api_key: key,
-                model: model_override
-                    .unwrap_or("claude-sonnet-4-20250514")
-                    .to_string(),
+                model: model_override.unwrap_or(DEFAULT_CLAUDE_MODEL).to_string(),
             });
         }
 
@@ -59,6 +87,20 @@ impl LlmProvider {
         })
     }
 
+    /// Cache file key for this provider, model, and response format.
+    pub fn cache_key(&self, schema_hash: &str) -> String {
+        let (provider, model) = match self {
+            LlmProvider::Claude { model, .. } => ("anthropic", model),
+            LlmProvider::OpenAI { model, .. } => ("openai", model),
+        };
+        let mut hash = Sha256::new();
+        for part in [CACHE_FORMAT, provider, model.as_str(), schema_hash] {
+            hash.update((part.len() as u64).to_le_bytes());
+            hash.update(part.as_bytes());
+        }
+        format!("{:x}", hash.finalize())
+    }
+
     /// Send a prompt to the LLM and return the raw response text.
     pub async fn classify(&self, prompt: &str) -> Result<String> {
         match self {
@@ -68,8 +110,10 @@ impl LlmProvider {
     }
 }
 
-/// Maximum time to wait for an LLM API response before aborting.
-const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+/// Maximum time to wait for an LLM API response before aborting. A large
+/// schema can take several minutes to classify at `max_tokens` 16000; this
+/// matches the official SDKs' default timeout.
+const API_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(600);
 
 /// Build an HTTP client with a strict timeout so requests never hang
 /// indefinitely on flaky networks or partial API outages.
@@ -81,32 +125,19 @@ fn build_http_client() -> reqwest::Client {
 }
 
 /// Call the Anthropic Messages API.
-///
-/// Uses assistant pre-fill (`[`) to force Claude to start its response
-/// with a raw JSON array, avoiding markdown fences or preamble text.
 async fn call_claude(api_key: &str, model: &str, prompt: &str) -> Result<String> {
     let client = build_http_client();
+    let (body, beta) = claude_request(model, prompt);
 
-    let body = serde_json::json!({
-        "model": model,
-        "max_tokens": 4096,
-        "messages": [
-            {
-                "role": "user",
-                "content": prompt
-            },
-            {
-                "role": "assistant",
-                "content": "["
-            }
-        ]
-    });
-
-    let response = client
+    let mut request = client
         .post("https://api.anthropic.com/v1/messages")
         .header("x-api-key", api_key)
         .header("anthropic-version", "2023-06-01")
-        .header("content-type", "application/json")
+        .header("content-type", "application/json");
+    if let Some(beta) = beta {
+        request = request.header("anthropic-beta", beta);
+    }
+    let response = request
         .json(&body)
         .send()
         .await
@@ -129,23 +160,83 @@ async fn call_claude(api_key: &str, model: &str, prompt: &str) -> Result<String>
         });
     }
 
-    // Extract text from the first content block
+    claude_text(&response_text)
+}
+
+/// Request body for one classification call, plus the beta header it needs.
+///
+/// Current models reject assistant prefill, so the response format comes
+/// from a JSON schema (`output_config.format`) where the model supports it,
+/// and from the prompt otherwise.
+fn claude_request(model: &str, prompt: &str) -> (serde_json::Value, Option<&'static str>) {
+    let mut body = serde_json::json!({
+        "model": model,
+        "max_tokens": 16000,
+        "messages": [{"role": "user", "content": prompt}],
+    });
+    if STRUCTURED_OUTPUT_PREFIXES
+        .iter()
+        .any(|prefix| model.starts_with(prefix))
+    {
+        // Labeling columns needs little reasoning, and low effort keeps a
+        // large schema fast and inexpensive.
+        body["output_config"] = serde_json::json!({
+            "effort": "low",
+            "format": {
+                "type": "json_schema",
+                "schema": super::prompt::classification_schema(),
+            },
+        });
+    }
+    if SERVER_FALLBACK_MODELS.contains(&model) {
+        body["fallbacks"] = serde_json::json!("default");
+        return (body, Some(SERVER_FALLBACK_BETA));
+    }
+    (body, None)
+}
+
+/// The text of a Messages API response, after checking why it stopped.
+/// Thinking and fallback blocks carry no classifications and are skipped.
+fn claude_text(response_text: &str) -> Result<String> {
     let parsed: serde_json::Value =
-        serde_json::from_str(&response_text).map_err(|e| SeedKitError::LlmError {
+        serde_json::from_str(response_text).map_err(|e| SeedKitError::LlmError {
             message: format!("Failed to parse Claude API response JSON: {}", e),
         })?;
 
-    let text = parsed["content"]
-        .as_array()
-        .and_then(|arr| arr.first())
-        .and_then(|block| block["text"].as_str())
-        .ok_or_else(|| SeedKitError::LlmError {
-            message: "Claude API response missing content[0].text".to_string(),
-        })?;
+    match parsed["stop_reason"].as_str() {
+        Some("refusal") => {
+            let details = &parsed["stop_details"];
+            return Err(SeedKitError::LlmError {
+                message: format!(
+                    "Claude declined to classify the schema ({}): {}",
+                    details["category"].as_str().unwrap_or("no category"),
+                    details["explanation"].as_str().unwrap_or("no explanation"),
+                ),
+            });
+        }
+        Some("max_tokens") => {
+            return Err(SeedKitError::LlmError {
+                message: "Claude's classification stopped at max_tokens before the JSON was \
+                          complete; the schema may be too large for one request"
+                    .to_string(),
+            });
+        }
+        _ => {}
+    }
 
-    // Prepend the `[` from the assistant pre-fill since Claude's response
-    // continues from that point (the pre-fill isn't included in the output).
-    Ok(format!("[{}", text))
+    let text: String = parsed["content"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter(|block| block["type"] == "text")
+        .filter_map(|block| block["text"].as_str())
+        .collect();
+    if text.is_empty() {
+        return Err(SeedKitError::LlmError {
+            message: "Claude API response has no text content".to_string(),
+        });
+    }
+    Ok(text)
 }
 
 /// Call the OpenAI Chat Completions API.
@@ -288,15 +379,12 @@ mod tests {
 
     #[test]
     fn test_model_override() {
-        let provider = LlmProvider::from_keys(
-            Some("test-key".into()),
-            None,
-            Some("claude-opus-4-20250514"),
-        )
-        .unwrap();
+        let provider =
+            LlmProvider::from_keys(Some("test-key".into()), None, Some("claude-sonnet-5-5"))
+                .unwrap();
         match provider {
             LlmProvider::Claude { model, .. } => {
-                assert_eq!(model, "claude-opus-4-20250514");
+                assert_eq!(model, "claude-sonnet-5-5");
             }
             _ => panic!("Expected Claude provider"),
         }
@@ -358,6 +446,94 @@ mod tests {
 
         let loaded = load_cached_response_in(dir.path(), hash);
         assert_eq!(loaded.as_deref(), Some("second version"));
+    }
+
+    fn claude(model: &str) -> (serde_json::Value, Option<&'static str>) {
+        claude_request(model, "classify these columns")
+    }
+
+    #[test]
+    fn default_claude_model_is_current() {
+        // claude-sonnet-4-20250514 was retired on 2026-06-15.
+        match LlmProvider::from_keys(Some("key".into()), None, None).unwrap() {
+            LlmProvider::Claude { model, .. } => assert_eq!(model, "claude-opus-5-5"),
+            other => panic!("expected Claude, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn claude_requests_use_structured_output_instead_of_prefill() {
+        let (body, beta) = claude(DEFAULT_CLAUDE_MODEL);
+        // Current models reject a trailing assistant message (prefill) with a 400.
+        assert_eq!(body["messages"].as_array().unwrap().len(), 1);
+        assert_eq!(body["messages"][0]["role"], "user");
+        assert_eq!(body["max_tokens"], 16000);
+        let output = &body["output_config"];
+        assert_eq!(output["effort"], "low");
+        assert_eq!(output["format"]["type"], "json_schema");
+        let item = &output["format"]["schema"]["properties"]["classifications"]["items"];
+        let labels = item["properties"]["semantic_type"]["enum"]
+            .as_array()
+            .unwrap();
+        assert!(labels.contains(&"Email".into()) && labels.contains(&"Unknown".into()));
+        assert_eq!(body["fallbacks"], "default");
+        assert_eq!(beta, Some("server-side-fallback-2026-07-01"));
+    }
+
+    #[test]
+    fn claude_requests_match_each_model_family() {
+        // Haiku 5.5 has no server-side fallback; a fallbacks list would 400.
+        let (body, beta) = claude("claude-haiku-5-5");
+        assert_eq!(body["output_config"]["format"]["type"], "json_schema");
+        assert!(body.get("fallbacks").is_none() && beta.is_none());
+        // Older models get a plain request: no effort, schema, or fallbacks.
+        for model in ["claude-sonnet-4-6", "claude-haiku-4-5"] {
+            let (body, beta) = claude(model);
+            assert!(body.get("output_config").is_none(), "{model}");
+            assert!(body.get("fallbacks").is_none() && beta.is_none(), "{model}");
+            assert_eq!(body["messages"].as_array().unwrap().len(), 1, "{model}");
+        }
+    }
+
+    #[test]
+    fn claude_text_skips_thinking_and_fallback_blocks() {
+        let response = r#"{"stop_reason": "end_turn", "content": [
+            {"type": "thinking", "thinking": "", "signature": "x"},
+            {"type": "fallback", "from": {"model": "claude-opus-5-5"}, "to": {"model": "claude-opus-5"}},
+            {"type": "text", "text": "{\"classifications\": []}"}
+        ]}"#;
+        assert_eq!(claude_text(response).unwrap(), r#"{"classifications": []}"#);
+    }
+
+    #[test]
+    fn claude_text_reports_refusals_and_truncation() {
+        let refusal = r#"{"stop_reason": "refusal", "content": [],
+            "stop_details": {"type": "refusal", "category": "cyber", "explanation": "declined"}}"#;
+        let err = claude_text(refusal).unwrap_err().to_string();
+        assert!(err.contains("declined") && err.contains("cyber"), "{err}");
+
+        let cut =
+            r#"{"stop_reason": "max_tokens", "content": [{"type": "text", "text": "{\"classif"}]}"#;
+        let err = claude_text(cut).unwrap_err().to_string();
+        assert!(err.contains("max_tokens"), "{err}");
+    }
+
+    #[test]
+    fn cache_keys_separate_providers_and_models() {
+        let opus = LlmProvider::from_keys(Some("k".into()), None, None).unwrap();
+        let sonnet =
+            LlmProvider::from_keys(Some("k".into()), None, Some("claude-sonnet-5-5")).unwrap();
+        let openai = LlmProvider::from_keys(None, Some("k".into()), None).unwrap();
+        let keys = [&opus, &sonnet, &openai].map(|p| p.cache_key("schema"));
+        assert_eq!(
+            keys.iter().collect::<std::collections::HashSet<_>>().len(),
+            3
+        );
+        assert_eq!(opus.cache_key("schema"), keys[0]);
+        assert_ne!(opus.cache_key("other"), keys[0]);
+        assert!(keys
+            .iter()
+            .all(|k| k.len() == 64 && k.bytes().all(|b| b.is_ascii_hexdigit())));
     }
 
     #[test]

@@ -146,7 +146,7 @@ seedkit generate --exclude audit_logs,migrations --rows 100
 # LLM-enhanced classification (requires ANTHROPIC_API_KEY or OPENAI_API_KEY)
 export ANTHROPIC_API_KEY=sk-ant-...
 seedkit generate --rows 100 --ai --output seed.sql
-seedkit generate --rows 100 --ai --model claude-opus-4-20250514 --output seed.sql
+seedkit generate --rows 100 --ai --model claude-sonnet-5-5 --output seed.sql
 
 # Production-like with sampled distributions
 seedkit generate --rows 1000 --subset seedkit.distributions.json
