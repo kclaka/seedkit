@@ -248,20 +248,29 @@ impl PostgresIntrospector {
         &self,
         tables: &mut IndexMap<String, Table>,
     ) -> Result<()> {
+        // UNIQUE constraints are backed by an index of the same name, and ORMs
+        // such as Prisma declare uniqueness with CREATE UNIQUE INDEX alone, so
+        // read pg_index. Expression and partial indexes are skipped: generation
+        // cannot evaluate expressions, and enforcing a partial index on every
+        // row would over-constrain the data. INCLUDE columns are not keys.
         let query = r#"
             SELECT
-                tc.table_name,
-                tc.constraint_name,
-                kcu.column_name,
-                kcu.ordinal_position
-            FROM information_schema.table_constraints tc
-            JOIN information_schema.key_column_usage kcu
-                ON tc.constraint_name = kcu.constraint_name
-                AND tc.table_schema = kcu.table_schema
-                AND tc.table_name = kcu.table_name
-            WHERE tc.table_schema = $1
-                AND tc.constraint_type = 'UNIQUE'
-            ORDER BY tc.table_name, tc.constraint_name, kcu.ordinal_position
+                tbl.relname::text AS table_name,
+                idx.relname::text AS constraint_name,
+                att.attname::text AS column_name
+            FROM pg_index i
+            JOIN pg_class tbl ON tbl.oid = i.indrelid
+            JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+            JOIN pg_class idx ON idx.oid = i.indexrelid
+            CROSS JOIN LATERAL unnest(i.indkey::int2[]) WITH ORDINALITY AS keys(attnum, pos)
+            JOIN pg_attribute att ON att.attrelid = tbl.oid AND att.attnum = keys.attnum
+            WHERE ns.nspname = $1
+                AND i.indisunique
+                AND NOT i.indisprimary
+                AND i.indexprs IS NULL
+                AND i.indpred IS NULL
+                AND keys.pos <= i.indnkeyatts
+            ORDER BY tbl.relname, idx.relname, keys.pos
         "#;
 
         let rows = sqlx::query(query)
