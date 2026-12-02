@@ -92,8 +92,8 @@ impl SqliteIntrospector {
     async fn introspect_foreign_keys(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
         let table_names: Vec<String> = tables.keys().cloned().collect();
         for table_name in table_names {
-            let query = format!("PRAGMA foreign_key_list(\"{}\")", table_name);
-            let rows = sqlx::query(&query)
+            let rows = sqlx::query("SELECT * FROM pragma_foreign_key_list(?)")
+                .bind(&table_name)
                 .fetch_all(&self.pool)
                 .await
                 .map_err(|e| SeedKitError::Introspection {
@@ -158,8 +158,8 @@ impl SqliteIntrospector {
     ) -> Result<()> {
         let table_names: Vec<String> = tables.keys().cloned().collect();
         for table_name in table_names {
-            let query = format!("PRAGMA index_list(\"{}\")", table_name);
-            let indexes = sqlx::query(&query)
+            let indexes = sqlx::query("SELECT * FROM pragma_index_list(?)")
+                .bind(&table_name)
                 .fetch_all(&self.pool)
                 .await
                 .map_err(|e| SeedKitError::Introspection {
@@ -172,8 +172,8 @@ impl SqliteIntrospector {
                 let idx_name: String = idx_row.get("name");
 
                 if unique == 1 {
-                    let info_query = format!("PRAGMA index_info(\"{}\")", idx_name);
-                    let cols = sqlx::query(&info_query)
+                    let cols = sqlx::query("SELECT * FROM pragma_index_info(?)")
+                        .bind(&idx_name)
                         .fetch_all(&self.pool)
                         .await
                         .map_err(|e| SeedKitError::Introspection {
@@ -181,7 +181,15 @@ impl SqliteIntrospector {
                             source: e,
                         })?;
 
-                    let columns: Vec<String> = cols.iter().map(|r| r.get("name")).collect();
+                    // Expression keys have no column name. Generation cannot
+                    // evaluate them, so skip the index like PostgreSQL does.
+                    let Some(columns) = cols
+                        .iter()
+                        .map(|r| r.get::<Option<String>, _>("name"))
+                        .collect::<Option<Vec<String>>>()
+                    else {
+                        continue;
+                    };
 
                     if let Some(table) = tables.get_mut(&table_name) {
                         // A true INTEGER PRIMARY KEY aliases the rowid and

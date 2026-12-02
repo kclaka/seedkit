@@ -54,3 +54,35 @@ async fn multiple_self_references_leave_other_dependencies_intact() {
         assert!(entity < location);
     }
 }
+
+#[tokio::test]
+async fn quoted_names_and_expression_indexes_introspect() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        r#"CREATE TABLE "odd""name" (
+             id INTEGER PRIMARY KEY,
+             email TEXT NOT NULL,
+             code TEXT UNIQUE,
+             parent_id INTEGER REFERENCES "odd""name"(id)
+         );
+         CREATE UNIQUE INDEX "lower""email" ON "odd""name" (lower(email));"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let schema = SqliteIntrospector::new(pool).introspect().await.unwrap();
+    let table = &schema.tables["odd\"name"];
+    assert_eq!(table.foreign_keys.len(), 1);
+    assert_eq!(table.foreign_keys[0].source_columns, ["parent_id"]);
+    // The expression index has no column to keep distinct.
+    let unique: Vec<_> = table
+        .unique_constraints
+        .iter()
+        .map(|u| u.columns.clone())
+        .collect();
+    assert_eq!(unique, [vec!["code".to_string()]]);
+}

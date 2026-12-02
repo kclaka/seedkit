@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use super::truncate;
 use crate::classify::semantic::SemanticType;
 use crate::error::{Result, SeedKitError};
 
@@ -159,17 +160,17 @@ pub fn build_ai_classification_cache(
     cache
 }
 
-fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        s
-    } else {
-        &s[..max]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn unparseable_non_ascii_response_reports_an_error() {
+        // The error preview cuts at 200 bytes, inside the 2-byte "é".
+        let response = format!("x{}", "é".repeat(150));
+        let err = parse_llm_response(&response).unwrap_err().to_string();
+        assert!(err.contains(&"é".repeat(99)), "{err}");
+    }
 
     #[test]
     fn test_parse_bare_json_array() {

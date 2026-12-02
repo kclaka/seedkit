@@ -10,6 +10,7 @@
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
+use super::truncate;
 use crate::error::{Result, SeedKitError};
 
 /// Supported LLM providers.
@@ -255,14 +256,6 @@ fn save_cached_response_in(dir: &Path, schema_hash: &str, response: &str) -> io:
     Ok(())
 }
 
-fn truncate(s: &str, max: usize) -> &str {
-    if s.len() <= max {
-        s
-    } else {
-        &s[..max]
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -328,6 +321,13 @@ mod tests {
     #[test]
     fn test_truncate_long() {
         assert_eq!(truncate("hello world", 5), "hello");
+    }
+
+    #[test]
+    fn truncate_keeps_whole_characters() {
+        // Error bodies can be localized; byte 501 falls inside a 2-byte "é".
+        let body = "é".repeat(300);
+        assert_eq!(truncate(&body, 501), "é".repeat(250));
     }
 
     #[test]

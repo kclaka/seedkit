@@ -303,10 +303,12 @@ fn value_to_copy_format(value: &Value) -> String {
         }
         Value::Int(i) => i.to_string(),
         Value::Float(f) => f.to_string(),
+        // COPY text format treats a raw newline or carriage return as end of row.
         Value::String(s) => s
             .replace('\\', "\\\\")
             .replace('\t', "\\t")
-            .replace('\n', "\\n"),
+            .replace('\n', "\\n")
+            .replace('\r', "\\r"),
         Value::Timestamp(ts) => ts.format("%Y-%m-%d %H:%M:%S").to_string(),
         Value::Date(d) => d.format("%Y-%m-%d").to_string(),
         Value::Time(t) => t.format("%H:%M:%S").to_string(),
@@ -508,6 +510,29 @@ mod tests {
             sql.contains("UPDATE \"categories\" SET \"parent_id\" = 1 WHERE \"id\" = 1;"),
             "Should use synthesized auto-increment PK, got:\n{}",
             sql
+        );
+    }
+
+    #[test]
+    fn copy_rows_escape_every_line_and_field_separator() {
+        // Sampled labels and fixture values can carry Windows line endings.
+        let row = IndexMap::from([(
+            "note".to_string(),
+            Value::String(Cow::Borrowed("one\r\ntwo\tthree\\")),
+        )]);
+        let data = GeneratedData {
+            tables: IndexMap::from([("notes".to_string(), vec![row])]),
+            deferred_updates: Vec::new(),
+        };
+        let schema = DatabaseSchema::new(DatabaseType::PostgreSQL, "test".to_string());
+        let mut output = Vec::new();
+        write_postgres_copy(&mut output, &data, &schema).unwrap();
+
+        let copy = String::from_utf8(output).unwrap();
+        assert!(!copy.contains('\r'), "{copy:?}");
+        assert!(
+            copy.contains("\none\\r\\ntwo\\tthree\\\\\n\\.\n"),
+            "{copy:?}"
         );
     }
 }
