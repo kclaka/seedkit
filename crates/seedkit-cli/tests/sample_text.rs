@@ -25,10 +25,10 @@ async fn only_selected_text_reaches_profiles_and_generated_rows() {
     )
     .await
     .unwrap();
-    sqlx::raw_sql("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, email TEXT, status TEXT NOT NULL);
-        INSERT INTO contacts VALUES (1, 'source-name1', 'source-note1', 'source-email', 'in_review'),
-        (2, 'source-name2', 'source-note2', 'source-email', 'in_review'),
-        (3, 'source-name3', 'source-note3', 'source-email', 'on_hold');").execute(&pool).await.unwrap();
+    sqlx::raw_sql("CREATE TABLE contacts (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT NOT NULL, email TEXT, status TEXT NOT NULL, quantity INTEGER NOT NULL);
+        INSERT INTO contacts VALUES (1, 'source-name1', 'source-note1', 'source-email', 'in_review', -3),
+        (2, 'source-name2', 'source-note2', 'source-email', 'in_review', 2),
+        (3, 'source-name3', 'source-note3', 'source-email', 'on_hold', 7);").execute(&pool).await.unwrap();
     pool.close().await;
 
     for opt_in in [false, true] {
@@ -45,6 +45,10 @@ async fn only_selected_text_reaches_profiles_and_generated_rows() {
         let profile = fs::read_to_string(dir.path().join("profile.json")).unwrap();
         let json: Value = serde_json::from_str(&profile).unwrap();
         let cols = &json[0]["column_distributions"];
+        assert_eq!(
+            cols["quantity"]["Numeric"],
+            serde_json::json!({"min": -3.0, "max": 7.0, "mean": 2.0, "stddev": 0.0})
+        );
         assert!(
             cols.get("name").is_none() && cols.get("note").is_none() && cols.get("email").is_none()
         );
@@ -92,4 +96,63 @@ async fn only_selected_text_reaches_profiles_and_generated_rows() {
             .status
             .success());
     }
+}
+
+#[tokio::test]
+async fn mysql_samples_numeric_aggregates_and_opted_in_text() {
+    let Ok(url) = std::env::var("TEST_MYSQL_URL") else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let suffix = dir
+        .path()
+        .file_name()
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .trim_start_matches('.')
+        .to_ascii_lowercase();
+    let table = format!("sk_sample_{suffix}");
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    sqlx::query(&format!("CREATE TABLE {table} (quantity INTEGER, price DECIMAL(10,2), status VARCHAR(20), note TEXT)"))
+        .execute(&pool).await.unwrap();
+    sqlx::query(&format!("INSERT INTO {table} VALUES (-3, 1.25, 'open', 'private'), (7, 3.75, 'open', 'private'), (NULL, NULL, 'closed', 'private')"))
+        .execute(&pool).await.unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir.path())
+        .env("DATABASE_URL", &url)
+        .args([
+            "sample",
+            "--tables",
+            &table,
+            "--min-rows",
+            "1",
+            "--allow-text",
+            &format!("{table}.status"),
+            "--output",
+            "profile.json",
+        ])
+        .output()
+        .unwrap();
+    sqlx::query(&format!("DROP TABLE {table}"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let profile: Value =
+        serde_json::from_slice(&fs::read(dir.path().join("profile.json")).unwrap()).unwrap();
+    let cols = &profile[0]["column_distributions"];
+    assert_eq!(cols["quantity"]["Numeric"]["min"], -3.0);
+    assert_eq!(cols["quantity"]["Numeric"]["max"], 7.0);
+    assert_eq!(cols["price"]["Numeric"]["mean"], 2.5);
+    assert_eq!(cols["price"]["Numeric"]["stddev"], 1.25);
+    assert_eq!(
+        cols["status"]["Categorical"]["values"][0],
+        serde_json::json!(["open", 2.0 / 3.0])
+    );
+    assert!(cols.get("note").is_none());
 }

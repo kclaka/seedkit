@@ -112,7 +112,7 @@ fn categorical_from(qt: &str, column: &str, db_type: DatabaseType, limit: usize)
         ),
         DatabaseType::MySQL => format!(
             "SELECT CAST({col} AS CHAR) AS val, \
-             COUNT(*) / (SELECT COUNT(*) FROM {tbl}) AS freq \
+             COUNT(*) * 1e0 / (SELECT COUNT(*) FROM {tbl}) AS freq \
              FROM {tbl} WHERE {col} IS NOT NULL \
              GROUP BY {col} ORDER BY freq DESC LIMIT {lim}",
             col = qc,
@@ -146,16 +146,17 @@ fn numeric_from(qt: &str, column: &str, db_type: DatabaseType) -> String {
             col = qc,
             tbl = qt,
         ),
+        // MySQL returns DOUBLE when an aggregate has an approximate numeric operand.
         DatabaseType::MySQL => format!(
-            "SELECT MIN({col}) AS min_val, MAX({col}) AS max_val, \
-             AVG({col}) AS mean_val, COALESCE(STDDEV({col}), 0) AS stddev_val \
+            "SELECT MIN({col}) * 1e0 AS min_val, MAX({col}) * 1e0 AS max_val, \
+             AVG({col} * 1e0) AS mean_val, COALESCE(STDDEV({col}), 0e0) AS stddev_val \
              FROM {tbl} WHERE {col} IS NOT NULL",
             col = qc,
             tbl = qt,
         ),
         // SQLite has no built-in stddev; we compute min/max/avg and set stddev=0
         DatabaseType::SQLite => format!(
-            "SELECT MIN({col}) AS min_val, MAX({col}) AS max_val, \
+            "SELECT CAST(MIN({col}) AS REAL) AS min_val, CAST(MAX({col}) AS REAL) AS max_val, \
              AVG({col}) AS mean_val, 0.0 AS stddev_val \
              FROM {tbl} WHERE {col} IS NOT NULL",
             col = qc,
