@@ -75,6 +75,12 @@ pub fn classify_column(
         return SemanticType::Uuid;
     }
 
+    // Pre-check: a boolean column can only store flags, whatever its name
+    // suggests (`deleted`, `created`).
+    if *data_type == DataType::Boolean {
+        return SemanticType::BooleanFlag;
+    }
+
     // Pre-check: enum values present
     if let Some(values) = enum_values {
         if !values.is_empty() {
@@ -226,6 +232,10 @@ static INTEGER_TYPES: &[DataType] = &[
     DataType::Serial,
     DataType::BigSerial,
 ];
+
+/// Types that store flags: MySQL BOOLEAN is TINYINT(1), and SQLite schemas
+/// often declare flags as INTEGER.
+static FLAG_TYPES: &[DataType] = &[DataType::Boolean, DataType::SmallInt, DataType::Integer];
 
 /// Numeric column types (integers + floats) — used for Quantity, Rating, Weight, etc.
 static NUMERIC_TYPES: &[DataType] = &[
@@ -615,9 +625,13 @@ static GENERAL_RULES: &[ClassificationRule] = &[
         table_pattern: None,
         semantic_type: SemanticType::Tag,
     },
+    // A predicate prefix (`is_paid`, `has_children`) or a bare flag word
+    // (`active`, `verified`). A flag word followed by more text names some
+    // other value: `archived_at`, `primary_email`, `test_score`.
+    // BOOLEAN columns are flags regardless of name (see `classify_column`).
     ClassificationRule {
-        pattern: r"^(is_|has_|can_|should_|was_|allow(s|ed)?_|enable[ds]?_|active|verified|visible|published|featured|archived|locked|blocked|banned|suspended|approved|confirmed|completed|deleted|removed|disabled|hidden|draft|public|private|internal|admin|default|required|optional|primary|secondary|premium|free|trial|test|demo|sample|temp(orary)?)",
-        type_constraint: None,
+        pattern: r"^((is|has|can|should|was|allow(s|ed)?|enable[ds]?)_.+|active|verified|visible|published|featured|archived|locked|blocked|banned|suspended|approved|confirmed|completed|deleted|removed|disabled|hidden|draft|public|private|internal|admin|default|required|optional|primary|secondary|premium|free|trial|test|demo|sample|temp(orary)?)$",
+        type_constraint: Some(FLAG_TYPES),
         table_pattern: None,
         semantic_type: SemanticType::BooleanFlag,
     },
@@ -836,6 +850,68 @@ mod tests {
     fn test_classify_boolean_flag() {
         let st = classify_column("is_active", &DataType::Boolean, "users", false, false, None);
         assert_eq!(st, SemanticType::BooleanFlag);
+    }
+
+    fn classify(name: &str, data_type: DataType) -> SemanticType {
+        classify_column(name, &data_type, "accounts", false, false, None)
+    }
+
+    #[test]
+    fn boolean_columns_are_flags_whatever_their_name() {
+        for name in ["deleted", "created", "removed_on", "email", "status"] {
+            assert_eq!(
+                classify(name, DataType::Boolean),
+                SemanticType::BooleanFlag,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn flag_words_on_other_types_fall_through_to_their_own_rules() {
+        let cases = [
+            ("archived_at", DataType::Timestamp, SemanticType::Timestamp),
+            (
+                "completed_at",
+                DataType::TimestampTz,
+                SemanticType::Timestamp,
+            ),
+            ("active_since", DataType::Date, SemanticType::DateOnly),
+            ("is_active", DataType::VarChar, SemanticType::Unknown),
+        ];
+        for (name, data_type, expected) in cases {
+            assert_eq!(classify(name, data_type), expected, "{name}");
+        }
+        for (name, data_type) in [
+            ("primary_email", DataType::VarChar),
+            ("default_currency", DataType::Char),
+            ("sample_rate", DataType::Float),
+            ("test_score", DataType::Integer),
+            ("trial_days", DataType::Integer),
+        ] {
+            assert_ne!(
+                classify(name, data_type),
+                SemanticType::BooleanFlag,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn flag_names_on_integer_columns_stay_flags() {
+        // MySQL BOOLEAN is TINYINT(1); SQLite apps often declare INTEGER flags.
+        for (name, data_type) in [
+            ("is_active", DataType::SmallInt),
+            ("verified", DataType::Integer),
+            ("has_children", DataType::Integer),
+            ("allow_comments", DataType::SmallInt),
+        ] {
+            assert_eq!(
+                classify(name, data_type),
+                SemanticType::BooleanFlag,
+                "{name}"
+            );
+        }
     }
 
     #[test]

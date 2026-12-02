@@ -948,3 +948,31 @@ async fn test_pg_semantic_classification() {
 
     pool.close().await;
 }
+
+#[tokio::test]
+async fn flag_words_in_column_names_keep_their_column_types() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE posts (
+            id SERIAL PRIMARY KEY,
+            deleted BOOLEAN NOT NULL,
+            archived_at TIMESTAMP,
+            completed_at TIMESTAMPTZ NOT NULL,
+            primary_email VARCHAR(255) NOT NULL,
+            test_score INTEGER NOT NULL,
+            is_featured BOOLEAN NOT NULL
+        );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 5, 25).await;
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM posts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 25);
+}
