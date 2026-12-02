@@ -62,11 +62,11 @@ pub struct GenerationOptions {
     pub db: Option<String>,
 
     /// Number of rows to generate per table
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from_lock")]
     pub rows: Option<usize>,
 
     /// Random seed for deterministic generation
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from_lock")]
     pub seed: Option<u64>,
 
     /// Named relational fixture from [scenarios] in seedkit.toml
@@ -74,15 +74,21 @@ pub struct GenerationOptions {
     pub scenario: Option<String>,
 
     /// Per-table row count overrides (e.g., users=500,orders=2000)
-    #[arg(long, value_delimiter = ',')]
-    pub table_rows: Vec<String>,
+    #[arg(
+        long,
+        value_delimiter = ',',
+        value_name = "TABLE=COUNT",
+        value_parser = parse_table_rows_entry,
+        conflicts_with = "from_lock"
+    )]
+    pub table_rows: Vec<(String, usize)>,
 
     /// Only generate data for these tables
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', conflicts_with = "from_lock")]
     pub include: Vec<String>,
 
     /// Exclude these tables from generation
-    #[arg(long, value_delimiter = ',')]
+    #[arg(long, value_delimiter = ',', conflicts_with = "from_lock")]
     pub exclude: Vec<String>,
 
     /// Schema name to introspect (default: public for Postgres)
@@ -221,6 +227,14 @@ pub enum GraphFormat {
     Dot,
 }
 
+fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {
+    value
+        .split_once('=')
+        .filter(|(table, _)| !table.is_empty())
+        .and_then(|(table, count)| Some((table.to_owned(), count.parse().ok()?)))
+        .ok_or_else(|| "expected TABLE=COUNT, e.g. users=500".to_owned())
+}
+
 fn parse_sample_column(value: &str) -> Result<(String, String), String> {
     let (table, column) = value
         .split_once('.')
@@ -247,17 +261,9 @@ impl GenerateArgs {
 }
 
 impl GenerationOptions {
-    /// Parse table row overrides like "users=500,orders=2000".
+    /// Table row overrides like "users=500,orders=2000", validated by clap.
     /// Returns a BTreeMap for deterministic lock file serialization.
     pub fn parse_table_rows(&self) -> std::collections::BTreeMap<String, usize> {
-        let mut map = std::collections::BTreeMap::new();
-        for entry in &self.table_rows {
-            if let Some((table, count_str)) = entry.split_once('=') {
-                if let Ok(count) = count_str.parse::<usize>() {
-                    map.insert(table.to_string(), count);
-                }
-            }
-        }
-        map
+        self.table_rows.iter().cloned().collect()
     }
 }
