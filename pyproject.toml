@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "seedkit"
-version = "1.8.0"
+version = "2.0.0"
 description = "Generate realistic, constraint-safe seed data for any database"
 readme = "PYPI_README.md"
 license = { text = "MIT" }

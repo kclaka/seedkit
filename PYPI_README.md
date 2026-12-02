@@ -60,15 +60,18 @@ SeedKit can use an LLM to improve column classification beyond the built-in 50+ 
 
 ```bash
 # Set one of these environment variables:
-export ANTHROPIC_API_KEY=sk-ant-...    # Uses Claude Sonnet (default)
-export OPENAI_API_KEY=sk-...           # Uses GPT-4o (default)
+export ANTHROPIC_API_KEY=sk-ant-...    # Uses claude-opus-5-5 (default)
+export OPENAI_API_KEY=sk-...           # Uses gpt-6-luna
+export GEMINI_API_KEY=...              # Uses gemini-3.5-flash-lite
 
 # Run with --ai flag
 seedkit generate --db postgres://localhost/myapp --rows 1000 --ai --output seed.sql
 
-# Override the model
-seedkit generate --db postgres://localhost/myapp --rows 1000 --ai --model claude-opus-4-20250514
+# Choose a model; its name selects the provider
+seedkit generate --db postgres://localhost/myapp --rows 1000 --ai --model gemini-3.5-flash-lite
 ```
+
+With several keys set, SeedKit prefers Anthropic, then OpenAI, then Gemini. Only the columns the rules classify as `Unknown` are sent for classification.
 
 The AI classification is cached locally so subsequent runs with the same schema don't re-query the LLM. Results are also stored in the lock file for team reproducibility.
 
