@@ -45,6 +45,36 @@ async fn references_alternate_and_composite_keys() {
     assert_eq!(valid, 12);
 }
 
+#[tokio::test]
+async fn bounded_text_columns_accept_generated_values() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE accounts (
+            id SERIAL PRIMARY KEY,
+            username VARCHAR(6) NOT NULL UNIQUE,
+            state CHAR(2) NOT NULL,
+            email VARCHAR(12) NOT NULL,
+            city VARCHAR(4)
+        );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 7, 150).await;
+    assert_eq!(
+        schema.tables["accounts"].columns["state"].max_length,
+        Some(2)
+    );
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM accounts")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 150);
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }
