@@ -43,14 +43,16 @@ async fn import_sql(url: &str, db_type: DatabaseType, pk: &str) {
     .unwrap();
     let sql = String::from_utf8(sql).unwrap();
     assert!(!sql.contains("empty_batch"));
-    // Each driver executes the same exported statements on one connection.
+    // Each driver executes the same exported statements on one connection,
+    // over the text protocol a SQL client uses. MySQL cannot prepare
+    // transaction statements such as START TRANSACTION.
     let script = sql
         .lines()
         .filter(|line| !line.starts_with("--"))
         .collect::<Vec<_>>()
         .join("\n");
     for stmt in script.split(';').map(str::trim).filter(|s| !s.is_empty()) {
-        sqlx::query(stmt).execute(&mut conn).await.unwrap();
+        sqlx::raw_sql(stmt).execute(&mut conn).await.unwrap();
     }
     let parents = sqlx::query(&format!("SELECT id FROM {parent}"))
         .fetch_all(&mut conn)
