@@ -113,10 +113,16 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     let original_schema = (!relationships.is_empty()).then(|| schema.clone());
     let external = seedkit_core::generate::existing::detach(&mut schema, &relationships)?;
     let mut dep_graph = DependencyGraph::from_schema(&schema);
-    let cycle_break_hints: Vec<String> = config
+    let cycle_break_hints: Vec<String> = match restored_lock
         .as_ref()
-        .map(|c| c.graph.break_cycle_at.clone())
-        .unwrap_or_default();
+        .and_then(|lf| lf.config.break_cycle_at.clone())
+    {
+        Some(recorded) => recorded,
+        None => config
+            .as_ref()
+            .map(|c| c.graph.break_cycle_at.clone())
+            .unwrap_or_default(),
+    };
     let deferred = break_cycles(&mut dep_graph, &cycle_break_hints)?;
     let insertion_order = topological_sort(&dep_graph)?;
 
@@ -310,6 +316,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
                 .is_some_and(|lf| lf.config.ai_enabled),
         include_tables: include,
         exclude_tables: exclude,
+        break_cycle_at: Some(cycle_break_hints),
         ai_classifications: ai_cache,
         column_overrides: if column_overrides.is_empty() {
             None

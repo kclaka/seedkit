@@ -1,5 +1,8 @@
+use std::path::Path;
+
 use anyhow::Result;
 
+use seedkit_core::config::read_config;
 use seedkit_core::graph::cycle::break_cycles;
 use seedkit_core::graph::dag::DependencyGraph;
 use seedkit_core::graph::visualize::{self, GraphFormat as VizFormat};
@@ -7,11 +10,15 @@ use seedkit_core::graph::visualize::{self, GraphFormat as VizFormat};
 use crate::args::GraphArgs;
 
 pub async fn run(args: &GraphArgs) -> Result<()> {
-    let schema =
-        super::database::introspect_configured(args.db.as_deref(), args.schema.as_deref()).await?;
+    let config = read_config(Path::new("."))?;
+    let (_, schema) =
+        super::database::introspect(args.db.as_deref(), args.schema.as_deref(), config.as_ref())
+            .await?;
 
+    // Break cycles where `generate` does, so the diagram matches the output.
+    let hints = config.map(|c| c.graph.break_cycle_at).unwrap_or_default();
     let mut dep_graph = DependencyGraph::from_schema(&schema);
-    let deferred = break_cycles(&mut dep_graph, &[])?;
+    let deferred = break_cycles(&mut dep_graph, &hints)?;
 
     let format = match args.format {
         crate::args::GraphFormat::Mermaid => VizFormat::Mermaid,
