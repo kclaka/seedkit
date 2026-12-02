@@ -338,6 +338,13 @@ fn generate_row_candidate(
             }
         }
 
+        let max_chars = schema
+            .tables
+            .get(&table_plan.table_name)
+            .and_then(|t| t.columns.get(&col_plan.column_name))
+            .filter(|c| c.data_type.is_string())
+            .and_then(|c| c.max_length)
+            .map(|n| n as usize);
         let provider_value = |rng: &mut StdRng, index| {
             if let Some(allowed) = &col_plan.allowed_values {
                 use rand::prelude::IndexedRandom;
@@ -361,12 +368,15 @@ fn generate_row_candidate(
                         ),
                     })
             } else {
-                Ok(generate_value(
-                    col_plan.semantic_type,
-                    rng,
-                    index,
-                    &col_plan.check_constraints,
-                    base_time,
+                Ok(fit_length(
+                    generate_value(
+                        col_plan.semantic_type,
+                        rng,
+                        index,
+                        &col_plan.check_constraints,
+                        base_time,
+                    ),
+                    max_chars,
                 ))
             }
         };
@@ -436,7 +446,7 @@ fn generate_row_candidate(
             }
             GenerationStrategy::Correlated { .. } => {
                 // Use pre-generated correlated value
-                correlated_values
+                let value = correlated_values
                     .shift_remove(&col_plan.column_name)
                     .unwrap_or_else(|| {
                         generate_value(
@@ -446,7 +456,8 @@ fn generate_row_candidate(
                             &col_plan.check_constraints,
                             base_time,
                         )
-                    })
+                    });
+                fit_length(value, max_chars)
             }
             GenerationStrategy::SemanticProvider | GenerationStrategy::NumericFallback(_) => {
                 provider_value(rng, row_index)?
@@ -468,7 +479,7 @@ fn generate_row_candidate(
                 pick_literal(values, weights.as_deref(), rng)
             }
             GenerationStrategy::Distribution { ref distribution } => {
-                generate_from_distribution(distribution, rng)
+                fit_length(generate_from_distribution(distribution, rng), max_chars)
             }
         };
 
@@ -610,6 +621,19 @@ fn generate_row_candidate(
         }
     }
     Ok(row)
+}
+
+/// Shorten generated text to a bounded column's character limit. PostgreSQL
+/// and MySQL reject longer values. Configured literals are left unchanged.
+fn fit_length(value: Value, max_chars: Option<usize>) -> Value {
+    let end = match (&value, max_chars) {
+        (Value::String(text), Some(max)) => text.char_indices().nth(max).map(|(end, _)| end),
+        _ => None,
+    };
+    match (value, end) {
+        (Value::String(text), Some(end)) => Value::String(Cow::Owned(text[..end].to_owned())),
+        (value, _) => value,
+    }
 }
 
 fn pick_literal(values: &[FixtureValue], weights: Option<&[f64]>, rng: &mut impl Rng) -> Value {
