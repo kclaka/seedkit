@@ -45,56 +45,6 @@ async fn references_alternate_and_composite_keys() {
     assert_eq!(valid, 12);
 }
 
-#[tokio::test]
-async fn standalone_unique_indexes_constrain_generated_rows() {
-    let Some(url) = get_pg_url() else { return };
-    let pool = sqlx::PgPool::connect(&url).await.unwrap();
-    // Prisma, Rails, and Django declare uniqueness with CREATE UNIQUE INDEX.
-    setup_schema(
-        &pool,
-        r#"CREATE TABLE staff (
-            id SERIAL PRIMARY KEY,
-            department TEXT NOT NULL,
-            badge TEXT NOT NULL,
-            region TEXT NOT NULL,
-            ended_at TIMESTAMP,
-            CONSTRAINT staff_badge_key UNIQUE (badge)
-        );
-        CREATE UNIQUE INDEX "Staff_department_key" ON staff (department);
-        CREATE UNIQUE INDEX staff_region_badge ON staff (region, badge) INCLUDE (ended_at);
-        CREATE UNIQUE INDEX staff_live_region ON staff (region) WHERE ended_at IS NULL;
-        CREATE UNIQUE INDEX staff_badge_lower ON staff (lower(badge));"#,
-    )
-    .await;
-    let introspector = PostgresIntrospector::new(pool.clone());
-    let schema = introspector.introspect().await.unwrap();
-    let mut unique: Vec<_> = schema.tables["staff"]
-        .unique_constraints
-        .iter()
-        .map(|u| (u.name.clone().unwrap(), u.columns.join(",")))
-        .collect();
-    unique.sort();
-    assert_eq!(
-        unique,
-        [
-            ("Staff_department_key".to_owned(), "department".to_owned()),
-            ("staff_badge_key".to_owned(), "badge".to_owned()),
-            ("staff_region_badge".to_owned(), "region,badge".to_owned()),
-        ]
-    );
-
-    // Ten rows exhaust the ten department labels, so every one must be distinct.
-    let (schema, data, _) = run_full_pipeline(&pool, 11, 10).await;
-    output::direct::insert_direct(&data, &schema, &url, None)
-        .await
-        .unwrap();
-    let distinct: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT department) FROM staff")
-        .fetch_one(&pool)
-        .await
-        .unwrap();
-    assert_eq!(distinct, 10);
-}
-
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }
@@ -956,6 +906,56 @@ async fn test_pg_copy_format_output() {
 // ---------------------------------------------------------------------------
 // Classification + semantic type generation
 // ---------------------------------------------------------------------------
+
+#[tokio::test]
+async fn standalone_unique_indexes_constrain_generated_rows() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    // Prisma, Rails, and Django declare uniqueness with CREATE UNIQUE INDEX.
+    setup_schema(
+        &pool,
+        r#"CREATE TABLE staff (
+            id SERIAL PRIMARY KEY,
+            department TEXT NOT NULL,
+            badge TEXT NOT NULL,
+            region TEXT NOT NULL,
+            ended_at TIMESTAMP,
+            CONSTRAINT staff_badge_key UNIQUE (badge)
+        );
+        CREATE UNIQUE INDEX "Staff_department_key" ON staff (department);
+        CREATE UNIQUE INDEX staff_region_badge ON staff (region, badge) INCLUDE (ended_at);
+        CREATE UNIQUE INDEX staff_live_region ON staff (region) WHERE ended_at IS NULL;
+        CREATE UNIQUE INDEX staff_badge_lower ON staff (lower(badge));"#,
+    )
+    .await;
+    let introspector = PostgresIntrospector::new(pool.clone());
+    let schema = introspector.introspect().await.unwrap();
+    let mut unique: Vec<_> = schema.tables["staff"]
+        .unique_constraints
+        .iter()
+        .map(|u| (u.name.clone().unwrap(), u.columns.join(",")))
+        .collect();
+    unique.sort();
+    assert_eq!(
+        unique,
+        [
+            ("Staff_department_key".to_owned(), "department".to_owned()),
+            ("staff_badge_key".to_owned(), "badge".to_owned()),
+            ("staff_region_badge".to_owned(), "region,badge".to_owned()),
+        ]
+    );
+
+    // Ten rows exhaust the ten department labels, so every one must be distinct.
+    let (schema, data, _) = run_full_pipeline(&pool, 11, 10).await;
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let distinct: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT department) FROM staff")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(distinct, 10);
+}
 
 #[tokio::test]
 async fn test_pg_semantic_classification() {
