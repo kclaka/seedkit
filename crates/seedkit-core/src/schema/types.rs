@@ -305,6 +305,18 @@ impl DataType {
         )
     }
 
+    /// Returns true if this type stores whole numbers only.
+    pub fn is_integer(&self) -> bool {
+        matches!(
+            self,
+            DataType::SmallInt
+                | DataType::Integer
+                | DataType::BigInt
+                | DataType::Serial
+                | DataType::BigSerial
+        )
+    }
+
     /// Returns true if this type is a string/text type.
     pub fn is_string(&self) -> bool {
         matches!(self, DataType::Char | DataType::VarChar | DataType::Text)
