@@ -428,6 +428,15 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
+    let csv_dir = args.csv_directory();
+    if let Some(dir) = csv_dir {
+        if !matches!(args.format, Some(OutputFormat::Csv)) {
+            bail!(
+                "--output {} is a directory. Add --format csv to write one CSV file per table.",
+                dir.display()
+            );
+        }
+    }
     let Prepared {
         plan,
         schema,
@@ -511,6 +520,18 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         pb4.set_prefix("4/4");
 
         match &args.output {
+            Some(path) if csv_dir.is_some() => {
+                pb4.set_message(format!("Writing to {}...", path));
+                let files = output::csv::write_csv_dir(Path::new(path), &data)?;
+                pb4.finish_with_message(format!("Writing to {}... ✓", path));
+                eprintln!(
+                    "\n✓ Generated {} rows across {} tables → {} files in {}",
+                    total_rows,
+                    data.tables.len(),
+                    files.len(),
+                    path
+                );
+            }
             Some(path) => {
                 pb4.set_message(format!("Writing to {}...", path));
                 let file = File::create(path)

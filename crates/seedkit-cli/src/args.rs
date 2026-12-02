@@ -41,7 +41,8 @@ pub enum Command {
 pub struct GenerateArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
-    /// Output file path (.sql, .json, .csv) or "direct" for DB insertion
+    /// Output file path (.sql, .json, .csv), a directory for one CSV per table
+    /// (with --format csv), or "direct" for DB insertion
     #[arg(short, long)]
     pub output: Option<String>,
 
@@ -244,6 +245,16 @@ fn parse_sample_column(value: &str) -> Result<(String, String), String> {
 }
 
 impl GenerateArgs {
+    /// The output directory when `--output` names one (an existing directory
+    /// or a path ending in a separator). Each table then gets its own CSV.
+    pub fn csv_directory(&self) -> Option<&std::path::Path> {
+        let path = self.output.as_deref().filter(|p| *p != "direct")?;
+        let is_dir = path.ends_with('/')
+            || path.ends_with(std::path::MAIN_SEPARATOR)
+            || std::path::Path::new(path).is_dir();
+        is_dir.then(|| std::path::Path::new(path))
+    }
+
     /// Determine output format from file extension or explicit format flag.
     pub fn output_format(&self) -> OutputFormat {
         if let Some(ref fmt) = self.format {

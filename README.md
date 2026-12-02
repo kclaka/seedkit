@@ -126,6 +126,9 @@ seedkit generate --db postgres://localhost/myapp --rows 1000 --output direct
 seedkit generate --rows 100 --output data.json
 seedkit generate --rows 100 --output data.csv
 
+# One CSV file per table, with a header row, for \copy, LOAD DATA, or spreadsheets
+seedkit generate --rows 100 --format csv --output seed/
+
 # PostgreSQL COPY format (10-50x faster bulk loading)
 seedkit generate --rows 10000 --output seed.sql --copy
 
