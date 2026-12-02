@@ -4,7 +4,7 @@ Thanks for your interest in contributing to SeedKit!
 
 ## Prerequisites
 
-- [Rust](https://rustup.rs/) 1.75 or later
+- [Rust](https://rustup.rs/) 1.91 or later (the `rust-version` in `Cargo.toml`)
 - [Docker](https://docs.docker.com/get-docker/) (for integration tests)
 
 ## Development Setup
