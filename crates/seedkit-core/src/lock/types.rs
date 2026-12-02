@@ -94,6 +94,13 @@ pub struct LockConfig {
     /// BTreeMap for deterministic JSON ordering.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub column_overrides: Option<BTreeMap<String, ColumnOverrideLock>>,
+
+    /// `[graph] break_cycle_at` hints that chose the deferred foreign keys.
+    ///
+    /// Replay uses these instead of the current seedkit.toml. `None` in locks
+    /// written before SeedKit recorded them; replay then reads the config.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub break_cycle_at: Option<Vec<String>>,
 }
 
 /// Column value override captured in the lock file.

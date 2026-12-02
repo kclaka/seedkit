@@ -115,6 +115,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: None,
                 column_overrides: None,
+                break_cycle_at: None,
             },
             dummy_schema(),
         )
@@ -198,6 +199,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: None,
                 column_overrides: None,
+                break_cycle_at: None,
             },
             dummy_schema(),
         );
@@ -240,6 +242,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: None,
                 column_overrides: None,
+                break_cycle_at: None,
             },
             dummy_schema(),
         );
@@ -256,6 +259,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: None,
                 column_overrides: None,
+                break_cycle_at: None,
             },
             dummy_schema(),
         );
@@ -310,6 +314,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: Some(classifications),
                 column_overrides: None,
+                break_cycle_at: None,
             },
             dummy_schema(),
         );
@@ -372,6 +377,7 @@ mod tests {
                 exclude_tables: Vec::new(),
                 ai_classifications: None,
                 column_overrides: None,
+                break_cycle_at: None,
             },
             schema,
         );
