@@ -116,6 +116,7 @@ mod tests {
                 ai_classifications: None,
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             dummy_schema(),
         )
@@ -200,6 +201,7 @@ mod tests {
                 ai_classifications: None,
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             dummy_schema(),
         );
@@ -243,6 +245,7 @@ mod tests {
                 ai_classifications: None,
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             dummy_schema(),
         );
@@ -260,6 +263,7 @@ mod tests {
                 ai_classifications: None,
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             dummy_schema(),
         );
@@ -315,6 +319,7 @@ mod tests {
                 ai_classifications: Some(classifications),
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             dummy_schema(),
         );
@@ -378,6 +383,7 @@ mod tests {
                 ai_classifications: None,
                 column_overrides: None,
                 break_cycle_at: None,
+                locale: None,
             },
             schema,
         );

@@ -101,6 +101,11 @@ pub struct LockConfig {
     /// written before SeedKit recorded them; replay then reads the config.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub break_cycle_at: Option<Vec<String>>,
+
+    /// Locale of the run. `None` means English, the default, which keeps
+    /// English locks unchanged.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub locale: Option<crate::generate::locale::Locale>,
 }
 
 /// Column override captured in the lock file.

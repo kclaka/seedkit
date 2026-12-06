@@ -115,6 +115,10 @@ pub struct GenerationOptions {
     /// Path to distribution profiles for production-like generation
     #[arg(long)]
     pub subset: Option<String>,
+
+    /// Locale for names, places, companies, and phone numbers (e.g. de_DE, ja_JP)
+    #[arg(long, value_name = "LOCALE", conflicts_with = "from_lock")]
+    pub locale: Option<seedkit_core::generate::locale::Locale>,
 }
 
 #[derive(Parser, Debug)]

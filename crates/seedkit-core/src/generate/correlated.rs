@@ -4,8 +4,9 @@ use chrono::Duration as ChronoDuration;
 use rand::Rng;
 
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
+use crate::generate::locale::{ascii_slug, Locale};
 use crate::generate::plan::CorrelationGroupPlan;
-use crate::generate::providers::generate_value;
+use crate::generate::providers::{generate_localized, generate_value};
 use crate::generate::value::Value;
 
 // TODO: Phase 3 — Replace this 50-entry slice with a compressed ~40,000 US zip
@@ -76,11 +77,27 @@ pub fn generate_correlated_group(
     row_index: usize,
     rng: &mut impl Rng,
     base_time: chrono::NaiveDateTime,
+    locale: Locale,
 ) -> Vec<(String, Value)> {
     match plan.group {
+        CorrelationGroup::Address if locale.localizes(SemanticType::City) => {
+            // The US table below keeps city, state, and zip consistent. A
+            // locale with its own address data draws each part from it instead.
+            plan.columns
+                .iter()
+                .map(|(col, st)| {
+                    (
+                        col.clone(),
+                        generate_localized(locale, *st, rng, 0, &[], base_time),
+                    )
+                })
+                .collect()
+        }
         CorrelationGroup::Address => generate_address(plan, rng, base_time),
         CorrelationGroup::GeoCoordinates => generate_geo(plan, rng, base_time),
-        CorrelationGroup::PersonIdentity => generate_person(plan, row_index, rng, base_time),
+        CorrelationGroup::PersonIdentity => {
+            generate_person(plan, row_index, rng, base_time, locale)
+        }
         CorrelationGroup::Temporal => generate_temporal(plan, rng, base_time),
         CorrelationGroup::TemporalRange => generate_temporal_range(plan, rng, base_time),
     }
@@ -154,17 +171,35 @@ fn generate_person(
     row_index: usize,
     rng: &mut impl Rng,
     base_time: chrono::NaiveDateTime,
+    locale: Locale,
 ) -> Vec<(String, Value)> {
     use fake::faker::name::en::*;
     use fake::Fake;
 
-    let first: String = FirstName().fake_with_rng(rng);
-    let last: String = LastName().fake_with_rng(rng);
+    let mut name = |semantic, english: fn(&mut _) -> String| match locale.sample(semantic, rng) {
+        Some(Value::String(text)) => text.into_owned(),
+        _ => english(rng),
+    };
+    let first = name(SemanticType::FirstName, |rng| {
+        FirstName().fake_with_rng(rng)
+    });
+    let last = name(SemanticType::LastName, |rng| LastName().fake_with_rng(rng));
     let full_name = format!("{} {}", first, last);
+    // English output is unchanged. Other locales keep emails and usernames
+    // ASCII, with "user" when a name has no Latin letters.
+    let (first_part, last_part) = if locale == Locale::En {
+        (first.to_lowercase(), last.to_lowercase())
+    } else {
+        let slug = |text: &str, fallback: &str| match ascii_slug(text) {
+            s if s.is_empty() => fallback.to_owned(),
+            s => s,
+        };
+        (slug(&first, "user"), slug(&last, "seed"))
+    };
     let email = format!(
         "{}.{}{}@example.com",
-        first.to_lowercase(),
-        last.to_lowercase(),
+        first_part,
+        last_part,
         if row_index > 0 {
             format!(".{}", row_index)
         } else {
@@ -173,12 +208,7 @@ fn generate_person(
     );
     // Use first.last.index format to safely clear common minimum-length
     // constraints (many apps require LENGTH(username) >= 5).
-    let username = format!(
-        "{}.{}{}",
-        first.to_lowercase(),
-        last.to_lowercase(),
-        row_index
-    );
+    let username = format!("{}.{}{}", first_part, last_part, row_index);
 
     let mut values = Vec::new();
     for (col_name, st) in &plan.columns {
@@ -190,7 +220,7 @@ fn generate_person(
             }
             SemanticType::Email => Value::String(Cow::Owned(email.clone())),
             SemanticType::Username => Value::String(Cow::Owned(username.clone())),
-            _ => generate_value(*st, rng, row_index, &[], base_time),
+            _ => generate_localized(locale, *st, rng, row_index, &[], base_time),
         };
         values.push((col_name.clone(), value));
     }
@@ -253,6 +283,7 @@ fn generate_temporal_range(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::generate::locale::Locale;
     use rand::SeedableRng;
 
     fn test_base_time() -> chrono::NaiveDateTime {
@@ -260,6 +291,42 @@ mod tests {
             chrono::NaiveDate::from_ymd_opt(2025, 6, 15).unwrap(),
             chrono::NaiveTime::from_hms_opt(12, 0, 0).unwrap(),
         )
+    }
+
+    #[test]
+    fn localized_people_keep_ascii_emails_and_usernames() {
+        let plan = CorrelationGroupPlan {
+            group: CorrelationGroup::PersonIdentity,
+            columns: vec![
+                ("last_name".to_string(), SemanticType::LastName),
+                ("email".to_string(), SemanticType::Email),
+                ("username".to_string(), SemanticType::Username),
+            ],
+        };
+        let mut rng = rand::rngs::StdRng::seed_from_u64(42);
+        let mut localized = false;
+        for row in 0..20 {
+            let values =
+                generate_correlated_group(&plan, row, &mut rng, test_base_time(), Locale::JaJp);
+            let text = |name: &str| {
+                values
+                    .iter()
+                    .find(|(c, _)| c == name)
+                    .unwrap()
+                    .1
+                    .as_string()
+                    .unwrap()
+                    .to_owned()
+            };
+            localized |= !text("last_name").is_ascii();
+            let (email, username) = (text("email"), text("username"));
+            assert!(
+                email.is_ascii() && email.ends_with("@example.com"),
+                "{email}"
+            );
+            assert!(username.is_ascii() && username.len() >= 5, "{username}");
+        }
+        assert!(localized, "Japanese last names expected");
     }
 
     #[test]
@@ -273,7 +340,7 @@ mod tests {
             ],
         };
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time());
+        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time(), Locale::En);
 
         assert_eq!(values.len(), 3);
         // All values should be non-null strings
@@ -293,7 +360,7 @@ mod tests {
             ],
         };
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time());
+        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time(), Locale::En);
 
         // Email should contain first.last
         let email = values
@@ -320,8 +387,8 @@ mod tests {
         let mut rng1 = rand::rngs::StdRng::seed_from_u64(42);
         let mut rng2 = rand::rngs::StdRng::seed_from_u64(42);
 
-        let v1 = generate_correlated_group(&plan, 0, &mut rng1, bt);
-        let v2 = generate_correlated_group(&plan, 0, &mut rng2, bt);
+        let v1 = generate_correlated_group(&plan, 0, &mut rng1, bt, Locale::En);
+        let v2 = generate_correlated_group(&plan, 0, &mut rng2, bt, Locale::En);
 
         // Same seed + same base_time must produce identical timestamps.
         for ((_, a), (_, b)) in v1.iter().zip(v2.iter()) {
@@ -339,7 +406,7 @@ mod tests {
             ],
         };
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time());
+        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time(), Locale::En);
 
         // "notes" doesn't match any address sub-type but should NOT be Null.
         let notes = values.iter().find(|(n, _)| n == "notes").unwrap();
@@ -360,7 +427,7 @@ mod tests {
             ],
         };
         let mut rng = rand::rngs::StdRng::seed_from_u64(42);
-        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time());
+        let values = generate_correlated_group(&plan, 0, &mut rng, test_base_time(), Locale::En);
 
         let username = values.iter().find(|(n, _)| n == "username").unwrap();
         if let Value::String(u) = &username.1 {

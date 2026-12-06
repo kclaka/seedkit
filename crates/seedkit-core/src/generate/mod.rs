@@ -2,6 +2,7 @@ pub mod correlated;
 pub mod engine;
 pub mod existing;
 pub mod foreign_key;
+pub mod locale;
 pub mod numeric;
 pub mod pattern;
 pub mod plan;
