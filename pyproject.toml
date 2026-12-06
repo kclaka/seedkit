@@ -20,9 +20,12 @@ classifiers = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/kclaka/seedkit"
+Homepage = "https://seedkit.org"
+Documentation = "https://seedkit.org"
 Repository = "https://github.com/kclaka/seedkit"
 Issues = "https://github.com/kclaka/seedkit/issues"
+Changelog = "https://github.com/kclaka/seedkit/releases"
+Funding = "https://github.com/sponsors/kclaka"
 
 [tool.maturin]
 bindings = "bin"

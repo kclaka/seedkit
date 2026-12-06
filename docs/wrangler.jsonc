@@ -13,5 +13,8 @@
     "not_found_handling": "404-page"
   },
   // Served at seedkit.org. Cloudflare creates the DNS record and certificate.
-  "routes": [{ "pattern": "seedkit.org", "custom_domain": true }]
+  "routes": [{ "pattern": "seedkit.org", "custom_domain": true }],
+  // Required by `wrangler preview`, which builds a preview for each pull
+  // request. Empty: previews use the settings above.
+  "previews": {}
 }
