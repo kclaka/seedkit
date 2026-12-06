@@ -1,0 +1,68 @@
+---
+title: SeedKit
+description: Generate realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.
+template: splash
+editUrl: false
+lastUpdated: false
+hero:
+  title: Seed data that passes every constraint
+  tagline: SeedKit reads your PostgreSQL, MySQL, or SQLite schema and writes realistic rows that satisfy its foreign keys, unique and check constraints, and enums. Same seed, same rows, on every machine.
+  actions:
+    - text: Install SeedKit
+      link: start/installation/
+    - text: Follow the quick start
+      link: start/quick-start/
+      variant: secondary
+---
+
+import { Tabs, TabItem } from '@astrojs/starlight/components';
+
+## What SeedKit handles for you
+
+| In your schema | What SeedKit does |
+| --- | --- |
+| Foreign keys | Inserts parent rows before the rows that reference them. Circular references get `NULL` first and a deferred `UPDATE` once both rows exist. |
+| `UNIQUE` columns and indexes | Never repeats a value. Emails get a numeric suffix, like `nya.prohaska.1@example.com`. |
+| `CHECK` constraints | Picks from `IN (...)` lists and stays within ranges such as `price > 0` or `BETWEEN 1 AND 5`. |
+| Enum types | Chooses from the type's labels. |
+| Column names | Recognizes 85 kinds of data, such as `email`, `city`, `price`, and `created_at`, and generates values to match. |
+| Related columns | Keeps `created_at` before `updated_at`, `start_date` before `end_date`, a city in its state, and an email that matches the person's name. |
+| Generated columns | Leaves them out, so the database computes them. |
+
+You can tune any column in [`seedkit.toml`](/guides/configuration/), replay a dataset from a [lock file](/guides/lock-files/), and work from a [schema file](/guides/schema-files/) when no database is running.
+
+## Install
+
+<Tabs syncKey="install">
+  <TabItem label="pip">
+    ```sh
+    pip install seedkit
+    ```
+  </TabItem>
+  <TabItem label="npm">
+    ```sh
+    npm install -g @seed-kit/cli
+    ```
+  </TabItem>
+  <TabItem label="Binary">
+    Download an archive for Linux, macOS, or Windows from [GitHub Releases](https://github.com/kclaka/seedkit/releases/latest) and put `seedkit` on your `PATH`.
+  </TabItem>
+  <TabItem label="Cargo">
+    ```sh
+    cargo install --git https://github.com/kclaka/seedkit seedkit-cli
+    ```
+  </TabItem>
+</Tabs>
+
+Then point it at a database:
+
+```sh
+seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
+```
+
+## Where to go next
+
+- [Quick start](/start/quick-start/): seed a local database and look at the result.
+- [Column generators](/guides/column-generators/): set value lists, patterns, ranges, and NULL rates per column.
+- [Continuous integration](/guides/ci/): fail a build when the schema drifts from the lock file.
+- [Command reference](/reference/cli/): every command and flag.

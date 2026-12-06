@@ -1,0 +1,49 @@
+---
+title: Production sampling
+description: Sample statistics from production so generated data follows real distributions, without copying rows.
+---
+
+Uniform random data hides problems that real data shows: one customer with 4,000 orders, a status that's almost always `active`, prices clustered under $20. `seedkit sample` measures those patterns, and `--subset` makes generated data follow them. No rows are copied.
+
+```sh
+# 1. Measure. A read-only replica is the safest target.
+seedkit sample --db postgres://readonly@replica:5432/myapp
+
+# 2. Generate data with the same shape.
+seedkit generate --rows 1000 --subset seedkit.distributions.json --output seed.sql
+```
+
+## What gets sampled
+
+`sample` writes `seedkit.distributions.json` with aggregates only:
+
+| Profile | Contents |
+| --- | --- |
+| Numeric | Minimum, maximum, mean, and standard deviation of each numeric column |
+| Categorical | How often each label appears in enum columns, and in text columns you allow |
+| Foreign key ratios | Child rows per parent, such as 3.2 orders per user |
+
+Text columns are never read unless you name them with `--allow-text`, and known PII columns, such as names, emails, and phone numbers, are skipped even then.
+
+```sh
+seedkit sample --tables users,orders \
+  --allow-text orders.status \
+  --categorical-limit 100 \
+  -o profiles.json
+```
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `--tables` | all | Only sample these tables |
+| `--allow-text TABLE.COLUMN` | none | Record the labels of a text column. Repeatable. |
+| `--categorical-limit` | 50 | Most distinct values kept per column |
+| `--min-rows` | 10 | Skip tables with fewer rows |
+| `-o`, `--output` | `seedkit.distributions.json` | Where to write the profile |
+
+## Using a profile
+
+`--subset` works with `generate`, `preview`, and `reset`. Columns with a profile follow it, and everything else uses its usual generator.
+
+The lock file records the profile's path and SHA-256 digest. Keep the profile in the repository next to the lock, and `--from-lock` reads it and checks that it hasn't changed.
+
+Profiles saved by older versions may contain literal text values. Run `sample` again to apply the current rules.

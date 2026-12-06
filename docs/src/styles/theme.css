@@ -1,0 +1,156 @@
+/*
+ * SeedKit docs theme.
+ * Moss green on a cool green-slate base, with seed-husk amber reserved for
+ * row numbers and prompts. IBM Plex, since SQL and the relational model came
+ * out of IBM.
+ */
+
+:root {
+	--sl-font: 'IBM Plex Sans Variable', var(--sl-font-system);
+	--sl-font-mono: 'IBM Plex Mono', var(--sl-font-system-mono);
+	--sl-line-height: 1.7;
+	--sl-text-h1: 2.25rem;
+	--sl-text-h2: 1.6rem;
+	--sl-text-h3: 1.25rem;
+	--sl-text-h4: 1.075rem;
+	--sl-text-h5: 1rem;
+
+	/* Dark mode */
+	--sl-color-white: #f2f6f4;
+	--sl-color-gray-1: #e2eae6;
+	--sl-color-gray-2: #b8c6c0;
+	--sl-color-gray-3: #849790;
+	--sl-color-gray-4: #52645d;
+	--sl-color-gray-5: #2e3d38;
+	--sl-color-gray-6: #1b2723;
+	--sl-color-black: #121b18;
+
+	--sl-color-accent-low: #133a2b;
+	--sl-color-accent: #4fb487;
+	--sl-color-accent-high: #bfe8d3;
+
+	--sk-husk: #e2a64b;
+}
+
+:root[data-theme='light'] {
+	--sl-color-white: #13201b;
+	--sl-color-gray-1: #1e2b26;
+	--sl-color-gray-2: #33433d;
+	--sl-color-gray-3: #52645d;
+	--sl-color-gray-4: #849790;
+	--sl-color-gray-5: #c3d0ca;
+	--sl-color-gray-6: #e6eeea;
+	--sl-color-gray-7: #f1f6f3;
+	--sl-color-black: #fbfdfc;
+
+	--sl-color-accent-low: #d3ecdf;
+	--sl-color-accent: #23744f;
+	--sl-color-accent-high: #0f3b28;
+
+	--sk-husk: #95600f;
+}
+
+/* Headings: tighter and a touch heavier than the default. */
+.sl-markdown-content :is(h1, h2, h3, h4, h5) {
+	letter-spacing: -0.015em;
+	font-weight: 600;
+}
+
+h1#_top {
+	letter-spacing: -0.025em;
+}
+
+/* A full-width rule above each section. Starlight wraps headings that have
+   anchor links in a flex container, so the rule goes on the wrapper. */
+.sl-markdown-content .sl-heading-wrapper.level-h2,
+.sl-markdown-content h2:not(.sl-heading-wrapper h2) {
+	margin-top: 2.5rem;
+	padding-top: 1.5rem;
+	border-top: 1px solid var(--sl-color-hairline);
+}
+
+/* Inline code reads as code, not a chip. */
+.sl-markdown-content :not(pre) > code {
+	padding: 0.1em 0.35em;
+	border: 1px solid var(--sl-color-hairline-light);
+	border-radius: 4px;
+	background: var(--sl-color-bg-nav);
+	font-size: 0.875em;
+}
+
+/* Tables look like result sets: header band, row rules, no zebra. */
+.sl-markdown-content table:not(:where(.not-content *)) {
+	font-size: var(--sl-text-sm);
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) th {
+	background: var(--sl-color-bg-nav);
+	font-weight: 600;
+}
+
+.sl-markdown-content table:not(:where(.not-content *)) tr:nth-child(2n) {
+	background: none;
+}
+
+/* Header: logo a little larger, title in the heading weight. */
+.site-title img {
+	height: 1.9rem;
+	width: auto;
+}
+
+.site-title {
+	font-weight: 640;
+	letter-spacing: -0.02em;
+	color: var(--sl-color-white);
+}
+
+/* Sidebar: the current page gets a rule, not a filled pill. */
+.sidebar-content a[aria-current='page'] {
+	background: none;
+	color: var(--sl-color-text-accent);
+	font-weight: 600;
+	box-shadow: inset 2px 0 0 var(--sl-color-accent);
+	border-radius: 0;
+}
+
+/* Splash page width for the home page. */
+[data-has-hero] .content-panel .sl-container {
+	max-width: 72rem;
+}
+
+[data-has-hero] .sl-markdown-content {
+	max-width: 46rem;
+}
+
+/* Buttons: squarer than the default pill to match the tables. */
+.sl-link-button {
+	border-radius: 6px;
+	font-weight: 550;
+}
+
+.sl-link-button.primary {
+	background: var(--sl-color-accent);
+	border-color: var(--sl-color-accent);
+	color: var(--sl-color-black);
+}
+
+:root[data-theme='light'] .sl-link-button.primary {
+	color: #fbfdfc;
+}
+
+.sl-link-button.secondary {
+	border-color: var(--sl-color-gray-5);
+	color: var(--sl-color-white);
+}
+
+.sr-only {
+	position: absolute;
+	width: 1px;
+	height: 1px;
+	padding: 0;
+	margin: -1px;
+	overflow: hidden;
+	clip: rect(0, 0, 0, 0);
+	white-space: nowrap;
+	border: 0;
+}
