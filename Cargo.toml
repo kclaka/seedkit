@@ -11,8 +11,15 @@ authors = ["Kenny Igbechi"]
 license = "MIT"
 description = "Generate realistic, constraint-safe seed data for any database"
 repository = "https://github.com/kclaka/seedkit"
+homepage = "https://github.com/kclaka/seedkit"
+readme = "README.md"
+keywords = ["database", "seed", "fixtures", "postgres", "testing"]
 
 [workspace.dependencies]
+# Published crates depend on each other by version as well as path. Bump this
+# with the workspace version.
+seedkit-core = { path = "crates/seedkit-core", version = "2.1.0" }
+
 # Database
 sqlparser = "0.64"
 sqlx = { version = "0.8", features = ["runtime-tokio", "tls-rustls", "postgres", "mysql", "sqlite", "chrono", "uuid"] }

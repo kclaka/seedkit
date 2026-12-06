@@ -1,18 +1,25 @@
 [package]
-name = "seedkit-cli"
+# Published as `seedkit`, so `cargo install seedkit` installs the CLI.
+name = "seedkit"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
-description = "CLI for SeedKit — generate realistic database seed data"
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
+description = "Generate realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite"
+categories = ["command-line-utilities", "database", "development-tools::testing"]
+exclude = ["tests/"]
 
 [[bin]]
 name = "seedkit"
 path = "src/main.rs"
 
 [dependencies]
-seedkit-core = { path = "../seedkit-core" }
+seedkit-core.workspace = true
 clap.workspace = true
 tokio.workspace = true
 serde.workspace = true

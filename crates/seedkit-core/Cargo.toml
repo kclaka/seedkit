@@ -5,7 +5,14 @@ edition.workspace = true
 rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+readme.workspace = true
+keywords.workspace = true
 description = "Core library for SeedKit — realistic database seed data generation"
+categories = ["database", "development-tools::testing"]
+# Integration tests read fixtures from the repository root.
+exclude = ["tests/"]
 
 [dependencies]
 sqlparser.workspace = true
