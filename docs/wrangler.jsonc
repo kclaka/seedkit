@@ -2,7 +2,7 @@
 // code). Cloudflare Workers Builds builds and deploys it from main; see
 // docs/README.md for the build settings.
 {
-  "name": "seedkit-docs",
+  "name": "seedkit",
   "compatibility_date": "2026-11-20",
   "assets": {
     "directory": "./_build/html",
