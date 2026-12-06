@@ -160,3 +160,53 @@ async fn schema_files_match_live_sqlite_introspection() {
     };
     assert_eq!(shape(&parsed), shape(&live));
 }
+
+#[tokio::test]
+async fn schema_files_and_live_databases_skip_the_same_internal_tables() {
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    // AUTOINCREMENT creates sqlite_sequence and ANALYZE creates sqlite_stat1.
+    // `sqlitebackups` is an ordinary table whose name merely starts with
+    // "sqlite", which SQLite allows.
+    sqlx::raw_sql(
+        "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT);
+         CREATE INDEX users_email ON users(email);
+         CREATE TABLE sqlitebackups (id INTEGER PRIMARY KEY, taken_at TEXT);
+         INSERT INTO users (email) VALUES ('a@example.com');
+         ANALYZE;",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // What `sqlite3 app.db .schema` prints for these tables.
+    let dump: Vec<(String,)> =
+        sqlx::query_as("SELECT sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    let dump = dump
+        .into_iter()
+        .map(|(sql,)| format!("{sql};\n"))
+        .collect::<String>();
+    assert!(dump.contains("sqlite_sequence") && dump.contains("sqlite_stat1"));
+
+    let live = SqliteIntrospector::new(pool).introspect().await.unwrap();
+    let file = seedkit_core::schema::ddl::parse_schema(
+        &dump,
+        seedkit_core::schema::types::DatabaseType::SQLite,
+        "app",
+        "main",
+    )
+    .unwrap();
+
+    let mut live_tables: Vec<&str> = live.tables.keys().map(String::as_str).collect();
+    let mut file_tables: Vec<&str> = file.tables.keys().map(String::as_str).collect();
+    live_tables.sort_unstable();
+    file_tables.sort_unstable();
+    assert_eq!(live_tables, ["sqlitebackups", "users"]);
+    assert_eq!(file_tables, live_tables);
+}

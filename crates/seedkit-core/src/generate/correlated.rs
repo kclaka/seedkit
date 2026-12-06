@@ -235,21 +235,17 @@ fn generate_temporal(
     let created_days_ago = rng.random_range(30..365);
     let created = base_time - ChronoDuration::days(created_days_ago);
     let updated = created + ChronoDuration::days(rng.random_range(1..created_days_ago));
-    let deleted = if rng.random_bool(0.1) {
-        Some(updated + ChronoDuration::days(rng.random_range(1..30)))
-    } else {
-        None
-    };
+    // Always a timestamp. Whether the row is soft-deleted (NULL) is the
+    // column's null rate, applied by the engine: never for NOT NULL, 80% by
+    // default for a nullable `deleted_at`, or the configured `null_rate`.
+    let deleted = updated + ChronoDuration::days(rng.random_range(1..30));
 
     let mut values = Vec::new();
     for (col_name, st) in &plan.columns {
         let value = match st {
             SemanticType::CreatedAt => Value::Timestamp(created),
             SemanticType::UpdatedAt => Value::Timestamp(updated),
-            SemanticType::DeletedAt => match deleted {
-                Some(d) => Value::Timestamp(d),
-                None => Value::Null,
-            },
+            SemanticType::DeletedAt => Value::Timestamp(deleted),
             _ => generate_value(*st, rng, 0, &[], base_time),
         };
         values.push((col_name.clone(), value));

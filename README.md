@@ -5,7 +5,7 @@
   </p>
   <p align="center">
     <a href="https://github.com/kclaka/seedkit/actions/workflows/ci.yml"><img src="https://github.com/kclaka/seedkit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-    <img src="https://img.shields.io/badge/version-2.1.0-blue" alt="Version">
+    <img src="https://img.shields.io/badge/version-2.1.1-blue" alt="Version">
     <img src="https://img.shields.io/badge/rust-1.91%2B-orange?logo=rust" alt="Rust">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
     <img src="https://img.shields.io/badge/databases-PostgreSQL%20%7C%20MySQL%20%7C%20SQLite-blueviolet" alt="Databases">
@@ -72,6 +72,14 @@ pip install seedkit
 pipx install seedkit
 ```
 
+### crates.io
+
+```bash
+cargo install seedkit
+```
+
+Builds from source with Rust 1.91 or later.
+
 ### npm
 
 ```bash
@@ -99,7 +107,7 @@ cargo install --path crates/seedkit-cli
 
 ```bash
 seedkit --version
-# seedkit 2.1.0
+# seedkit 2.1.1
 ```
 
 ### Generate From a Schema File
@@ -418,12 +426,16 @@ When generating with `--subset`, the lock records the profile path and a SHA-256
 
 New locks use a random stream per table, row, and field. Adding an unrelated column preserves existing fixture values. Correlated fields share a stream. Locks written before this change replay with the original sequential generator.
 
-If there's a merge conflict in `seedkit.lock`, don't resolve by hand:
+If the schema changes after the lock is written, `--from-lock` stops and reports the hash mismatch. Add `--force` to replay the lock's seed and settings against the current schema. SeedKit then rewrites the lock with the new schema snapshot, so later replays and `seedkit check` pass.
+
+If there's a merge conflict in `seedkit.lock`, don't resolve it by hand. Keep one side, then replay it against the merged schema:
 
 ```bash
 git checkout --ours seedkit.lock
-seedkit generate --force
+seedkit generate --from-lock --force --output /dev/null
 ```
+
+Without `--from-lock`, `generate` ignores the lock's settings and starts over with a new random seed (unless `seedkit.toml` sets one) and the row counts from your flags and `seedkit.toml`.
 
 ## Performance
 
