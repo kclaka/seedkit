@@ -46,10 +46,16 @@ SeedKit is a single native binary. Every install method below gives you the same
     ```
   </TabItem>
   <TabItem label="Cargo">
-    Building from source needs Rust 1.91 or later.
+    `cargo install` builds SeedKit from source, which needs Rust 1.91 or later.
 
     ```sh
-    cargo install --git https://github.com/kclaka/seedkit seedkit-cli
+    cargo install seedkit
+    ```
+
+    To build the latest code on `main` instead:
+
+    ```sh
+    cargo install --git https://github.com/kclaka/seedkit seedkit
     ```
 
     Or from a clone:
