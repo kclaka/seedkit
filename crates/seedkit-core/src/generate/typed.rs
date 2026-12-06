@@ -13,8 +13,9 @@ use indexmap::IndexMap;
 use rand::Rng;
 
 use crate::classify::semantic::SemanticType;
+use crate::generate::locale::Locale;
 use crate::generate::numeric::NumericFallback;
-use crate::generate::providers::generate_value;
+use crate::generate::providers::{generate_localized, generate_value};
 use crate::generate::value::Value;
 use crate::schema::types::{Column, DataType};
 
@@ -77,6 +78,7 @@ impl TypedFallback {
         semantic: SemanticType,
         row_index: usize,
         base_time: chrono::NaiveDateTime,
+        locale: Locale,
     ) -> Value {
         let text = |s: String| Value::String(Cow::Owned(s));
         match self {
@@ -87,7 +89,7 @@ impl TypedFallback {
                 let len = rng.random_range(1..=3);
                 Value::Array(
                     (0..len)
-                        .map(|_| element.sample(rng, semantic, row_index, base_time))
+                        .map(|_| element.sample(rng, semantic, row_index, base_time, locale))
                         .collect(),
                 )
             }
@@ -160,10 +162,11 @@ impl Element {
         semantic: SemanticType,
         row_index: usize,
         base_time: chrono::NaiveDateTime,
+        locale: Locale,
     ) -> Value {
         match self {
             Self::Text if semantic != SemanticType::Unknown => {
-                match generate_value(semantic, rng, row_index, &[], base_time) {
+                match generate_localized(locale, semantic, rng, row_index, &[], base_time) {
                     text @ Value::String(_) => text,
                     other => Value::String(Cow::Owned(other.to_string())),
                 }
@@ -188,6 +191,7 @@ impl Element {
 mod tests {
     use super::*;
     use crate::classify::semantic::SemanticType;
+    use crate::generate::locale::Locale;
     use crate::schema::types::{Column, DataType};
     use rand::{rngs::StdRng, SeedableRng};
 
@@ -205,7 +209,7 @@ mod tests {
     fn samples(kind: &TypedFallback, semantic: SemanticType) -> Vec<Value> {
         let mut rng = StdRng::seed_from_u64(9);
         (0..50)
-            .map(|i| kind.sample(&mut rng, semantic, i, base_time()))
+            .map(|i| kind.sample(&mut rng, semantic, i, base_time(), Locale::En))
             .collect()
     }
 

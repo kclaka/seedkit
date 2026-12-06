@@ -315,6 +315,13 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     if let Some(lf) = &restored_lock {
         plan.generator_version = lf.generator_version;
     }
+    plan.locale = match &restored_lock {
+        Some(lf) => lf.config.locale.unwrap_or_default(),
+        None => args
+            .locale
+            .or_else(|| config.as_ref().and_then(|c| c.generate.locale))
+            .unwrap_or_default(),
+    };
 
     if let Some(selected) = &scenario {
         selected
@@ -341,6 +348,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         include_tables: include,
         exclude_tables: exclude,
         break_cycle_at: Some(cycle_break_hints),
+        locale: (plan.locale != Default::default()).then_some(plan.locale),
         ai_classifications: ai_cache,
         column_overrides: if column_overrides.is_empty() {
             None

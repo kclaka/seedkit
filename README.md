@@ -38,6 +38,7 @@ The community-maintained Snaplet Seed project provides a schema-aware TypeScript
 | **Correlations** | city/state/zip stay consistent, `created_at < updated_at`, first+last derive full name |
 | **Determinism** | Lock file (`seedkit.lock`) + seed guarantees identical output across machines |
 | **Column Generators** | Weighted value lists, text patterns, number ranges, semantic types, and null rates in `seedkit.toml` |
+| **Locales** | `--locale de_DE` for German, French, Italian, Portuguese, Japanese, Chinese, Arabic, or Welsh names, addresses, companies, and phone numbers |
 | **Smart Sampling** | Extract production distributions and generate data that mirrors real patterns (with PII masking) |
 | **LLM-Enhanced** | Optional `--ai` flag sends schema to Claude, GPT, or Gemini for smarter classification |
 | **Output Formats** | SQL (`INSERT`/`COPY`), JSON, CSV, or direct database insertion |
@@ -154,9 +155,14 @@ seedkit generate --rows 100 --ai --model gemini-3.5-flash-lite --output seed.sql
 
 # Production-like with sampled distributions
 seedkit generate --rows 1000 --subset seedkit.distributions.json
+
+# Localized names, addresses, companies, and phone numbers
+seedkit generate --rows 100 --locale de_DE
 ```
 
 `--ai` sends the schema and the columns the naming rules could not classify. Without `--model`, SeedKit uses the first key it finds, in this order: `ANTHROPIC_API_KEY` (`claude-opus-5-5`), `OPENAI_API_KEY` (`gpt-6-luna`), and `GEMINI_API_KEY` or `GOOGLE_API_KEY` (`gemini-3.5-flash-lite`). A `--model` name selects its provider: `claude-*` calls Anthropic, `gpt-*` or `o*` calls OpenAI, and `gemini-*` calls Gemini. Rate-limit and overload errors are retried twice.
+
+`--locale` (or `locale = "de_DE"` under `[generate]`) accepts `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, and `zh_TW`. Names are localized in every locale. Addresses, companies, phone numbers, and job titles are localized where the locale has its own data for them, and otherwise use English values. Emails and usernames stay ASCII, so `Jürgen König` gets `juergen.koenig@example.com`. The lock records the locale for replay.
 
 With no output path, `generate` writes SQL to stdout. When importing a SQL file with references to auto-increment keys, use a fresh database whose sequences start at 1. To append to a populated database, use `--output direct`. SeedKit uses the keys assigned during that run for child inserts and deferred updates, all in one transaction.
 
@@ -283,6 +289,7 @@ url = "postgres://localhost/myapp"
 [generate]
 rows = 500
 seed = 42
+locale = "en"   # or de_DE, fr_FR, ja_JP, ...
 
 [tables.users]
 rows = 1000

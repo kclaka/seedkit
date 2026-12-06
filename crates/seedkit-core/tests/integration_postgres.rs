@@ -684,6 +684,7 @@ async fn test_pg_lock_file_round_trip() {
             ai_classifications: None,
             column_overrides: None,
             break_cycle_at: None,
+            locale: None,
         },
         schema.clone(),
     );

@@ -8,8 +8,9 @@ use tracing::debug;
 use crate::config::FixtureValue;
 use crate::error::{Result, SeedKitError};
 use crate::generate::foreign_key::ForeignKeyPool;
+use crate::generate::locale::Locale;
 use crate::generate::plan::*;
-use crate::generate::providers::generate_value;
+use crate::generate::providers::generate_localized;
 use crate::generate::unique::UniqueTracker;
 use crate::generate::value::Value;
 use crate::sample::stats::ColumnDistribution;
@@ -101,7 +102,10 @@ pub fn execute_plan(
                 &fk_pool,
                 &mut unique_tracker,
                 schema,
-                plan.base_time,
+                RowSettings {
+                    base_time: plan.base_time,
+                    locale: plan.locale,
+                },
             )?;
 
             table_rows.push(row);
@@ -163,6 +167,14 @@ pub fn execute_plan(
     Ok(generated)
 }
 
+/// Settings shared by every row of a run.
+#[derive(Clone, Copy)]
+struct RowSettings {
+    /// Pinned timestamp that temporal values are derived from.
+    base_time: chrono::NaiveDateTime,
+    locale: Locale,
+}
+
 /// Maximum attempts to regenerate an entire row when a composite unique
 /// constraint collision is detected.
 const MAX_ROW_RETRIES: usize = 50;
@@ -179,7 +191,7 @@ fn generate_row(
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     schema: &DatabaseSchema,
-    base_time: chrono::NaiveDateTime,
+    settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
     let mut composite_constraints = Vec::new();
     if let Some(table) = schema.tables.get(&table_plan.table_name) {
@@ -209,7 +221,7 @@ fn generate_row(
             fk_pool,
             unique_tracker,
             schema,
-            base_time,
+            settings,
         )?;
 
         // Check all composite unique constraints against the candidate row.
@@ -277,8 +289,9 @@ fn generate_row_candidate(
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     schema: &DatabaseSchema,
-    base_time: chrono::NaiveDateTime,
+    settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
+    let RowSettings { base_time, locale } = settings;
     let mut row = IndexMap::new();
 
     // First pass: generate correlated groups
@@ -292,7 +305,7 @@ fn generate_row_candidate(
             &group_plan.group.to_string(),
         );
         let group_values = crate::generate::correlated::generate_correlated_group(
-            group_plan, row_index, rng, base_time,
+            group_plan, row_index, rng, base_time, locale,
         );
         for (col_name, value) in group_values {
             correlated_values.insert(col_name, value);
@@ -361,7 +374,7 @@ fn generate_row_candidate(
             }
             match &col_plan.strategy {
                 GenerationStrategy::Typed(kind) => {
-                    return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time))
+                    return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
                 }
                 GenerationStrategy::Pattern(pattern) => {
                     return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
@@ -381,7 +394,8 @@ fn generate_row_candidate(
                     })
             } else {
                 Ok(fit_length(
-                    generate_value(
+                    generate_localized(
+                        locale,
                         col_plan.semantic_type,
                         rng,
                         index,
@@ -461,7 +475,8 @@ fn generate_row_candidate(
                 let value = correlated_values
                     .shift_remove(&col_plan.column_name)
                     .unwrap_or_else(|| {
-                        generate_value(
+                        generate_localized(
+                            locale,
                             col_plan.semantic_type,
                             rng,
                             row_index,
@@ -820,6 +835,7 @@ mod tests {
             base_time: chrono::Utc::now().naive_utc(),
             generator_version: Default::default(),
             sequence_offset: 0,
+            locale: Default::default(),
         }
     }
 

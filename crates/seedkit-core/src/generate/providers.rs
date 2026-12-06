@@ -12,6 +12,7 @@ use rand::Rng;
 use uuid::Builder;
 
 use crate::classify::semantic::SemanticType;
+use crate::generate::locale::Locale;
 use crate::generate::value::Value;
 use crate::schema::types::ParsedCheck;
 
@@ -376,6 +377,22 @@ pub fn generate_value(
     };
 
     value
+}
+
+/// [`generate_value`] in a locale: names, places, companies, job titles, and
+/// phone numbers come from the locale's data; everything else, and every
+/// type in English, from the English generators.
+pub fn generate_localized(
+    locale: Locale,
+    semantic_type: SemanticType,
+    rng: &mut impl Rng,
+    row_index: usize,
+    check_constraints: &[ParsedCheck],
+    base_time: chrono::NaiveDateTime,
+) -> Value {
+    locale.sample(semantic_type, rng).unwrap_or_else(|| {
+        generate_value(semantic_type, rng, row_index, check_constraints, base_time)
+    })
 }
 
 /// Compute safe f64 bounds from CHECK constraints, clamping if they conflict.

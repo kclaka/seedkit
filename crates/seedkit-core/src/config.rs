@@ -95,6 +95,8 @@ pub struct GenerateConfig {
     pub include: Option<Vec<String>>,
     /// Tables to exclude.
     pub exclude: Option<Vec<String>>,
+    /// Locale for names, places, companies, and phone numbers (e.g. "de_DE").
+    pub locale: Option<crate::generate::locale::Locale>,
 }
 
 /// Per-table configuration override.

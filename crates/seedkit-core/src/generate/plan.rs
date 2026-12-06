@@ -36,6 +36,8 @@ pub struct GenerationPlan {
     ///
     /// Pass a nonzero offset to `insert_direct_with_offset` when inserting directly.
     pub sequence_offset: u64,
+    /// Locale for names, places, companies, and phone numbers.
+    pub locale: crate::generate::locale::Locale,
 }
 
 /// Generation plan for a single table.
@@ -451,6 +453,7 @@ impl GenerationPlan {
             base_time: base_time.unwrap_or_else(|| chrono::Utc::now().naive_utc()),
             generator_version: Default::default(),
             sequence_offset: 0,
+            locale: Default::default(),
         }
     }
 }

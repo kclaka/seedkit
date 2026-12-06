@@ -279,6 +279,7 @@ fn bench_value_list_strategy(c: &mut Criterion) {
         base_time: chrono::Utc::now().naive_utc(),
         generator_version: Default::default(),
         sequence_offset: 0,
+        locale: Default::default(),
     };
 
     group.throughput(Throughput::Elements(10_000));
@@ -333,6 +334,7 @@ fn bench_distribution_strategy(c: &mut Criterion) {
         base_time: chrono::Utc::now().naive_utc(),
         generator_version: Default::default(),
         sequence_offset: 0,
+        locale: Default::default(),
     };
 
     group.throughput(Throughput::Elements(10_000));
