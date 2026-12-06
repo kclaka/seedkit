@@ -40,6 +40,53 @@ pub async fn insert_direct_with_offset(
     sequence_offset: u64,
     progress_callback: Progress<'_>,
 ) -> Result<()> {
+    write_direct(
+        data,
+        schema,
+        db_url,
+        &[],
+        sequence_offset,
+        progress_callback,
+    )
+    .await
+}
+
+/// Delete every row of `tables` (given in insertion order) and insert `data`
+/// in one transaction, so a failure leaves the database unchanged.
+///
+/// PostgreSQL uses `TRUNCATE … RESTART IDENTITY` without `CASCADE`: it
+/// refuses when a table outside `tables` references them. MySQL and SQLite
+/// delete in reverse insertion order after clearing foreign keys that point
+/// forward or at their own table, which is how cycles are broken. SQLite also
+/// resets `AUTOINCREMENT` counters. MySQL keeps its counters, because
+/// `ALTER TABLE … AUTO_INCREMENT` would commit the transaction.
+pub async fn replace_direct(
+    data: &GeneratedData,
+    schema: &DatabaseSchema,
+    db_url: &str,
+    tables: &[String],
+    sequence_offset: u64,
+    progress_callback: Progress<'_>,
+) -> Result<()> {
+    write_direct(
+        data,
+        schema,
+        db_url,
+        tables,
+        sequence_offset,
+        progress_callback,
+    )
+    .await
+}
+
+async fn write_direct(
+    data: &GeneratedData,
+    schema: &DatabaseSchema,
+    db_url: &str,
+    clear: &[String],
+    sequence_offset: u64,
+    progress_callback: Progress<'_>,
+) -> Result<()> {
     sqlx::any::install_default_drivers();
     let mut conn = sqlx::AnyConnection::connect(db_url)
         .await
@@ -52,6 +99,23 @@ pub async fn insert_direct_with_offset(
         .begin()
         .await
         .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
+    for sql in clear_statements(schema, clear) {
+        sqlx::query(&sql)
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| SeedKitError::InsertFailed {
+                table: "(reset)".into(),
+                row_index: 0,
+                message: "Clearing tables failed".into(),
+                sql_preview: truncate_sql(&sql, 200),
+                source: e,
+            })?;
+    }
+    if schema.database_type == DatabaseType::SQLite && !clear.is_empty() {
+        reset_sqlite_counters(&mut tx, clear)
+            .await
+            .map_err(|e| insert_error("(reset)", 0, "DELETE FROM sqlite_sequence", e))?;
+    }
     let db_type = &schema.database_type;
     let total_rows = data.tables.values().map(Vec::len).sum();
     let mut rows_inserted = 0;
@@ -192,6 +256,73 @@ pub async fn insert_direct_with_offset(
     tx.commit()
         .await
         .map_err(|e| insert_error("(session)", rows_inserted, "COMMIT", e))?;
+    Ok(())
+}
+
+/// Statements that empty `tables` (in insertion order) inside a transaction.
+fn clear_statements(schema: &DatabaseSchema, tables: &[String]) -> Vec<String> {
+    if tables.is_empty() {
+        return Vec::new();
+    }
+    let quoted: Vec<String> = tables.iter().map(|t| schema.quoted_table(t)).collect();
+    if schema.database_type == DatabaseType::PostgreSQL {
+        return vec![format!(
+            "TRUNCATE TABLE {} RESTART IDENTITY",
+            quoted.join(", ")
+        )];
+    }
+    let position = |name: &str| tables.iter().position(|t| t == name);
+    let mut statements = Vec::new();
+    // A foreign key to the same table or to one inserted later is a cycle
+    // edge. Clear the nullable ones so the deletes below can proceed.
+    for (index, name) in tables.iter().enumerate() {
+        let Some(table) = schema.tables.get(name) else {
+            continue;
+        };
+        for fk in table.local_foreign_keys() {
+            let points_forward = position(&fk.referenced_table).is_some_and(|p| p >= index);
+            let nullable = fk
+                .source_columns
+                .iter()
+                .all(|c| table.columns.get(c).is_some_and(|col| col.nullable));
+            if points_forward && nullable {
+                let assignments: Vec<String> = fk
+                    .source_columns
+                    .iter()
+                    .map(|c| format!("{} = NULL", schema.database_type.quote_identifier(c)))
+                    .collect();
+                statements.push(format!(
+                    "UPDATE {} SET {}",
+                    quoted[index],
+                    assignments.join(", ")
+                ));
+            }
+        }
+    }
+    statements.extend(quoted.iter().rev().map(|t| format!("DELETE FROM {t}")));
+    statements
+}
+
+/// Restart SQLite `AUTOINCREMENT` counters for `tables`. The counter table
+/// exists only once some table uses `AUTOINCREMENT`, and SQLite rejects a
+/// statement that names a missing table, so check for it first.
+async fn reset_sqlite_counters(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    tables: &[String],
+) -> std::result::Result<(), sqlx::Error> {
+    let exists: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'sqlite_sequence'",
+    )
+    .fetch_one(&mut **tx)
+    .await?;
+    if exists > 0 {
+        for table in tables {
+            sqlx::query("DELETE FROM sqlite_sequence WHERE name = ?")
+                .bind(table)
+                .execute(&mut **tx)
+                .await?;
+        }
+    }
     Ok(())
 }
 

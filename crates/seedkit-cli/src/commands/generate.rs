@@ -34,6 +34,36 @@ pub(super) struct Prepared {
     scenario: Option<seedkit_core::generate::scenario::NamedScenario>,
 }
 
+impl Prepared {
+    pub(super) fn db_url(&self) -> &str {
+        &self.db_url
+    }
+
+    /// The schema as introspected, before `[[existing_parents]]` detached
+    /// any relationships.
+    pub(super) fn introspected(&self) -> &DatabaseSchema {
+        self.original_schema.as_ref().unwrap_or(&self.schema)
+    }
+
+    /// Write `seedkit.lock` so teammates can reproduce this run.
+    pub(super) fn write_lock(self) -> Result<()> {
+        let lock_schema = self.original_schema.unwrap_or(self.schema);
+        let mut lock_file = LockFile::new(
+            compute_schema_hash(&lock_schema),
+            self.plan.seed,
+            self.plan.base_time,
+            self.lock_config,
+            lock_schema,
+        );
+        lock_file.generator_version = self.plan.generator_version;
+        lock_file.existing_parents = self.parent_locks;
+        lock_file.scenario = self.scenario;
+        lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
+        eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
+        Ok(())
+    }
+}
+
 pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
@@ -440,15 +470,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             );
         }
     }
-    let Prepared {
-        plan,
-        schema,
-        db_url,
-        original_schema,
-        parent_locks,
-        lock_config,
-        scenario,
-    } = prepare(&args.options).await?;
+    let prepared = prepare(&args.options).await?;
+    let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
     // Phase 3: Generate data
     let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
@@ -463,8 +486,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     );
 
     let data = engine::execute_plan(
-        &plan,
-        &schema,
+        plan,
+        schema,
         Some(&|_table, current, _total| {
             pb3.set_position(current as u64);
         }),
@@ -494,8 +517,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
 
         output::direct::insert_direct_with_offset(
             &data,
-            &schema,
-            &db_url,
+            schema,
+            db_url,
             plan.sequence_offset,
             Some(&|current, _total| {
                 pb4.set_position(current as u64);
@@ -541,7 +564,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                     .with_context(|| format!("Failed to create output file: {}", path))?;
                 let mut writer = BufWriter::new(file);
 
-                write_output(&mut writer, args, &data, &schema)?;
+                write_output(&mut writer, args, &data, schema)?;
 
                 pb4.finish_with_message(format!("Writing to {}... ✓", path));
                 eprintln!(
@@ -557,7 +580,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 let stdout = std::io::stdout();
                 let mut writer = BufWriter::new(stdout.lock());
 
-                write_output(&mut writer, args, &data, &schema)?;
+                write_output(&mut writer, args, &data, schema)?;
 
                 pb4.finish_with_message("Writing to stdout... ✓");
             }
@@ -565,19 +588,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     }
 
     // Write lock file (always, so teammates can reproduce)
-    let lock_schema = original_schema.unwrap_or(schema);
-    let mut lock_file = LockFile::new(
-        compute_schema_hash(&lock_schema),
-        plan.seed,
-        plan.base_time,
-        lock_config,
-        lock_schema,
-    );
-    lock_file.generator_version = plan.generator_version;
-    lock_file.existing_parents = parent_locks;
-    lock_file.scenario = scenario;
-    lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
-    eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
+    prepared.write_lock()?;
 
     Ok(())
 }
