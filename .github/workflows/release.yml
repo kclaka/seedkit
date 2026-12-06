@@ -47,11 +47,11 @@ jobs:
 
       - name: Build (cross)
         if: matrix.use-cross
-        run: cross build --release --target ${{ matrix.target }} --package seedkit-cli
+        run: cross build --release --target ${{ matrix.target }} --package seedkit
 
       - name: Build (native)
         if: ${{ !matrix.use-cross }}
-        run: cargo build --release --target ${{ matrix.target }} --package seedkit-cli
+        run: cargo build --release --target ${{ matrix.target }} --package seedkit
 
       - name: Prepare artifact (unix)
         if: runner.os != 'Windows'
@@ -195,3 +195,49 @@ jobs:
         run: npm publish npm/seed-kit/ --access public --provenance
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+
+  publish-crates:
+    name: Publish to crates.io
+    needs: build
+    runs-on: ubuntu-latest
+    environment: crates-io
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      # Skip versions already on crates.io, so a re-run, or a release whose
+      # crates were published by hand, doesn't fail.
+      - name: Find unpublished crates
+        id: pending
+        run: |
+          version=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(.name == "seedkit") | .version')
+          pending=""
+          for crate in seedkit-core seedkit; do
+            status=$(curl -s -o /dev/null -w '%{http_code}' \
+              -A 'seedkit-release (https://github.com/kclaka/seedkit)' \
+              "https://crates.io/api/v1/crates/$crate/$version")
+            if [ "$status" = 200 ]; then
+              echo "$crate $version is already on crates.io"
+            else
+              pending="$pending $crate"
+            fi
+          done
+          echo "crates=${pending# }" >> "$GITHUB_OUTPUT"
+
+      # Trusted Publishing: crates.io exchanges this job's GitHub OIDC token
+      # for a short-lived publish token. No secret is stored.
+      - name: Authenticate with crates.io
+        if: steps.pending.outputs.crates != ''
+        id: auth
+        uses: rust-lang/crates-io-auth-action@v1
+
+      - name: Publish
+        if: steps.pending.outputs.crates != ''
+        run: |
+          for crate in ${{ steps.pending.outputs.crates }}; do
+            cargo publish --locked -p "$crate"
+          done
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}

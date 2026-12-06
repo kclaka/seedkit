@@ -6,6 +6,7 @@ rust-version.workspace = true
 authors.workspace = true
 license.workspace = true
 description = "Test utilities for SeedKit"
+publish = false
 
 [dependencies]
 seedkit-core = { path = "../seedkit-core" }

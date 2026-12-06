@@ -72,6 +72,14 @@ pip install seedkit
 pipx install seedkit
 ```
 
+### crates.io
+
+```bash
+cargo install seedkit
+```
+
+Builds from source with Rust 1.91 or later.
+
 ### npm
 
 ```bash
