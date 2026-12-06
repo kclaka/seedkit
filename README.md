@@ -162,6 +162,8 @@ With no output path, `generate` writes SQL to stdout. When importing a SQL file 
 
 SQL and PostgreSQL COPY exports run in a single transaction. If an import fails partway through, for example on a constraint the target database adds, the database keeps none of the generated rows.
 
+PostgreSQL array, interval, XML, range, and point columns get values in their own syntax. Arrays hold one to three elements of the column's element type, and a `tags TEXT[]` column holds tag-like words.
+
 SeedKit omits database-computed columns from generated rows, including SQL and PostgreSQL COPY exports. The database evaluates their expressions during insertion.
 
 Foreign keys can reference a primary key, a unique column, or an ordered set of columns. SeedKit draws all components of a composite reference from the same generated parent row.

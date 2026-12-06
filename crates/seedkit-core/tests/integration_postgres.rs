@@ -1057,3 +1057,79 @@ async fn flag_words_in_column_names_keep_their_column_types() {
         .unwrap();
     assert_eq!(count, 25);
 }
+
+/// Replay a COPY export the way psql does: COPY blocks through the copy
+/// protocol, every other statement as plain SQL.
+async fn import_copy(pool: &sqlx::PgPool, export: &str) {
+    let mut conn = pool.acquire().await.unwrap();
+    let mut lines = export.lines();
+    while let Some(line) = lines.next() {
+        if line.starts_with("COPY ") {
+            let mut data = String::new();
+            for row in lines.by_ref().take_while(|l| *l != "\\.") {
+                data.push_str(row);
+                data.push('\n');
+            }
+            let mut copy = conn.copy_in_raw(line.trim_end_matches(';')).await.unwrap();
+            copy.send(data.as_bytes()).await.unwrap();
+            copy.finish().await.unwrap();
+        } else if !line.is_empty() && !line.starts_with("--") {
+            sqlx::raw_sql(line).execute(&mut *conn).await.unwrap();
+        }
+    }
+}
+
+#[tokio::test]
+async fn array_interval_xml_range_and_point_columns_accept_generated_values() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let ddl = "CREATE TYPE mood AS ENUM ('calm', 'busy');
+        CREATE TABLE gadgets (
+            id SERIAL PRIMARY KEY,
+            tags TEXT[] NOT NULL,
+            scores INT[] NOT NULL,
+            moods mood[] NOT NULL,
+            warranty INTERVAL NOT NULL,
+            spec XML NOT NULL,
+            sizes INT4RANGE NOT NULL,
+            prices NUMRANGE,
+            booked TSTZRANGE NOT NULL,
+            season DATERANGE NOT NULL,
+            location POINT NOT NULL
+        );";
+    sqlx::raw_sql("DROP TYPE IF EXISTS mood CASCADE")
+        .execute(&pool)
+        .await
+        .unwrap();
+    setup_schema(&pool, ddl).await;
+    let (schema, data, _) = run_full_pipeline(&pool, 3, 25).await;
+    let tags = &data.tables["gadgets"][0]["tags"];
+    assert!(
+        matches!(tags, seedkit_core::generate::value::Value::Array(_)),
+        "{tags:?}"
+    );
+
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+
+    let mut sql = Vec::new();
+    output::sql::write_sql(&mut sql, &data, &schema).unwrap();
+    sqlx::raw_sql(std::str::from_utf8(&sql).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let mut copy = Vec::new();
+    output::sql::write_postgres_copy(&mut copy, &data, &schema).unwrap();
+    import_copy(&pool, std::str::from_utf8(&copy).unwrap()).await;
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM gadgets
+         WHERE cardinality(tags) > 0 AND NOT isempty(sizes) AND lower(booked) < upper(booked)",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(count, 75);
+}

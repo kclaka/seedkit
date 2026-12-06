@@ -359,6 +359,9 @@ fn generate_row_candidate(
                         ),
                     });
             }
+            if let GenerationStrategy::Typed(kind) = &col_plan.strategy {
+                return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time));
+            }
             if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
                 kind.sample(rng, &col_plan.check_constraints)
                     .ok_or_else(|| SeedKitError::Config {
@@ -459,9 +462,9 @@ fn generate_row_candidate(
                     });
                 fit_length(value, max_chars)
             }
-            GenerationStrategy::SemanticProvider | GenerationStrategy::NumericFallback(_) => {
-                provider_value(rng, row_index)?
-            }
+            GenerationStrategy::SemanticProvider
+            | GenerationStrategy::NumericFallback(_)
+            | GenerationStrategy::Typed(_) => provider_value(rng, row_index)?,
             GenerationStrategy::Custom { ref provider_path } => {
                 return Err(SeedKitError::Config {
                     message: format!(

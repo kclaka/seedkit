@@ -1,0 +1,329 @@
+//! # Values for Structured PostgreSQL Types
+//!
+//! Arrays, intervals, XML, ranges, and points each have their own literal
+//! syntax. A word from the semantic providers fails to parse ("malformed
+//! array literal"), so these columns get values built for their type.
+
+use std::borrow::Cow;
+
+use chrono::Duration;
+use fake::faker::lorem::en::Word;
+use fake::Fake;
+use indexmap::IndexMap;
+use rand::Rng;
+
+use crate::classify::semantic::SemanticType;
+use crate::generate::numeric::NumericFallback;
+use crate::generate::providers::generate_value;
+use crate::generate::value::Value;
+use crate::schema::types::{Column, DataType};
+
+/// A generator for a column whose type has structured literal syntax.
+#[derive(Debug, Clone)]
+pub enum TypedFallback {
+    /// One-dimensional array; each row gets one to three elements.
+    Array(Element),
+    Interval,
+    Xml,
+    Range(RangeKind),
+    Point,
+}
+
+/// What an array holds.
+#[derive(Debug, Clone)]
+pub enum Element {
+    /// Values from the column's semantic type (`tags` -> tags), or words.
+    Text,
+    Number(NumericFallback),
+    Boolean,
+    Date,
+    Timestamp,
+    Uuid,
+    Enum(Vec<String>),
+    /// An element type SeedKit cannot generate; the array stays empty.
+    Unsupported,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum RangeKind {
+    Integer,
+    Numeric,
+    Date,
+    Timestamp,
+}
+
+impl TypedFallback {
+    /// `enums` holds the database's enum types, for arrays of enum values.
+    pub fn for_column(column: &Column, enums: &IndexMap<String, Vec<String>>) -> Option<Self> {
+        match &column.data_type {
+            DataType::Array(inner) => Some(Self::Array(Element::for_type(inner, enums))),
+            DataType::Interval => Some(Self::Interval),
+            DataType::Xml => Some(Self::Xml),
+            DataType::Unknown(name) => match name.as_str() {
+                "int4range" | "int8range" => Some(Self::Range(RangeKind::Integer)),
+                "numrange" => Some(Self::Range(RangeKind::Numeric)),
+                "daterange" => Some(Self::Range(RangeKind::Date)),
+                "tsrange" | "tstzrange" => Some(Self::Range(RangeKind::Timestamp)),
+                "point" => Some(Self::Point),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    pub fn sample(
+        &self,
+        rng: &mut impl Rng,
+        semantic: SemanticType,
+        row_index: usize,
+        base_time: chrono::NaiveDateTime,
+    ) -> Value {
+        let text = |s: String| Value::String(Cow::Owned(s));
+        match self {
+            Self::Array(element) => {
+                if matches!(element, Element::Unsupported) {
+                    return Value::Array(Vec::new());
+                }
+                let len = rng.random_range(1..=3);
+                Value::Array(
+                    (0..len)
+                        .map(|_| element.sample(rng, semantic, row_index, base_time))
+                        .collect(),
+                )
+            }
+            Self::Interval => text(format!(
+                "{} days {:02}:{:02}:00",
+                rng.random_range(0..=365),
+                rng.random_range(0..24),
+                rng.random_range(0..60)
+            )),
+            Self::Xml => {
+                let word: String = Word().fake_with_rng(rng);
+                text(format!("<item>{}</item>", word.to_lowercase()))
+            }
+            Self::Range(RangeKind::Integer) => {
+                let low = rng.random_range(0..1000);
+                text(format!("[{low},{})", low + rng.random_range(1..=100)))
+            }
+            Self::Range(RangeKind::Numeric) => {
+                let low = rng.random_range(0..100_000);
+                let high = low + rng.random_range(1..=10_000);
+                let decimal = |cents: i64| format!("{}.{:02}", cents / 100, cents % 100);
+                text(format!("[{},{})", decimal(low), decimal(high)))
+            }
+            Self::Range(RangeKind::Date) => {
+                let start = base_time.date() - Duration::days(rng.random_range(0..365));
+                let end = start + Duration::days(rng.random_range(1..=30));
+                text(format!("[{start},{end})"))
+            }
+            Self::Range(RangeKind::Timestamp) => {
+                let start = base_time - Duration::seconds(rng.random_range(0..31_536_000));
+                let end = start + Duration::minutes(rng.random_range(1..=4_320));
+                let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%d %H:%M:%S").to_string();
+                text(format!("[\"{}\",\"{}\")", stamp(start), stamp(end)))
+            }
+            Self::Point => text(format!(
+                "({:.4},{:.4})",
+                rng.random_range(-180.0..180.0),
+                rng.random_range(-90.0..90.0)
+            )),
+        }
+    }
+}
+
+impl Element {
+    fn for_type(data_type: &DataType, enums: &IndexMap<String, Vec<String>>) -> Self {
+        use DataType::*;
+        match data_type {
+            Char | VarChar | Text => Self::Text,
+            SmallInt | Integer | BigInt | Float | Double | Numeric | Money => {
+                let column =
+                    Column::new("element".into(), data_type.clone(), data_type.to_string());
+                NumericFallback::for_column(&column).map_or(Self::Unsupported, Self::Number)
+            }
+            Boolean => Self::Boolean,
+            Date => Self::Date,
+            Timestamp | TimestampTz => Self::Timestamp,
+            Uuid => Self::Uuid,
+            Enum(name) | Unknown(name) => enums
+                .get(name)
+                .filter(|labels| !labels.is_empty())
+                .cloned()
+                .map_or(Self::Unsupported, Self::Enum),
+            _ => Self::Unsupported,
+        }
+    }
+
+    fn sample(
+        &self,
+        rng: &mut impl Rng,
+        semantic: SemanticType,
+        row_index: usize,
+        base_time: chrono::NaiveDateTime,
+    ) -> Value {
+        match self {
+            Self::Text if semantic != SemanticType::Unknown => {
+                match generate_value(semantic, rng, row_index, &[], base_time) {
+                    text @ Value::String(_) => text,
+                    other => Value::String(Cow::Owned(other.to_string())),
+                }
+            }
+            Self::Text => Value::String(Cow::Owned(Word().fake_with_rng(rng))),
+            Self::Number(fallback) => fallback.sample(rng, &[]).unwrap_or(Value::Int(0)),
+            Self::Boolean => Value::Bool(rng.random_bool(0.5)),
+            Self::Date => generate_value(SemanticType::DateOnly, rng, row_index, &[], base_time),
+            Self::Timestamp => {
+                generate_value(SemanticType::Timestamp, rng, row_index, &[], base_time)
+            }
+            Self::Uuid => generate_value(SemanticType::Uuid, rng, row_index, &[], base_time),
+            Self::Enum(labels) => Value::String(Cow::Owned(
+                labels[rng.random_range(0..labels.len())].clone(),
+            )),
+            Self::Unsupported => Value::Null,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classify::semantic::SemanticType;
+    use crate::schema::types::{Column, DataType};
+    use rand::{rngs::StdRng, SeedableRng};
+
+    fn column(data_type: DataType, raw: &str) -> Column {
+        Column::new("c".into(), data_type, raw.into())
+    }
+
+    fn base_time() -> chrono::NaiveDateTime {
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0)
+            .unwrap()
+    }
+
+    fn samples(kind: &TypedFallback, semantic: SemanticType) -> Vec<Value> {
+        let mut rng = StdRng::seed_from_u64(9);
+        (0..50)
+            .map(|i| kind.sample(&mut rng, semantic, i, base_time()))
+            .collect()
+    }
+
+    fn text(value: &Value) -> &str {
+        value.as_string().expect("a text value")
+    }
+
+    #[test]
+    fn text_arrays_use_the_column_semantic_type_for_elements() {
+        let col = column(DataType::Array(Box::new(DataType::Text)), "ARRAY");
+        let kind = TypedFallback::for_column(&col, &Default::default()).unwrap();
+        for value in samples(&kind, SemanticType::Tag) {
+            let Value::Array(items) = value else {
+                panic!("{value:?}")
+            };
+            assert!((1..=3).contains(&items.len()));
+            assert!(items.iter().all(|i| matches!(i, Value::String(_))));
+        }
+    }
+
+    #[test]
+    fn integer_and_enum_arrays_hold_values_of_the_element_type() {
+        let ints = column(DataType::Array(Box::new(DataType::Integer)), "ARRAY");
+        let kind = TypedFallback::for_column(&ints, &Default::default()).unwrap();
+        for value in samples(&kind, SemanticType::Unknown) {
+            let Value::Array(items) = value else {
+                panic!("{value:?}")
+            };
+            assert!(items
+                .iter()
+                .all(|i| matches!(i, Value::Int(n) if i32::try_from(*n).is_ok())));
+        }
+
+        let moods = column(
+            DataType::Array(Box::new(DataType::from_raw("mood"))),
+            "ARRAY",
+        );
+        let enums = [(
+            "mood".to_string(),
+            vec!["calm".to_string(), "busy".to_string()],
+        )]
+        .into_iter()
+        .collect();
+        let kind = TypedFallback::for_column(&moods, &enums).unwrap();
+        for value in samples(&kind, SemanticType::Unknown) {
+            let Value::Array(items) = value else {
+                panic!("{value:?}")
+            };
+            assert!(items
+                .iter()
+                .all(|i| matches!(i.as_string(), Some("calm" | "busy"))));
+        }
+    }
+
+    #[test]
+    fn scalar_types_get_literals_their_type_parses() {
+        let cases = [
+            (
+                column(DataType::Interval, "interval"),
+                r"^\d+ days \d{2}:\d{2}:00$",
+            ),
+            (column(DataType::Xml, "xml"), r"^<item>[a-z]+</item>$"),
+            (
+                column(DataType::from_raw("int4range"), "int4range"),
+                r"^\[\d+,\d+\)$",
+            ),
+            (
+                column(DataType::from_raw("numrange"), "numrange"),
+                r"^\[\d+\.\d{2},\d+\.\d{2}\)$",
+            ),
+            (
+                column(DataType::from_raw("daterange"), "daterange"),
+                r"^\[\d{4}-\d{2}-\d{2},\d{4}-\d{2}-\d{2}\)$",
+            ),
+            (
+                column(DataType::from_raw("tstzrange"), "tstzrange"),
+                r#"^\["\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}","\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}"\)$"#,
+            ),
+            (
+                column(DataType::from_raw("point"), "point"),
+                r"^\(-?\d+\.\d+,-?\d+\.\d+\)$",
+            ),
+        ];
+        for (col, pattern) in cases {
+            let kind = TypedFallback::for_column(&col, &Default::default())
+                .unwrap_or_else(|| panic!("{} should be typed", col.raw_type));
+            let re = regex::Regex::new(pattern).unwrap();
+            for value in samples(&kind, SemanticType::Unknown) {
+                assert!(re.is_match(text(&value)), "{}: {value:?}", col.raw_type);
+            }
+        }
+    }
+
+    #[test]
+    fn ranges_are_never_empty() {
+        let col = column(DataType::from_raw("int4range"), "int4range");
+        let kind = TypedFallback::for_column(&col, &Default::default()).unwrap();
+        for value in samples(&kind, SemanticType::Unknown) {
+            let bounds: Vec<i64> = text(&value)
+                .trim_matches(|c| c == '[' || c == ')')
+                .split(',')
+                .map(|n| n.parse().unwrap())
+                .collect();
+            assert!(bounds[0] < bounds[1], "{value:?}");
+        }
+    }
+
+    #[test]
+    fn ordinary_types_are_left_to_the_semantic_providers() {
+        for data_type in [
+            DataType::Text,
+            DataType::Integer,
+            DataType::Timestamp,
+            DataType::Jsonb,
+        ] {
+            assert!(
+                TypedFallback::for_column(&column(data_type, "x"), &Default::default()).is_none()
+            );
+        }
+    }
+}
