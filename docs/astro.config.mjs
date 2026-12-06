@@ -2,12 +2,15 @@
 import { defineConfig } from 'astro/config';
 import starlight from '@astrojs/starlight';
 import { rehypeBaseLinks } from './src/plugins/rehype-base-links.mjs';
+import { author } from './src/author.mjs';
 
 // GitHub Pages serves the site at https://kclaka.github.io/seedkit/ until a
 // custom domain is set up. The deploy workflow sets both variables; with a
 // custom domain, set DOCS_SITE to it and DOCS_BASE to "/".
 const site = process.env.DOCS_SITE ?? 'https://kclaka.github.io';
 const base = process.env.DOCS_BASE ?? '/';
+// The social preview card, as an absolute URL.
+const ogImage = new URL(`${base.replace(/\/$/, '')}/og.png`, site).href;
 
 export default defineConfig({
 	site,
@@ -23,7 +26,26 @@ export default defineConfig({
 				'Generate realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.',
 			logo: { src: './src/assets/logo.svg' },
 			favicon: '/favicon.svg',
-			social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/kclaka/seedkit' }],
+			social: [
+				{ icon: 'github', label: 'GitHub', href: 'https://github.com/kclaka/seedkit' },
+				{ icon: 'heart', label: 'Sponsor SeedKit', href: author.sponsors },
+			],
+			head: [
+				{ tag: 'meta', attrs: { name: 'author', content: author.name } },
+				// Ties the site to the developer's GitHub profile.
+				{ tag: 'link', attrs: { rel: 'me', href: author.github } },
+				{ tag: 'meta', attrs: { property: 'og:image', content: ogImage } },
+				{ tag: 'meta', attrs: { property: 'og:image:width', content: '1200' } },
+				{ tag: 'meta', attrs: { property: 'og:image:height', content: '630' } },
+				{
+					tag: 'meta',
+					attrs: {
+						property: 'og:image:alt',
+						content: `SeedKit: seed data that passes every constraint. Developed by ${author.name}.`,
+					},
+				},
+				{ tag: 'meta', attrs: { name: 'twitter:image', content: ogImage } },
+			],
 			editLink: { baseUrl: 'https://github.com/kclaka/seedkit/edit/main/docs/' },
 			lastUpdated: true,
 			customCss: [
@@ -34,6 +56,7 @@ export default defineConfig({
 			],
 			components: {
 				Hero: './src/components/Hero.astro',
+				Footer: './src/components/Footer.astro',
 			},
 			sidebar: [
 				{

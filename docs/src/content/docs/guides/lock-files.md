@@ -30,7 +30,7 @@ seedkit generate --from-lock --output seed.sql    # identical seed.sql
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
-  "seedkit_version": "2.1.0",
+  "seedkit_version": "2.1.1",
   "config": {
     "default_row_count": 100,
     "table_row_overrides": {},
