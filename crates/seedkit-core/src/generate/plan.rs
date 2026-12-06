@@ -87,6 +87,8 @@ pub enum GenerationStrategy {
     SemanticProvider,
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
+    /// Build a value in the syntax of an array, interval, XML, range, or point column.
+    Typed(crate::generate::typed::TypedFallback),
     /// Pick from a fixed list of enum values.
     EnumValue { values: Vec<String> },
     /// Generate as part of a correlation group — handled by the group.
@@ -344,6 +346,19 @@ impl GenerationPlan {
                         .unwrap_or(strategy)
                 } else {
                     strategy
+                };
+
+                // Structured types need values in their own syntax, whatever the
+                // column name suggests. Arrays still use the semantic type for
+                // their elements.
+                let strategy = match strategy {
+                    generated @ (GenerationStrategy::SemanticProvider
+                    | GenerationStrategy::Correlated { .. }
+                    | GenerationStrategy::NumericFallback(_)) => {
+                        crate::generate::typed::TypedFallback::for_column(column, &schema.enums)
+                            .map_or(generated, GenerationStrategy::Typed)
+                    }
+                    other => other,
                 };
 
                 // Collect applicable check constraints

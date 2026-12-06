@@ -24,6 +24,8 @@ pub enum Value {
     Uuid(Uuid),
     Json(serde_json::Value),
     Bytes(Vec<u8>),
+    /// One-dimensional PostgreSQL array.
+    Array(Vec<Value>),
 }
 
 impl Value {
@@ -78,6 +80,7 @@ impl Value {
             Value::Time(t) => format!("'{}'", t.format("%H:%M:%S")),
             Value::Uuid(u) => format!("'{}'", u),
             Value::Json(j) => format!("'{}'", j.to_string().replace('\'', "''")),
+            Value::Array(items) => format!("'{}'", pg_array_text(items).replace('\'', "''")),
             Value::Bytes(b) => match db_type {
                 crate::schema::types::DatabaseType::PostgreSQL => {
                     format!("'\\x{}'", hex_encode(b))
@@ -103,6 +106,7 @@ impl Value {
             Value::Uuid(u) => u.to_string(),
             Value::Json(j) => j.to_string(),
             Value::Bytes(b) => hex_encode(b),
+            Value::Array(items) => pg_array_text(items),
         }
     }
 
@@ -120,6 +124,7 @@ impl Value {
             Value::Uuid(u) => u.to_string(),
             Value::Json(j) => j.to_string(),
             Value::Bytes(b) => hex_encode(b),
+            Value::Array(items) => pg_array_text(items),
         }
     }
 
@@ -156,10 +161,70 @@ impl std::fmt::Display for Value {
             Value::Uuid(u) => write!(f, "{}", u),
             Value::Json(j) => write!(f, "{}", j),
             Value::Bytes(b) => write!(f, "{}", hex_encode(b)),
+            Value::Array(items) => write!(f, "{}", pg_array_text(items)),
         }
     }
 }
 
+/// PostgreSQL array text, e.g. `{"a","b c",NULL,7}`. Every non-numeric
+/// element is quoted, so commas, braces, and spaces stay inside it.
+pub(crate) fn pg_array_text(items: &[Value]) -> String {
+    let elements: Vec<String> = items
+        .iter()
+        .map(|item| match item {
+            Value::Null => "NULL".to_owned(),
+            Value::Int(_) | Value::Float(_) | Value::Bool(_) => item.to_csv_string(),
+            other => format!(
+                "\"{}\"",
+                other
+                    .to_csv_string()
+                    .replace('\\', "\\\\")
+                    .replace('"', "\\\"")
+            ),
+        })
+        .collect();
+    format!("{{{}}}", elements.join(","))
+}
+
 fn hex_encode(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{:02x}", b)).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::types::DatabaseType;
+
+    fn mixed() -> Value {
+        Value::Array(vec![
+            Value::String("a".into()),
+            Value::String("b c".into()),
+            Value::String("say \"hi\" \\ it's".into()),
+            Value::Null,
+            Value::Int(7),
+        ])
+    }
+
+    #[test]
+    fn arrays_render_as_postgres_array_literals() {
+        assert_eq!(
+            mixed().to_sql_literal(&DatabaseType::PostgreSQL),
+            r#"'{"a","b c","say \"hi\" \\ it''s",NULL,7}'"#
+        );
+        assert_eq!(
+            Value::Array(vec![]).to_sql_literal(&DatabaseType::PostgreSQL),
+            "'{}'"
+        );
+        assert_eq!(
+            mixed().to_csv_string(),
+            r#"{"a","b c","say \"hi\" \\ it's",NULL,7}"#
+        );
+    }
+
+    #[test]
+    fn array_unique_keys_keep_element_boundaries() {
+        let split = Value::Array(vec![Value::String("a,b".into())]);
+        let pair = Value::Array(vec![Value::String("a".into()), Value::String("b".into())]);
+        assert_ne!(split.to_unique_key(), pair.to_unique_key());
+    }
 }

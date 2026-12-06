@@ -115,6 +115,7 @@ fn value_to_json(value: &Value) -> serde_json::Value {
         Value::Time(t) => serde_json::Value::String(t.format("%H:%M:%S").to_string()),
         Value::Uuid(u) => serde_json::Value::String(u.to_string()),
         Value::Json(j) => j.clone(),
+        Value::Array(items) => serde_json::Value::Array(items.iter().map(value_to_json).collect()),
         Value::Bytes(b) => {
             serde_json::Value::String(base64::engine::general_purpose::STANDARD.encode(b))
         }

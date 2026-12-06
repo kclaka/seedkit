@@ -249,6 +249,9 @@ fn value_to_copy_format(value: &Value) -> String {
         Value::Time(t) => t.format("%H:%M:%S").to_string(),
         Value::Uuid(u) => u.to_string(),
         Value::Json(j) => j.to_string().replace('\\', "\\\\").replace('\t', "\\t"),
+        Value::Array(items) => value_to_copy_format(&Value::String(
+            crate::generate::value::pg_array_text(items).into(),
+        )),
         Value::Bytes(b) => format!(
             "\\\\x{}",
             b.iter()
