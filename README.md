@@ -5,7 +5,7 @@
   </p>
   <p align="center">
     <a href="https://github.com/kclaka/seedkit/actions/workflows/ci.yml"><img src="https://github.com/kclaka/seedkit/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"></a>
-    <img src="https://img.shields.io/badge/version-2.1.0-blue" alt="Version">
+    <img src="https://img.shields.io/badge/version-2.1.1-blue" alt="Version">
     <img src="https://img.shields.io/badge/rust-1.91%2B-orange?logo=rust" alt="Rust">
     <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License: MIT"></a>
     <img src="https://img.shields.io/badge/databases-PostgreSQL%20%7C%20MySQL%20%7C%20SQLite-blueviolet" alt="Databases">
@@ -107,7 +107,7 @@ cargo install --path crates/seedkit-cli
 
 ```bash
 seedkit --version
-# seedkit 2.1.0
+# seedkit 2.1.1
 ```
 
 ### Generate From a Schema File

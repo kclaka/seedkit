@@ -1,6 +1,6 @@
 {
   "name": "@seed-kit/cli-darwin-x64",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "seedkit pre-built binary for macOS Intel",
   "license": "MIT",
   "repository": {
