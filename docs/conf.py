@@ -2,6 +2,7 @@
 
 import json
 import os
+import shutil
 import tomllib
 from pathlib import Path
 
@@ -14,15 +15,15 @@ project = "SeedKit"
 author = "Kenny Igbechi"
 copyright = "2026 Kenny Igbechi"
 
-# Where the built site is served. GitHub Pages until there's a custom domain;
-# the docs workflow sets DOCS_SITE_URL.
-site_url = os.environ.get("DOCS_SITE_URL", "https://kclaka.github.io/seedkit/")
+# Where the built site is served: Cloudflare Workers, at seedkit.org.
+site_url = os.environ.get("DOCS_SITE_URL", "https://seedkit.org/")
 html_baseurl = site_url
 
 extensions = [
     "myst_parser",
     "sphinx_copybutton",
     "sphinxext.opengraph",
+    "notfound.extension",
 ]
 
 source_suffix = {".md": "markdown"}
@@ -45,6 +46,8 @@ html_css_files = ["custom.css"]
 html_favicon = "_static/logo.svg"
 html_title = f"SeedKit {release} documentation"
 html_show_sourcelink = False
+# Don't publish copies of the Markdown sources next to the pages.
+html_copy_source = False
 html_show_sphinx = False
 
 html_theme_options = {
@@ -103,6 +106,9 @@ html_context = {
     "structured_data": json.dumps(_structured_data),
 }
 
+# The 404 page is served for any missing path, so its links are absolute.
+notfound_urls_prefix = "/"
+
 # -- Open Graph ---------------------------------------------------------------
 
 ogp_site_url = site_url
@@ -113,3 +119,23 @@ ogp_custom_meta_tags = [
     '<meta name="twitter:card" content="summary_large_image">',
     f'<meta name="twitter:image" content="{ogp_image}">',
 ]
+
+
+# -- Cloudflare Workers -------------------------------------------------------
+# The site is served as static assets (wrangler.jsonc). Cloudflare serves
+# 404.html for missing paths, but the dirhtml builder writes 404/index.html,
+# so copy it. .assetsignore keeps Sphinx's build files out of the upload.
+
+
+def _prepare_for_cloudflare(app, exception):
+    if exception is not None or app.builder.name != "dirhtml":
+        return
+    out = Path(app.outdir)
+    page = out / "404" / "index.html"
+    if page.exists():
+        shutil.copyfile(page, out / "404.html")
+    (out / ".assetsignore").write_text(".buildinfo\n.doctrees\n_sources\n")
+
+
+def setup(app):
+    app.connect("build-finished", _prepare_for_cloudflare)

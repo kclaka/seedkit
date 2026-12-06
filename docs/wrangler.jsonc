@@ -1,0 +1,14 @@
+// The docs site, served by Cloudflare Workers as static assets (no Worker
+// code). Build first: sphinx-build -b dirhtml docs docs/_build/html
+{
+  "name": "seedkit-docs",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "directory": "./_build/html",
+    // /guides/locales/ serves guides/locales/index.html; /guides/locales
+    // redirects to the trailing-slash URL.
+    "html_handling": "auto-trailing-slash",
+    // Missing paths get the nearest 404.html with a 404 status.
+    "not_found_handling": "404-page"
+  }
+}

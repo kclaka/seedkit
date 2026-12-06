@@ -3,3 +3,4 @@ sphinx==9.2.0
 myst-parser==5.2.0
 sphinx-copybutton==0.5.2
 sphinxext-opengraph==0.13.0
+sphinx-notfound-page==1.1.0

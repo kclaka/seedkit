@@ -5,7 +5,7 @@ The documentation site, built with [Sphinx](https://www.sphinx-doc.org/) and the
 ```sh
 python3 -m venv .venv
 .venv/bin/pip install -r docs/requirements.txt
-.venv/bin/sphinx-build -W -b dirhtml docs docs/_build/html
+.venv/bin/sphinx-build -W -b dirhtml -d docs/_build/doctrees docs docs/_build/html
 python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 ```
 
@@ -19,10 +19,23 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 
 ## Deploying
 
-`.github/workflows/docs.yml` builds the site on pull requests that touch `docs/` and deploys it to GitHub Pages from `main`. Enable it once under **Settings → Pages → Source: GitHub Actions**.
+The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/locales/` serve that page's `index.html`, `/guides/locales` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.
 
-The site is served at `https://kclaka.github.io/seedkit/` until a custom domain is set up. Sphinx writes relative links, so the same build works at any path. To move to a domain:
+`.github/workflows/docs.yml` builds the site on pull requests that touch `docs/`, and on `main` also deploys it with Wrangler. It needs two repository secrets:
 
-1. Add a `CNAME` file containing the domain to `docs/_static/` and list it in `html_extra_path` in `conf.py`.
-2. In the workflow, set `DOCS_SITE_URL` to `https://<domain>/`.
-3. Point the domain's DNS at GitHub Pages and set it under **Settings → Pages**.
+- `CLOUDFLARE_API_TOKEN`: an API token created from the **Edit Cloudflare Workers** template
+- `CLOUDFLARE_ACCOUNT_ID`: shown on the Workers & Pages overview in the Cloudflare dashboard
+
+To try the Worker locally after a build:
+
+```sh
+cd docs && npx wrangler@4.166.0 dev
+```
+
+### The seedkit.org domain
+
+1. Add `seedkit.org` to your Cloudflare account and point the registrar's nameservers at Cloudflare.
+2. In **Workers & Pages → seedkit-docs → Settings → Domains & Routes**, add `seedkit.org` as a custom domain. Cloudflare creates the DNS record and certificate.
+3. Optionally add `www.seedkit.org` the same way, with a redirect rule to `https://seedkit.org`.
+
+The site URL used in link previews and metadata is `https://seedkit.org/` (`site_url` in `conf.py`).
