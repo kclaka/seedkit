@@ -174,6 +174,21 @@ SeedKit omits database-computed columns from generated rows, including SQL and P
 
 Foreign keys can reference a primary key, a unique column, or an ordered set of columns. SeedKit draws all components of a composite reference from the same generated parent row.
 
+### `seedkit reset`
+
+Empty the tables SeedKit generates and reseed them, all in one transaction. Use it in a development loop to return a database to a known state. It accepts the same options as `generate`, including `--include`, `--exclude`, `--scenario`, and `--from-lock`.
+
+```bash
+seedkit reset --db postgres://localhost/myapp --rows 50        # asks before deleting
+seedkit reset --rows 50 --exclude audit_logs --yes             # no prompt, for scripts and CI
+seedkit reset --from-lock --yes                                # restore the dataset in seedkit.lock
+```
+
+- Reset lists the tables and asks before deleting anything. Without a terminal, it requires `--yes`.
+- It stops before touching anything when a table outside the reset references a table inside it. Deleting those rows would fail, or cascade into the other table.
+- PostgreSQL restarts identity columns, so IDs begin at 1, and SQLite resets `AUTOINCREMENT` counters. MySQL keeps its counters, because resetting them would end the transaction early.
+- If any step fails, the transaction rolls back and the database keeps its previous rows.
+
 ### `seedkit sample`
 
 SeedKit samples numeric aggregates, row-count ratios and database enum frequencies. To record literal labels from a text column, select it with `--allow-text table.column`. SeedKit skips known PII columns before querying labels.
@@ -233,7 +248,7 @@ seedkit graph --db postgres://localhost/myapp --format mermaid > schema.mmd
 seedkit graph --db postgres://localhost/myapp --format dot | dot -Tpng > schema.png
 ```
 
-All six PostgreSQL commands accept `--schema`. Set `schema = "tenant_a"` under `[database]` in `seedkit.toml` to use it by default. The flag takes precedence over the config file. The default schema is `public`.
+All seven PostgreSQL commands accept `--schema`. Set `schema = "tenant_a"` under `[database]` in `seedkit.toml` to use it by default. The flag takes precedence over the config file. The default schema is `public`.
 
 ### Named relational scenarios
 

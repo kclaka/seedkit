@@ -1134,3 +1134,59 @@ async fn array_interval_xml_range_and_point_columns_accept_generated_values() {
     .unwrap();
     assert_eq!(count, 75);
 }
+
+#[tokio::test]
+async fn replace_direct_restarts_identities_and_refuses_outside_references() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE teams (id SERIAL PRIMARY KEY, name TEXT NOT NULL);
+         CREATE TABLE players (id SERIAL PRIMARY KEY, team_id INT NOT NULL REFERENCES teams(id), name TEXT NOT NULL);
+         INSERT INTO teams (name) VALUES ('old'), ('old');
+         INSERT INTO players (team_id, name) VALUES (1, 'old');",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 2, 5).await;
+    let tables: Vec<String> = data.tables.keys().cloned().collect();
+    output::direct::replace_direct(&data, &schema, &url, &tables, 0, None)
+        .await
+        .unwrap();
+    let scalar = |sql: &'static str| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i64>(sql)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    assert_eq!(scalar("SELECT COUNT(*) FROM teams").await, 5);
+    assert_eq!(scalar("SELECT COUNT(*) FROM players").await, 5);
+    assert_eq!(
+        scalar("SELECT COUNT(*) FROM teams WHERE name = 'old'").await,
+        0
+    );
+    assert_eq!(
+        scalar("SELECT MIN(id)::bigint FROM teams").await,
+        1,
+        "identity restarted"
+    );
+
+    // TRUNCATE without CASCADE refuses when a table outside the reset
+    // references these rows, and the transaction leaves everything as it was.
+    sqlx::raw_sql(
+        "CREATE TABLE fans (id SERIAL PRIMARY KEY, team_id INT REFERENCES teams(id));
+         INSERT INTO fans (team_id) VALUES (1);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let err = output::direct::replace_direct(&data, &schema, &url, &tables, 0, None)
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("cannot truncate a table referenced"), "{err}");
+    assert_eq!(scalar("SELECT COUNT(*) FROM teams").await, 5);
+    assert_eq!(scalar("SELECT COUNT(*) FROM fans").await, 1);
+}

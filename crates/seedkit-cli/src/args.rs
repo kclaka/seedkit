@@ -35,6 +35,9 @@ pub enum Command {
 
     /// Sample production distributions for realistic data generation
     Sample(SampleArgs),
+
+    /// Delete the rows of the generated tables and reseed them in one transaction
+    Reset(ResetArgs),
 }
 
 #[derive(Parser, Debug)]
@@ -119,6 +122,16 @@ pub struct GenerationOptions {
     /// Locale for names, places, companies, and phone numbers (e.g. de_DE, ja_JP)
     #[arg(long, value_name = "LOCALE", conflicts_with = "from_lock")]
     pub locale: Option<seedkit_core::generate::locale::Locale>,
+}
+
+#[derive(Parser, Debug)]
+pub struct ResetArgs {
+    #[command(flatten)]
+    pub options: GenerationOptions,
+
+    /// Skip the confirmation prompt
+    #[arg(long, short = 'y')]
+    pub yes: bool,
 }
 
 #[derive(Parser, Debug)]

@@ -539,3 +539,35 @@ async fn test_mysql_generate_500_rows() {
 
     pool.close().await;
 }
+
+#[tokio::test]
+async fn replace_direct_clears_self_referencing_tables() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE staff (
+             id INT AUTO_INCREMENT PRIMARY KEY,
+             name VARCHAR(50) NOT NULL,
+             manager_id INT NULL,
+             FOREIGN KEY (manager_id) REFERENCES staff(id)
+         );
+         INSERT INTO staff (id, name) VALUES (1, 'old boss');
+         INSERT INTO staff (id, name, manager_id) VALUES (2, 'old report', 1);",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, &extract_db_name(&url), 4, 6).await;
+    let tables: Vec<String> = data.tables.keys().cloned().collect();
+    output::direct::replace_direct(&data, &schema, &url, &tables, 0, None)
+        .await
+        .unwrap();
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM staff")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let old: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM staff WHERE name LIKE 'old %'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!((total, old), (6, 0));
+}
