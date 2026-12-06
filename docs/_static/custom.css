@@ -1,0 +1,89 @@
+/* Small adjustments to Alabaster. */
+
+/* Tables: readable cells, and wide ones scroll inside their own box
+   instead of widening the page on phones. */
+div.body table.docutils {
+    display: block;
+    max-width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+}
+
+div.body table.docutils td,
+div.body table.docutils th {
+    padding: 0.35em 0.6em;
+    vertical-align: top;
+}
+
+/* Code captions (file names above code blocks). */
+div.code-block-caption {
+    font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace;
+    font-size: 0.85em;
+    padding: 0.4em 0 0.2em;
+}
+
+/* Wide code scrolls instead of overflowing the page. */
+div.highlight pre {
+    overflow-x: auto;
+}
+
+/* Sidebar logo: a small mark above the project name. */
+div.sphinxsidebar p.logo img.logo {
+    width: 64px;
+    height: auto;
+}
+
+/* The home page's toctree captions read as section headings. */
+div.body div.toctree-wrapper p.caption {
+    font-family: Georgia, serif;
+    font-size: 1.5em;
+    font-weight: normal;
+    color: #3E4349;
+    margin: 1.4em 0 0.4em;
+}
+
+/* Narrow screens (Alabaster switches at its 1080px page width): show the
+   page first, the sidebar after it, and keep the footer credit visible. */
+@media screen and (max-width: 1080px) {
+    div.document {
+        display: flex;
+        flex-direction: column;
+    }
+
+    div.documentwrapper {
+        order: 1;
+    }
+
+    div.sphinxsidebar {
+        order: 2;
+        margin: 30px -30px 0;
+    }
+
+    div.footer {
+        display: block;
+        width: auto;
+        margin: 0 -30px;
+        padding: 20px 30px;
+        background: #333;
+        color: #ccc;
+    }
+
+    div.footer a {
+        color: #fff;
+    }
+}
+
+/* Long inline code (in headings such as [columns."<table>.<column>"]) may
+   wrap rather than widen the page. */
+div.body h1 code,
+div.body h2 code,
+div.body h3 code,
+div.body p code {
+    overflow-wrap: anywhere;
+}
+
+div.body h1 span.pre,
+div.body h2 span.pre,
+div.body h3 span.pre {
+    white-space: normal;
+}

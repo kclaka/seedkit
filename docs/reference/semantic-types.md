@@ -1,0 +1,185 @@
+---
+myst:
+  html_meta:
+    description: "The 85 kinds of data SeedKit recognizes, the column names that select each one, and example values."
+---
+
+# Semantic types
+
+A semantic type is SeedKit's name for the kind of data a column holds. SeedKit picks one from the column's name, then its type, and generates values to match. To choose one yourself, set `semantic` in [`seedkit.toml`](/guides/column-generators.md#semantic-types):
+
+```toml
+[columns."accounts.employer"]
+semantic = "CompanyName"
+```
+
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Columns that end in `_id` and match nothing else become ExternalId. Columns no rule matches are Unknown and get a short lorem string, or a value suited to the column's type.
+
+The examples below are real SeedKit output.
+
+## Identity
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `FirstName` | `first_name`, `given_name`, `fname` | Chaya |
+| `LastName` | `last_name`, `family_name`, `surname`, `lname` | Gislason |
+| `FullName` | `full_name`, `display_name`, `real_name`, or `name` in a people table | Chaya Gislason |
+| `Username` | `username`, `login`, `handle`, `screen_name`, `nickname` | chaya.gislason0 |
+| `DisplayName` | | Nicklaus Rutherford |
+
+## Contact
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Email` | `email`, `mail`, `email_address` | chaya.gislason@example.com |
+| `Phone` | `phone`, `phone_number`, `telephone`, `mobile`, `cell`, `fax` | 585.629.9953 x7128 |
+| `PhoneCountryCode` | `phone_country_code`, `dial_code`, `calling_code` | +49 |
+
+## Address
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `StreetAddress` | `street`, `street_address`, `address`, `address_line_1`, `addr` | 8329 Hill St |
+| `City` | `city`, `town`, `municipality` | Miami |
+| `State` | `state`, `province`, `region`, `prefecture` | Florida |
+| `ZipCode` | `zip`, `zip_code`, `postal_code`, `post_code` | 33101 |
+| `PostalCode` | | 33101 |
+| `Country` | `country` | United States |
+| `CountryCode` | `country_code`, `country_iso`, `iso_country` | US |
+| `Latitude` | `lat`, `latitude` | 39.192275 |
+| `Longitude` | `lng`, `lon`, `longitude` | -111.037971 |
+
+An enum column named `state` is treated as a Status instead.
+
+## Company
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `CompanyName` | `company`, `company_name`, `organization`, `org`, `employer` | Windler and Mohr Inc |
+| `JobTitle` | `job_title`, `position`, `occupation`, `role_title` | accountant |
+| `Department` | `department`, `dept`, `division`, `team` | Engineering |
+| `Industry` | `industry`, `sector` | Retail |
+
+## Internet
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Url` | `url`, `link`, `href`, `website`, `homepage` | https://example-0.biz |
+| `DomainName` | `domain`, `domain_name`, `host`, `hostname` | gmail.com |
+| `IpAddress` | `ip`, `ip_address`, `remote_addr`, or an `inet` column | 78.201.6.190 |
+| `MacAddress` | `mac`, `mac_address`, `hw_addr`, or a `macaddr` column | 3F:ED:43:9D:35:2E |
+| `UserAgent` | `user_agent`, `ua` | Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_3) … |
+| `Slug` | `slug` | quis-aliquam |
+
+## Content
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Title` | `title`, `subject`, `heading`, `headline` | Rerum expedita est temporibus vitae |
+| `Description` | `description`, `desc`, `summary`, `excerpt`, `blurb`, `abstract` | voluptas error veniam et. voluptas nihil … |
+| `Bio` | `bio`, `biography`, `about`, `about_me` | et saepe voluptas deleniti. |
+| `Paragraph` | `body`, `content`, `text`, `message`, `comment`, `notes` | nesciunt aut deserunt voluptate … |
+| `Sentence` | | laborum et explicabo ipsum et doloribus. |
+| `HtmlContent` | | `<p>commodi sit sed iste …</p>` |
+| `MarkdownContent` | | `# qui excepturi magnam eos` … |
+
+## Media
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `ImageUrl` | `image`, `image_url`, `photo`, `picture`, `cover_image` | https://picsum.photos/seed/0/800/600 |
+| `AvatarUrl` | `avatar`, `avatar_url`, `profile_image`, `profile_pic` | https://api.dicebear.com/7.x/avataaars/svg?seed=0 |
+| `ThumbnailUrl` | `thumbnail`, `thumb`, `thumbnail_url` | https://picsum.photos/seed/0/200/200 |
+| `FileUrl` | `file`, `file_url`, `attachment`, `download_url` | https://cdn.example.com/files/file_0.pdf |
+| `FileName` | `file_name`, `filename`, `original_name` | facere_commodi.docx |
+| `MimeType` | `mime_type`, `content_type`, `media_type` | image/jpeg |
+| `FileSize` | `file_size`, `size_bytes`, `content_length` | 636323 |
+
+## Money
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Price` | `price`, `cost`, `amount`, `total`, `subtotal`, `unit_price`, `msrp` | 378.22 |
+| `Amount` | | 180.09 |
+| `Currency` | `currency` | JPY |
+| `CurrencyCode` | `currency_code`, `currency_iso` | EUR |
+| `Percentage` | `percentage`, `percent`, `pct`, `ratio`, `rate` | 14.18 |
+
+## Dates and times
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `CreatedAt` | `created_at`, `created_on`, `date_created`, `inserted_at` | 2026-10-07 09:12:24 |
+| `UpdatedAt` | `updated_at`, `modified_at`, `last_modified`, `changed_at` | 2026-10-08 09:12:24 |
+| `DeletedAt` | `deleted_at`, `removed_at` | 2026-10-24 09:12:24 |
+| `StartDate` | `start_date`, `starts_at`, `begin_date`, `valid_from` | 2026-12-21 |
+| `EndDate` | `end_date`, `ends_at`, `valid_until`, `expires_at` | 2027-03-16 |
+| `BirthDate` | `birth_date`, `birthday`, `date_of_birth`, `dob` | 1990-10-13 |
+| `Timestamp` | any other `timestamp` column | 2026-10-01 20:12:24 |
+| `DateOnly` | any other `date` column | 2026-09-09 |
+| `TimeOnly` | any `time` column | 14:28:32 |
+
+CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, and so are StartDate and EndDate.
+
+## Security
+
+These never contain real secrets.
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `PasswordHash` | `password`, `password_hash`, `encrypted_password`, `password_digest` | `$2b$12$auJN46Afv4jXZ3Z8aFYgQs…` |
+| `Token` | `token`, `access_token`, `refresh_token`, `session_token` | oA6RhmSxO6AtTuZmXkwVpAHLO03AsYp4 |
+| `ApiKey` | `api_key`, `app_key`, `client_key`, `public_key` | 73iK6nY8GLsV1Gw8Hw3ftUqU73UdTjxB |
+| `SecretKey` | `secret`, `secret_key`, `client_secret`, `private_key` | WCF3UcWjihV2LXYuYErWRxaozw6RXTkO |
+
+## Identifiers
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Uuid` | any `uuid` column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
+| `AutoIncrement` | serial and identity keys | left to the database |
+| `ExternalId` | `external_id`, `ref`, `reference_id`, or any other `*_id` | ext_SL73wCUzIPoW |
+| `Sku` | `sku`, `product_code`, `item_code`, `part_number` | SKU-000001 |
+| `OrderNumber` | `order_number`, `order_no`, `order_ref` | ORD-00000001 |
+| `InvoiceNumber` | `invoice_number`, `invoice_no` | INV-00000001 |
+| `TrackingNumber` | `tracking_number`, `tracking_code` | TRKMWBSLR5UIZO8VDVU |
+
+## Status and categories
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Status` | `status`, `state` | active |
+| `Role` | `role`, `user_role`, `account_type` | moderator |
+| `Priority` | `priority`, `urgency`, `severity` | high |
+| `Category` | `category`, `type`, `kind`, `group`, `class` | eveniet |
+| `Tag` | `tag`, `tags`, `label`, `labels` | molestiae |
+| `BooleanFlag` | `is_*`, `has_*`, `can_*`, `active`, `verified`, `published`, or any `boolean` column | true |
+| `EnumValue` | an enum column whose name matches nothing more specific | one of the enum's labels |
+
+When a column has an enum type or a `CHECK (... IN (...))` list, values always come from its labels, whatever its semantic type.
+
+## Numbers
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Quantity` | `quantity`, `qty`, `count`, `num` | 78 |
+| `Rating` | `rating`, `stars`, `score`, `grade` | 4.6 |
+| `Score` | | 59 |
+| `Weight` | `weight`, `mass` | 78.91 |
+| `Height` | `height`, `length`, `width`, `depth`, `size` | 167.7 |
+| `Age` | `age` | 56 |
+| `Duration` | `duration`, `elapsed`, `time_spent`, `response_time` | 1849 |
+| `SortOrder` | `sort_order`, `display_order`, `seq`, `ordinal`, `index` | 0, 1, 2, … |
+
+## Other data
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `JsonData` | any `json` or `jsonb` column | `{"processed": false, "metadata": "O7Wm24Xj"}` |
+| `Color` | `color`, `colour` | orange |
+| `HexColor` | `hex_color`, `color_hex`, `color_code` | #54addf |
+| `Locale` | `locale`, `lang`, `language`, `language_code` | pt_BR |
+| `Timezone` | `timezone`, `time_zone`, `tz` | Europe/Berlin |
+| `Unknown` | anything else | depends on the column's type |
+
+Types with no column names listed are chosen with `semantic` in `seedkit.toml` or by [`--ai`](/guides/ai-classification.md).

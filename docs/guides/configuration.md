@@ -1,0 +1,92 @@
+---
+myst:
+  html_meta:
+    description: "Keep connection details, row counts, and per-column rules in seedkit.toml."
+---
+
+# Configuration file
+
+Flags are fine for one-off runs. For a project, put the settings in a `seedkit.toml` next to your code so everyone on the team generates data the same way. SeedKit reads it from the current directory, and every key is optional.
+
+```{code-block} toml
+:caption: seedkit.toml
+
+[database]
+url = "postgres://localhost/myapp"
+
+[generate]
+rows = 500
+seed = 42
+locale = "en"
+
+[tables.users]
+rows = 1000
+
+[tables.orders]
+rows = 5000
+
+[columns."products.color"]
+values = ["red", "blue", "green", "black", "white"]
+weights = [0.25, 0.20, 0.20, 0.20, 0.15]
+
+[columns."orders.number"]
+pattern = "INV-{row:06}"
+
+[graph]
+break_cycle_at = ["users.invited_by_id"]
+```
+
+The [seedkit.toml reference](/reference/configuration.md) lists every key.
+
+## Connecting to the database
+
+SeedKit uses the first database URL it finds, in this order:
+
+1. the `--db` flag
+2. the `DATABASE_URL` environment variable
+3. a `.env` file in the current directory with `DATABASE_URL=...`
+4. `url` under `[database]` in `seedkit.toml`
+
+Most projects already have `DATABASE_URL` in `.env`, so SeedKit usually works with no connection settings at all.
+
+:::{caution}
+Don't commit a `seedkit.toml` that contains a production password. Keep credentials in `.env` or the environment, and leave `url` out of the file.
+:::
+
+### PostgreSQL schemas
+
+SeedKit reads the `public` schema by default. To use another one, pass `--schema tenant_a`, or set it in the file:
+
+```toml
+[database]
+schema = "tenant_a"
+```
+
+The flag takes precedence over the file. MySQL uses the database named in the URL, and SQLite has a single schema.
+
+## Precedence
+
+When a setting is given in more than one place, the most specific one wins:
+
+| Setting | Wins | Then | Then |
+| --- | --- | --- | --- |
+| Rows for a table | `--table-rows` | `[tables.<name>] rows` | `--rows`, then `[generate] rows`, then 100 |
+| Seed | `--seed` | `[generate] seed` | a random seed, recorded in the lock |
+| Locale | `--locale` | `[generate] locale` | English |
+| Tables | `--include` / `--exclude` | `[generate] include` / `exclude` | all tables |
+
+A [scenario](/guides/scenarios.md) selected with `--scenario` sets row counts for the tables it sizes, and those take precedence over everything above.
+
+## Checking the file
+
+SeedKit validates the file when it reads it. A mistake is reported with the column and what to change:
+
+```text
+Error: Configuration error: Column 'products.color': weights has 4 entries but values has 5 entries. They must be the same length.
+```
+
+A column or table that doesn't exist in the schema is a warning rather than an error, so one config file can serve several branches of a schema.
+
+```text
+Warning: seedkit.toml: [columns."users.nickname"] references column 'nickname' which does not exist in table 'users'
+```
