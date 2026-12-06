@@ -571,3 +571,67 @@ async fn replace_direct_clears_self_referencing_tables() {
         .unwrap();
     assert_eq!((total, old), (6, 0));
 }
+
+#[tokio::test]
+async fn schema_files_match_live_mysql_introspection() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    for (name, ddl) in [
+        (
+            "ecommerce",
+            include_str!("../../../tests/fixtures/schemas/ecommerce_mysql.sql"),
+        ),
+        (
+            "circular",
+            include_str!("../../../tests/fixtures/schemas/circular_mysql.sql"),
+        ),
+    ] {
+        setup_schema(&pool, ddl).await;
+        let live = MySqlIntrospector::new(pool.clone(), extract_db_name(&url))
+            .introspect()
+            .await
+            .unwrap();
+        let parsed = seedkit_core::schema::ddl::parse_schema(
+            ddl,
+            seedkit_core::schema::types::DatabaseType::MySQL,
+            &extract_db_name(&url),
+            "public",
+        )
+        .unwrap();
+        let shape = |schema: &seedkit_core::schema::types::DatabaseSchema| {
+            let mut lines = Vec::new();
+            for (table_name, table) in &schema.tables {
+                for (column_name, c) in &table.columns {
+                    lines.push(format!(
+                        "{table_name}.{column_name}: {:?} nullable={} auto={} len={:?} enum={:?}",
+                        c.data_type, c.nullable, c.is_auto_increment, c.max_length, c.enum_values
+                    ));
+                }
+                lines.push(format!(
+                    "{table_name} pk {:?}",
+                    table.primary_key.as_ref().map(|p| &p.columns)
+                ));
+                let mut keys: Vec<String> = table
+                    .foreign_keys
+                    .iter()
+                    .map(|fk| {
+                        format!(
+                            "fk {:?}->{}{:?}",
+                            fk.source_columns, fk.referenced_table, fk.referenced_columns
+                        )
+                    })
+                    .chain(
+                        table
+                            .unique_constraints
+                            .iter()
+                            .map(|u| format!("unique {:?}", u.columns)),
+                    )
+                    .collect();
+                keys.sort();
+                lines.extend(keys.into_iter().map(|k| format!("{table_name} {k}")));
+            }
+            lines
+        };
+        assert_eq!(shape(&parsed), shape(&live), "{name}");
+    }
+}

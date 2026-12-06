@@ -79,9 +79,13 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let (db_url, mut schema) =
-        super::database::introspect(args.db.as_deref(), args.schema.as_deref(), config.as_ref())
-            .await?;
+    let (db_url, mut schema) = super::database::introspect(
+        args.db.as_deref(),
+        args.schema.as_deref(),
+        config.as_ref(),
+        &args.schema_file,
+    )
+    .await?;
 
     pb.finish_with_message(format!(
         "Introspecting schema... ✓ {} tables, {} foreign keys",
@@ -165,6 +169,11 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             .unwrap_or_default(),
     };
     let original_schema = (!relationships.is_empty()).then(|| schema.clone());
+    if args.schema_file.schema_file.is_some() && !relationships.is_empty() {
+        return Err(super::database::needs_database(
+            "[[existing_parents]] reads parent keys from the database and",
+        ));
+    }
     let external = seedkit_core::generate::existing::detach(&mut schema, &relationships)?;
     let mut dep_graph = DependencyGraph::from_schema(&schema);
     let cycle_break_hints: Vec<String> = match restored_lock
@@ -461,6 +470,9 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
+    if args.output.as_deref() == Some("direct") && args.options.schema_file.schema_file.is_some() {
+        return Err(super::database::needs_database("--output direct"));
+    }
     let csv_dir = args.csv_directory();
     if let Some(dir) = csv_dir {
         if !matches!(args.format, Some(OutputFormat::Csv)) {

@@ -58,6 +58,27 @@ pub struct GenerateArgs {
     pub copy: bool,
 }
 
+/// A DDL file to read instead of connecting to a database.
+#[derive(clap::Args, Debug, Clone, Default)]
+pub struct SchemaFile {
+    /// Read the schema from a DDL file (CREATE TABLE statements or a
+    /// pg_dump --schema-only file) instead of connecting to a database
+    #[arg(long, value_name = "PATH", requires = "dialect")]
+    pub schema_file: Option<std::path::PathBuf>,
+
+    /// SQL dialect of --schema-file
+    #[arg(long, value_enum, requires = "schema_file")]
+    pub dialect: Option<Dialect>,
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum Dialect {
+    #[value(alias = "postgresql")]
+    Postgres,
+    Mysql,
+    Sqlite,
+}
+
 #[derive(Parser, Debug)]
 pub struct GenerationOptions {
     /// Database connection URL (postgres://, mysql://, sqlite://)
@@ -98,6 +119,9 @@ pub struct GenerationOptions {
     /// Schema name to introspect (default: public for Postgres)
     #[arg(long)]
     pub schema: Option<String>,
+
+    #[command(flatten)]
+    pub schema_file: SchemaFile,
 
     /// Use LLM for enhanced semantic classification
     #[arg(long)]
@@ -144,6 +168,9 @@ pub struct IntrospectArgs {
     #[arg(long)]
     pub schema: Option<String>,
 
+    #[command(flatten)]
+    pub schema_file: SchemaFile,
+
     /// Output format
     #[arg(long, default_value = "table")]
     pub format: IntrospectFormat,
@@ -169,6 +196,9 @@ pub struct CheckArgs {
     #[arg(long)]
     pub schema: Option<String>,
 
+    #[command(flatten)]
+    pub schema_file: SchemaFile,
+
     /// Output format for drift report
     #[arg(long, default_value = "text")]
     pub format: CheckFormat,
@@ -183,6 +213,9 @@ pub struct GraphArgs {
     /// Schema name
     #[arg(long)]
     pub schema: Option<String>,
+
+    #[command(flatten)]
+    pub schema_file: SchemaFile,
 
     /// Output format for the dependency graph
     #[arg(long, default_value = "mermaid")]

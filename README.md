@@ -31,6 +31,7 @@ The community-maintained Snaplet Seed project provides a schema-aware TypeScript
 | Category | Feature |
 |---|---|
 | **Databases** | PostgreSQL, MySQL, and SQLite out of the box |
+| **Schema Files** | Generate from `CREATE TABLE` statements or a `pg_dump --schema-only` file, without a running database |
 | **Introspection** | Auto-reads tables, columns, FKs, unique constraints, check constraints, enums |
 | **Classification** | 50+ semantic types (Email, FirstName, Price, CreatedAt, etc.) via pattern matching |
 | **FK Safety** | Topological ordering ensures parent rows exist before child rows reference them |
@@ -100,6 +101,18 @@ cargo install --path crates/seedkit-cli
 seedkit --version
 # seedkit 2.0.0
 ```
+
+### Generate From a Schema File
+
+No database running? Point SeedKit at the DDL instead. It reads `CREATE TABLE` statements, PostgreSQL enum types, unique indexes, and constraints added with `ALTER TABLE`. A `pg_dump --schema-only` file works as is.
+
+```bash
+seedkit generate --schema-file schema.sql --dialect postgres --rows 100 --output seed.sql
+pg_dump --schema-only myapp > schema.sql && seedkit preview --schema-file schema.sql --dialect postgres
+seedkit check --schema-file schema.sql --dialect postgres     # CI: has the schema drifted from seedkit.lock?
+```
+
+`--schema-file` works with `generate` (SQL, JSON, and CSV output), `preview`, `introspect`, `graph`, and `check`. `--output direct`, `reset`, `sample`, and `[[existing_parents]]` need a live connection. The file produces the same types, keys, uniqueness, enum labels, and CHECK constraints as introspecting a database built from it. Catalog details such as constraint names differ, though, so check a lock written from a schema file against a schema file.
 
 ### Zero-Config Database Detection
 

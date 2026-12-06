@@ -432,7 +432,7 @@ impl SchemaIntrospector for PostgresIntrospector {
 }
 
 /// Parse simple CHECK constraint expressions into structured form.
-fn parse_check_constraint(expr: &str) -> Option<ParsedCheck> {
+pub(super) fn parse_check_constraint(expr: &str) -> Option<ParsedCheck> {
     if let Some(check) = super::checks::parse_list(&sqlparser::dialect::PostgreSqlDialect {}, expr)
     {
         return Some(check);

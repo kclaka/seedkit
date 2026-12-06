@@ -1190,3 +1190,93 @@ async fn replace_direct_restarts_identities_and_refuses_outside_references() {
     assert_eq!(scalar("SELECT COUNT(*) FROM teams").await, 5);
     assert_eq!(scalar("SELECT COUNT(*) FROM fans").await, 1);
 }
+
+/// What generation depends on, in a form two schemas can be compared by.
+fn schema_shape(schema: &seedkit_core::schema::types::DatabaseSchema) -> Vec<String> {
+    let mut lines: Vec<String> = schema
+        .enums
+        .iter()
+        .map(|(name, labels)| format!("enum {name} {labels:?}"))
+        .collect();
+    for (name, table) in &schema.tables {
+        for (column_name, c) in &table.columns {
+            lines.push(format!(
+                "{name}.{column_name}: {:?} nullable={} auto={} generated={} len={:?} enum={:?}",
+                c.data_type,
+                c.nullable,
+                c.is_auto_increment,
+                c.is_generated,
+                c.max_length,
+                c.enum_values
+            ));
+        }
+        lines.push(format!(
+            "{name} pk {:?}",
+            table.primary_key.as_ref().map(|p| &p.columns)
+        ));
+        let mut fks: Vec<String> = table
+            .foreign_keys
+            .iter()
+            .map(|fk| {
+                format!(
+                    "{name} fk {:?} -> {}{:?}",
+                    fk.source_columns,
+                    fk.target_name(),
+                    fk.referenced_columns
+                )
+            })
+            .collect();
+        let mut uniques: Vec<String> = table
+            .unique_constraints
+            .iter()
+            .map(|u| format!("{name} unique {:?}", u.columns))
+            .collect();
+        fks.sort();
+        uniques.sort();
+        lines.extend(fks);
+        lines.extend(uniques);
+    }
+    lines
+}
+
+#[tokio::test]
+async fn schema_files_match_live_postgres_introspection() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    for (name, ddl) in [
+        (
+            "ecommerce",
+            include_str!("../../../tests/fixtures/schemas/ecommerce.sql"),
+        ),
+        (
+            "edge_cases",
+            include_str!("../../../tests/fixtures/schemas/edge_cases.sql"),
+        ),
+        (
+            "circular",
+            include_str!("../../../tests/fixtures/schemas/circular.sql"),
+        ),
+        (
+            "referenced_keys",
+            include_str!("../../../tests/fixtures/schemas/referenced_keys.sql"),
+        ),
+    ] {
+        sqlx::raw_sql("DROP TYPE IF EXISTS order_status, mood, priority_level CASCADE")
+            .execute(&pool)
+            .await
+            .ok();
+        setup_schema(&pool, ddl).await;
+        let live = PostgresIntrospector::new(pool.clone())
+            .introspect()
+            .await
+            .unwrap();
+        let parsed = seedkit_core::schema::ddl::parse_schema(
+            ddl,
+            seedkit_core::schema::types::DatabaseType::PostgreSQL,
+            "postgres",
+            "public",
+        )
+        .unwrap();
+        assert_eq!(schema_shape(&parsed), schema_shape(&live), "{name}");
+    }
+}

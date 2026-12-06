@@ -25,8 +25,12 @@ pub async fn run(args: &CheckArgs) -> Result<()> {
     let lock_file = lock::read_lock_file(lock_path)?;
 
     // Resolve DB and introspect
-    let schema =
-        super::database::introspect_configured(args.db.as_deref(), args.schema.as_deref()).await?;
+    let schema = super::database::introspect_configured(
+        args.db.as_deref(),
+        args.schema.as_deref(),
+        &args.schema_file,
+    )
+    .await?;
 
     let report = check::check_drift(&lock_file.schema_snapshot, &lock_file.schema_hash, &schema);
 

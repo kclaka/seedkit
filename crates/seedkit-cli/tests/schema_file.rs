@@ -1,0 +1,126 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+use sqlx::SqlitePool;
+
+const SCHEMA: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
+CREATE TABLE orders (
+    id INTEGER PRIMARY KEY,
+    user_id INTEGER NOT NULL REFERENCES users(id),
+    status TEXT NOT NULL CHECK (status IN ('new', 'paid'))
+);
+";
+
+/// Runs with no database configured anywhere.
+fn seedkit(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir)
+        .args(args)
+        .env_remove("DATABASE_URL")
+        .output()
+        .unwrap()
+}
+
+fn ok(out: Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+const FILE: [&str; 4] = ["--schema-file", "schema.sql", "--dialect", "sqlite"];
+
+#[tokio::test]
+async fn generates_from_a_schema_file_without_a_database() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("schema.sql"), SCHEMA).unwrap();
+
+    let mut args = vec![
+        "generate", "--rows", "6", "--seed", "3", "--output", "seed.sql",
+    ];
+    args.extend(FILE);
+    ok(seedkit(dir, &args));
+
+    // The export loads into a database created from the same file.
+    let pool = SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.join("fresh.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(SCHEMA).execute(&pool).await.unwrap();
+    sqlx::raw_sql(&fs::read_to_string(dir.join("seed.sql")).unwrap())
+        .execute(&pool)
+        .await
+        .unwrap();
+    let joined: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM orders o JOIN users u ON u.id = o.user_id WHERE o.status IN ('new', 'paid')",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(joined, 6);
+
+    // Lock replay and drift checks work against the file too.
+    let first = fs::read_to_string(dir.join("seed.sql")).unwrap();
+    let mut replay = vec!["generate", "--from-lock", "--output", "again.sql"];
+    replay.extend(FILE);
+    ok(seedkit(dir, &replay));
+    assert_eq!(fs::read_to_string(dir.join("again.sql")).unwrap(), first);
+    let mut check = vec!["check"];
+    check.extend(FILE);
+    ok(seedkit(dir, &check));
+    fs::write(
+        dir.join("schema.sql"),
+        SCHEMA.replace("email TEXT", "email TEXT, name TEXT"),
+    )
+    .unwrap();
+    let drift = seedkit(dir, &check);
+    assert_eq!(drift.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&drift.stdout).contains("users.name"));
+}
+
+#[tokio::test]
+async fn introspect_and_graph_read_schema_files() {
+    let temp = tempfile::tempdir().unwrap();
+    fs::write(temp.path().join("schema.sql"), SCHEMA).unwrap();
+    let mut introspect = vec!["introspect"];
+    introspect.extend(FILE);
+    let table = ok(seedkit(temp.path(), &introspect));
+    assert!(
+        table.contains("orders") && table.contains("→ users"),
+        "{table}"
+    );
+    let mut graph = vec!["graph"];
+    graph.extend(FILE);
+    assert!(ok(seedkit(temp.path(), &graph)).contains("orders -->|user_id| users"));
+}
+
+#[tokio::test]
+async fn commands_that_need_a_database_say_so() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(dir.join("schema.sql"), SCHEMA).unwrap();
+    for command in [
+        vec!["generate", "--output", "direct"],
+        vec!["reset", "--yes"],
+    ] {
+        let mut args = command.clone();
+        args.extend(FILE);
+        let out = seedkit(dir, &args);
+        assert!(!out.status.success(), "{command:?}");
+        let message = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            message.contains("--schema-file") && message.contains("database"),
+            "{message}"
+        );
+    }
+    let out = seedkit(dir, &["generate", "--schema-file", "schema.sql"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("--dialect"));
+}

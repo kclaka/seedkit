@@ -6,8 +6,12 @@ use seedkit_core::classify::rules::classify_schema;
 use crate::args::IntrospectArgs;
 
 pub async fn run(args: &IntrospectArgs) -> Result<()> {
-    let schema =
-        super::database::introspect_configured(args.db.as_deref(), args.schema.as_deref()).await?;
+    let schema = super::database::introspect_configured(
+        args.db.as_deref(),
+        args.schema.as_deref(),
+        &args.schema_file,
+    )
+    .await?;
 
     let classifications = classify_schema(&schema);
 
