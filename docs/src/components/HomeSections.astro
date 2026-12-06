@@ -301,8 +301,15 @@ const next = [
 		text-decoration: none;
 	}
 
-	.next li:nth-child(-n + 2) a {
+	.next li:first-child a {
 		padding-top: 0;
+	}
+
+	@media (min-width: 40rem) {
+		/* Two columns: the second item also starts the first row. */
+		.next li:nth-child(2) a {
+			padding-top: 0;
+		}
 	}
 
 	.title {
