@@ -97,8 +97,14 @@ pub enum GenerationStrategy {
     Deferred,
     /// Skip entirely (e.g., generated columns, columns with server defaults).
     Skip,
-    /// Custom provider (JS or WASM).
-    Custom { provider_path: String },
+    /// Text from a configured `pattern`.
+    Pattern(crate::generate::pattern::Pattern),
+    /// A number in a configured `range`; whole numbers when `decimals` is `None`.
+    Range {
+        min: f64,
+        max: f64,
+        decimals: Option<u32>,
+    },
     /// Pick from a user-configured value list (from seedkit.toml).
     /// Distinct from EnumValue which comes from database schema enum types.
     ValueList {
@@ -214,8 +220,19 @@ impl GenerationPlan {
             let mut group_map: BTreeMap<CorrelationGroup, Vec<(String, SemanticType)>> =
                 BTreeMap::new();
             let writable_columns = || table.columns.iter().filter(|(_, c)| !c.is_generated);
+            // A configured `semantic` replaces the naming rules' choice.
+            let semantic_of = |col_name: &String| {
+                column_overrides
+                    .get(&format!("{table_name}.{col_name}"))
+                    .and_then(|cfg| cfg.semantic)
+                    .or_else(|| {
+                        classifications
+                            .get(&(table_name.clone(), col_name.clone()))
+                            .copied()
+                    })
+            };
             for (col_name, _) in writable_columns() {
-                if let Some(st) = classifications.get(&(table_name.clone(), col_name.clone())) {
+                if let Some(st) = semantic_of(col_name).as_ref() {
                     if let Some(group) = st.correlation_group() {
                         group_map
                             .entry(group)
@@ -244,25 +261,30 @@ impl GenerationPlan {
                 .unwrap_or_default();
 
             for (col_name, column) in writable_columns() {
-                let semantic_type = classifications
-                    .get(&(table_name.clone(), col_name.clone()))
-                    .copied()
-                    .unwrap_or(SemanticType::Unknown);
+                let semantic_type = semantic_of(col_name).unwrap_or(SemanticType::Unknown);
 
                 // Check for user-configured column overrides (seedkit.toml)
                 let col_key = format!("{}.{}", table_name, col_name);
-                let config_strategy = column_overrides.get(&col_key).and_then(|cfg| {
-                    cfg.values
-                        .as_ref()
-                        .map(|values| GenerationStrategy::ValueList {
+                let column_config = column_overrides.get(&col_key);
+                let config_strategy = column_config.and_then(|cfg| {
+                    if let Some(values) = &cfg.values {
+                        return Some(GenerationStrategy::ValueList {
                             values: values.clone(),
                             weights: cfg.weights.clone(),
-                        })
-                        .or_else(|| {
-                            cfg.custom.as_ref().map(|path| GenerationStrategy::Custom {
-                                provider_path: path.clone(),
-                            })
-                        })
+                        });
+                    }
+                    if let Some(pattern) = &cfg.pattern {
+                        // Validated with the config; an invalid pattern is ignored here.
+                        return crate::generate::pattern::Pattern::parse(pattern)
+                            .ok()
+                            .map(GenerationStrategy::Pattern);
+                    }
+                    cfg.range.map(|[min, max]| GenerationStrategy::Range {
+                        min,
+                        max,
+                        decimals: (!column.data_type.is_integer())
+                            .then(|| column.numeric_scale.unwrap_or(2).min(6)),
+                    })
                 });
 
                 let external_key = table.foreign_keys.iter().find(|fk| {
@@ -390,10 +412,12 @@ impl GenerationPlan {
 
                 let null_probability =
                     if column.nullable && !pk_columns.contains(&col_name.as_str()) {
-                        match semantic_type {
-                            SemanticType::DeletedAt => 0.8, // Most rows aren't soft-deleted
-                            _ => 0.05, // Small chance of NULL for nullable columns
-                        }
+                        column_config
+                            .and_then(|cfg| cfg.null_rate)
+                            .unwrap_or(match semantic_type {
+                                SemanticType::DeletedAt => 0.8, // Most rows aren't soft-deleted
+                                _ => 0.05, // Small chance of NULL for nullable columns
+                            })
                     } else {
                         0.0
                     };
@@ -837,7 +861,7 @@ mod tests {
             crate::config::ColumnConfig {
                 values: Some(vec!["red".into(), "blue".into()]),
                 weights: Some(vec![0.7, 0.3]),
-                custom: None,
+                ..Default::default()
             },
         );
 
@@ -867,26 +891,31 @@ mod tests {
     }
 
     #[test]
-    fn test_custom_path_override_produces_custom_strategy() {
+    fn pattern_and_range_overrides_choose_their_strategies() {
         let mut schema = DatabaseSchema::new(DatabaseType::PostgreSQL, "test".to_string());
         let mut table = Table::new("orders".to_string());
-        let col = Column::new(
-            "tax_code".to_string(),
-            DataType::VarChar,
-            "varchar".to_string(),
-        );
-        table.columns.insert("tax_code".to_string(), col);
+        for (name, data_type) in [("tax_code", DataType::VarChar), ("qty", DataType::Integer)] {
+            let col = Column::new(name.to_string(), data_type.clone(), data_type.to_string());
+            table.columns.insert(name.to_string(), col);
+        }
         schema.tables.insert("orders".to_string(), table);
 
-        let mut overrides = BTreeMap::new();
-        overrides.insert(
-            "orders.tax_code".to_string(),
-            crate::config::ColumnConfig {
-                values: None,
-                weights: None,
-                custom: Some("./scripts/tax_gen.js".to_string()),
-            },
-        );
+        let overrides = BTreeMap::from([
+            (
+                "orders.tax_code".to_string(),
+                crate::config::ColumnConfig {
+                    pattern: Some("TX-####".into()),
+                    ..Default::default()
+                },
+            ),
+            (
+                "orders.qty".to_string(),
+                crate::config::ColumnConfig {
+                    range: Some([1.0, 9.0]),
+                    ..Default::default()
+                },
+            ),
+        ]);
 
         let plan = GenerationPlan::build(
             &schema,
@@ -901,16 +930,22 @@ mod tests {
             None,
         );
 
-        let col_plan = plan.table_plans[0]
-            .column_plans
-            .iter()
-            .find(|c| c.column_name == "tax_code")
-            .unwrap();
-        assert!(
-            matches!(col_plan.strategy, GenerationStrategy::Custom { .. }),
-            "Expected Custom from config override, got {:?}",
-            col_plan.strategy
-        );
+        let strategy = |name: &str| {
+            &plan.table_plans[0]
+                .column_plans
+                .iter()
+                .find(|c| c.column_name == name)
+                .unwrap()
+                .strategy
+        };
+        assert!(matches!(
+            strategy("tax_code"),
+            GenerationStrategy::Pattern(_)
+        ));
+        assert!(matches!(
+            strategy("qty"),
+            GenerationStrategy::Range { decimals: None, .. }
+        ));
     }
 
     #[test]
@@ -927,7 +962,7 @@ mod tests {
             crate::config::ColumnConfig {
                 values: Some(vec!["x".into()]),
                 weights: None,
-                custom: None,
+                ..Default::default()
             },
         );
 

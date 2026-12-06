@@ -359,8 +359,17 @@ fn generate_row_candidate(
                         ),
                     });
             }
-            if let GenerationStrategy::Typed(kind) = &col_plan.strategy {
-                return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time));
+            match &col_plan.strategy {
+                GenerationStrategy::Typed(kind) => {
+                    return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time))
+                }
+                GenerationStrategy::Pattern(pattern) => {
+                    return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
+                }
+                GenerationStrategy::Range { min, max, decimals } => {
+                    return Ok(sample_range(rng, *min, *max, *decimals))
+                }
+                _ => {}
             }
             if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
                 kind.sample(rng, &col_plan.check_constraints)
@@ -464,20 +473,9 @@ fn generate_row_candidate(
             }
             GenerationStrategy::SemanticProvider
             | GenerationStrategy::NumericFallback(_)
-            | GenerationStrategy::Typed(_) => provider_value(rng, row_index)?,
-            GenerationStrategy::Custom { ref provider_path } => {
-                return Err(SeedKitError::Config {
-                    message: format!(
-                        "Custom JS/WASM provider '{}' for {}.{} is not yet supported. \
-                         Use [columns.\"{}.{}\"] values = [...] in seedkit.toml instead.",
-                        provider_path,
-                        table_plan.table_name,
-                        col_plan.column_name,
-                        table_plan.table_name,
-                        col_plan.column_name,
-                    ),
-                });
-            }
+            | GenerationStrategy::Typed(_)
+            | GenerationStrategy::Pattern(_)
+            | GenerationStrategy::Range { .. } => provider_value(rng, row_index)?,
             GenerationStrategy::ValueList { values, weights } => {
                 pick_literal(values, weights.as_deref(), rng)
             }
@@ -651,6 +649,37 @@ fn fit_length(value: Value, max_chars: Option<usize>) -> Value {
     match (value, end) {
         (Value::String(text), Some(end)) => Value::String(Cow::Owned(text[..end].to_owned())),
         (value, _) => value,
+    }
+}
+
+/// A number in `[min, max]`: a whole number when `decimals` is `None`,
+/// otherwise rounded to that many decimal places without leaving the range.
+fn sample_range(rng: &mut impl Rng, min: f64, max: f64, decimals: Option<u32>) -> Value {
+    match decimals {
+        None => {
+            let (low, high) = (min.ceil() as i64, max.floor() as i64);
+            Value::Int(if low <= high {
+                rng.random_range(low..=high)
+            } else {
+                min.round() as i64
+            })
+        }
+        Some(places) => {
+            let scale = 10f64.powi(places as i32);
+            let raw = if min < max {
+                rng.random_range(min..=max)
+            } else {
+                min
+            };
+            let rounded = (raw * scale).round() / scale;
+            Value::Float(if rounded > max {
+                (max * scale).floor() / scale
+            } else if rounded < min {
+                (min * scale).ceil() / scale
+            } else {
+                rounded
+            })
+        }
     }
 }
 
@@ -976,33 +1005,6 @@ mod tests {
                 assert_eq!(s.as_ref(), "b", "Negative weight should be clamped to 0");
             }
         }
-    }
-
-    #[test]
-    fn test_custom_provider_path_returns_error() {
-        let plan = single_column_plan(
-            "items",
-            "tax_code",
-            GenerationStrategy::Custom {
-                provider_path: "./scripts/tax_gen.js".into(),
-            },
-            5,
-        );
-        let schema = empty_schema();
-        let result = execute_plan(&plan, &schema, None);
-
-        assert!(result.is_err(), "Custom provider should return an error");
-        let err_msg = format!("{}", result.unwrap_err());
-        assert!(
-            err_msg.contains("not yet supported"),
-            "Error should explain JS/WASM is not supported: {}",
-            err_msg
-        );
-        assert!(
-            err_msg.contains("tax_gen.js"),
-            "Error should include the path: {}",
-            err_msg
-        );
     }
 
     // --- Distribution strategy tests ---

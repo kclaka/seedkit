@@ -37,7 +37,7 @@ The community-maintained Snaplet Seed project provides a schema-aware TypeScript
 | **Cycle Resolution** | Detects circular FKs (Tarjan SCC), breaks cycles with deferred `UPDATE` statements |
 | **Correlations** | city/state/zip stay consistent, `created_at < updated_at`, first+last derive full name |
 | **Determinism** | Lock file (`seedkit.lock`) + seed guarantees identical output across machines |
-| **Custom Values** | Weighted value lists via `seedkit.toml` config |
+| **Column Generators** | Weighted value lists, text patterns, number ranges, semantic types, and null rates in `seedkit.toml` |
 | **Smart Sampling** | Extract production distributions and generate data that mirrors real patterns (with PII masking) |
 | **LLM-Enhanced** | Optional `--ai` flag sends schema to Claude, GPT, or Gemini for smarter classification |
 | **Output Formats** | SQL (`INSERT`/`COPY`), JSON, CSV, or direct database insertion |
@@ -294,6 +294,25 @@ rows = 5000
 [columns."products.color"]
 values = ["red", "blue", "green", "black", "white"]
 weights = [0.25, 0.20, 0.20, 0.20, 0.15]
+
+# Text patterns: # is a digit, ? an uppercase letter, {row} the row number
+[columns."orders.number"]
+pattern = "INV-{row:06}"     # INV-000001, INV-000002, ...
+
+[columns."products.sku"]
+pattern = "??-####"          # KX-0417
+
+# Numbers in an inclusive range (whole numbers for integer columns)
+[columns."order_items.quantity"]
+range = [1, 5]
+
+# Choose a built-in generator instead of the naming rules' choice
+[columns."accounts.employer"]
+semantic = "CompanyName"
+
+# Chance of NULL for a nullable column (default 0.05)
+[columns."users.bio"]
+null_rate = 0.4
 
 # Explicit cycle-breaking for circular foreign keys
 [graph]

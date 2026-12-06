@@ -103,13 +103,41 @@ pub struct LockConfig {
     pub break_cycle_at: Option<Vec<String>>,
 }
 
-/// Column value override captured in the lock file.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+/// Column override captured in the lock file.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct ColumnOverrideLock {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub values: Option<Vec<FixtureValue>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub weights: Option<Vec<f64>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pattern: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<[f64; 2]>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub semantic: Option<SemanticType>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub null_rate: Option<f64>,
+}
+
+impl ColumnOverrideLock {
+    /// The settings that shape generation, or `None` when nothing is set.
+    pub fn capture(config: &ColumnConfig) -> Option<Self> {
+        let saved = Self {
+            values: config.values.clone(),
+            weights: config.weights.clone(),
+            pattern: config.pattern.clone(),
+            range: config.range,
+            semantic: config.semantic,
+            null_rate: config.null_rate,
+        };
+        let any = saved.values.is_some()
+            || saved.pattern.is_some()
+            || saved.range.is_some()
+            || saved.semantic.is_some()
+            || saved.null_rate.is_some();
+        any.then_some(saved)
+    }
 }
 
 impl From<&ColumnOverrideLock> for ColumnConfig {
@@ -117,6 +145,10 @@ impl From<&ColumnOverrideLock> for ColumnConfig {
         Self {
             values: saved.values.clone(),
             weights: saved.weights.clone(),
+            pattern: saved.pattern.clone(),
+            range: saved.range,
+            semantic: saved.semantic,
+            null_rate: saved.null_rate,
             custom: None,
         }
     }

@@ -6,7 +6,7 @@
 //! - `[database]` — default connection URL
 //! - `[generate]` — default row count, seed, AI settings
 //! - `[tables.<name>]` — per-table row count overrides
-//! - `[columns."<table>.<column>"]` — custom values, weights, or provider paths
+//! - `[columns."<table>.<column>"]` — value lists, patterns, ranges, semantic types, null rates
 //! - `[graph]` — explicit cycle-breaking edge overrides
 //!
 //! Example `seedkit.toml`:
@@ -30,15 +30,19 @@
 //! values = ["red", "blue", "green", "black", "white"]
 //! weights = [0.25, 0.20, 0.20, 0.20, 0.15]
 //!
-//! [columns."orders.tax_code"]
-//! custom = "./scripts/tax_gen.js"
+//! [columns."orders.number"]
+//! pattern = "INV-{row:06}"
+//!
+//! [columns."orders.quantity"]
+//! range = [1, 10]
+//! null_rate = 0.1
 //!
 //! [graph]
 //! break_cycle_at = ["users.invited_by_id", "comments.parent_id"]
 //! ```
 
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
@@ -65,13 +69,6 @@ pub struct SeedKitConfig {
     pub existing_parents: Vec<crate::generate::existing::ExistingParent>,
     /// Dependency graph settings.
     pub graph: GraphConfig,
-
-    /// Absolute path to the directory containing seedkit.toml.
-    ///
-    /// Populated by `read_config()` so that relative paths in `custom` provider
-    /// fields resolve against the config file's location, not the CWD.
-    #[serde(skip)]
-    pub config_dir: Option<PathBuf>,
 }
 
 /// Database connection configuration.
@@ -173,7 +170,16 @@ pub struct ColumnConfig {
     pub values: Option<Vec<FixtureValue>>,
     /// Weights for each value (must be same length as `values`).
     pub weights: Option<Vec<f64>>,
-    /// Path to a custom JS or WASM provider.
+    /// Text pattern: `#` digit, `?` uppercase letter, `{row}` or `{row:N}`
+    /// row number. See [`crate::generate::pattern`].
+    pub pattern: Option<String>,
+    /// Inclusive `[min, max]` for numbers. Integer columns get whole numbers.
+    pub range: Option<[f64; 2]>,
+    /// Built-in generator to use instead of the naming rules' choice.
+    pub semantic: Option<crate::classify::semantic::SemanticType>,
+    /// Chance of NULL for a nullable column, from 0 to 1 (default 0.05).
+    pub null_rate: Option<f64>,
+    /// No longer supported. Kept so a config that sets it gets a clear error.
     pub custom: Option<String>,
 }
 
@@ -203,13 +209,9 @@ pub fn read_config(dir: &Path) -> Result<Option<SeedKitConfig>> {
         message: format!("Failed to read {}: {}", path.display(), e),
     })?;
 
-    let mut config: SeedKitConfig = toml::from_str(&content).map_err(|e| SeedKitError::Config {
+    let config: SeedKitConfig = toml::from_str(&content).map_err(|e| SeedKitError::Config {
         message: format!("Failed to parse {}: {}", path.display(), e),
     })?;
-
-    // Capture the absolute path to the config directory so that relative paths
-    // in custom provider fields resolve against the config's location, not CWD.
-    config.config_dir = Some(std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
 
     // Validate semantic constraints that serde can't enforce.
     config.validate()?;
@@ -261,6 +263,42 @@ impl SeedKitConfig {
     /// database introspection runs.
     pub fn validate(&self) -> Result<()> {
         for (key, col_cfg) in &self.columns {
+            let invalid = |message: String| SeedKitError::Config {
+                message: format!("Column '{key}': {message}"),
+            };
+            if col_cfg.custom.is_some() {
+                return Err(invalid(
+                    "custom providers are not supported. Use values, pattern, range, or \
+                     semantic instead."
+                        .into(),
+                ));
+            }
+            let generators = [
+                col_cfg.values.is_some(),
+                col_cfg.pattern.is_some(),
+                col_cfg.range.is_some(),
+            ];
+            if generators.iter().filter(|set| **set).count() > 1 {
+                return Err(invalid("set only one of values, pattern, or range.".into()));
+            }
+            if let Some(pattern) = &col_cfg.pattern {
+                crate::generate::pattern::Pattern::parse(pattern)
+                    .map_err(|e| invalid(format!("invalid pattern: {e}")))?;
+            }
+            if let Some([min, max]) = col_cfg.range {
+                if !(min.is_finite() && max.is_finite() && min <= max) {
+                    return Err(invalid(format!(
+                        "range must be [min, max] with min <= max, got [{min}, {max}]"
+                    )));
+                }
+            }
+            if let Some(rate) = col_cfg.null_rate {
+                if !(0.0..=1.0).contains(&rate) {
+                    return Err(invalid(format!(
+                        "null_rate must be between 0 and 1, got {rate}"
+                    )));
+                }
+            }
             if let Some(ref weights) = col_cfg.weights {
                 match col_cfg.values {
                     Some(ref values) => {
@@ -511,26 +549,19 @@ break_cycle_at = ["users.invited_by_id", "no_dot_here", "comments.parent_id"]
         // The tracing::warn is verified by inspection — tests confirm behavior doesn't change.
     }
 
-    // --- Fix 2: config_dir captured for relative path resolution ---
-
     #[test]
-    fn test_config_dir_captured_on_read() {
+    fn read_config_rejects_custom_providers_with_a_replacement() {
         let dir = tempfile::tempdir().unwrap();
-        let config_path = dir.path().join("seedkit.toml");
         std::fs::write(
-            &config_path,
-            r#"
-[columns."orders.tax_code"]
-custom = "./scripts/tax_gen.js"
-"#,
+            dir.path().join("seedkit.toml"),
+            "[columns.\"orders.tax_code\"]\ncustom = \"./scripts/tax_gen.js\"\n",
         )
         .unwrap();
-
-        let config = read_config(dir.path()).unwrap().unwrap();
-
-        // canonicalize expected path too — macOS symlinks /var → /private/var
-        let expected = std::fs::canonicalize(dir.path()).unwrap();
-        assert_eq!(config.config_dir.as_deref(), Some(expected.as_path()));
+        let err = read_config(dir.path()).unwrap_err().to_string();
+        assert!(
+            err.contains("orders.tax_code") && err.contains("pattern"),
+            "{err}"
+        );
     }
 
     // --- Fix 3: validate() catches mismatched values/weights ---
@@ -610,6 +641,70 @@ rows = 100
 "#;
         let config: SeedKitConfig = toml::from_str(toml).unwrap();
         assert!(config.validate().is_ok());
+    }
+
+    // --- Column generators ---
+
+    fn columns(toml: &str) -> Result<SeedKitConfig> {
+        let config: SeedKitConfig = toml::from_str(toml).map_err(|e| SeedKitError::Config {
+            message: e.to_string(),
+        })?;
+        config.validate().map(|_| config)
+    }
+
+    #[test]
+    fn column_generators_parse() {
+        let config = columns(
+            r#"
+[columns."orders.number"]
+pattern = "INV-{row:06}"
+
+[columns."orders.total"]
+range = [5, 500.5]
+null_rate = 0.25
+
+[columns."users.employer"]
+semantic = "CompanyName"
+"#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.columns["orders.number"].pattern.as_deref(),
+            Some("INV-{row:06}")
+        );
+        assert_eq!(config.columns["orders.total"].range, Some([5.0, 500.5]));
+        assert_eq!(config.columns["orders.total"].null_rate, Some(0.25));
+        assert_eq!(
+            config.columns["users.employer"].semantic,
+            Some(crate::classify::semantic::SemanticType::CompanyName)
+        );
+    }
+
+    #[test]
+    fn invalid_column_generators_are_rejected_before_introspection() {
+        let cases = [
+            ("null_rate = 1.5", "null_rate"),
+            ("range = [10, 1]", "range"),
+            ("values = [\"a\"]\npattern = \"X-#\"", "only one of"),
+            ("pattern = \"INV-{row\"", "pattern"),
+            ("pattern = \"\"", "pattern"),
+            ("semantic = \"ProductCode\"", "ProductCode"),
+            (
+                "custom = \"./tax.js\"",
+                "custom providers are not supported",
+            ),
+        ];
+        for (body, expected) in cases {
+            let err = columns(&format!("[columns.\"orders.code\"]\n{body}\n"))
+                .err()
+                .unwrap_or_else(|| panic!("{body} should be rejected"))
+                .to_string();
+            assert!(
+                err.contains("orders.code") || err.contains(expected),
+                "{body}: {err}"
+            );
+            assert!(err.contains(expected), "{body}: {err}");
+        }
     }
 
     // --- Schema validation tests ---
