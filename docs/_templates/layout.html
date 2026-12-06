@@ -1,0 +1,18 @@
+{% extends "!layout.html" %}
+
+{% block extrahead %}
+  {{ super() }}
+  <meta name="author" content="{{ author_name }}">
+  <link rel="me" href="{{ author_url }}">
+  {%- if pagename == "index" %}
+  <script type="application/ld+json">{{ structured_data }}</script>
+  {%- endif %}
+{% endblock %}
+
+{%- block footer %}
+  <div class="footer">
+    Developed by <a href="{{ author_url }}" rel="author">{{ author_name }}</a>.
+    SeedKit is free and open source.
+    <a href="{{ sponsors_url }}">Sponsor SeedKit</a>.
+  </div>
+{%- endblock %}

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" fill="none">
+  <!-- A table grid with a sprout growing from its first row. -->
+  <rect x="3" y="14" width="26" height="15" rx="2.5" stroke="#2f8a63" stroke-width="2"/>
+  <path d="M3 19.5h26M3 24.2h26M11 14v15" stroke="#2f8a63" stroke-width="1.6"/>
+  <rect x="4" y="15" width="6" height="3.5" rx="0.6" fill="#d39a3e"/>
+  <path d="M16 14V8.5" stroke="#2f8a63" stroke-width="2" stroke-linecap="round"/>
+  <path d="M16 9.5c0-3.2 2.4-5.6 6.3-5.6 0 3.4-2.5 5.6-6.3 5.6Z" fill="#2f8a63"/>
+  <path d="M16 11c0-2.6-2-4.4-5.1-4.4 0 2.7 2 4.4 5.1 4.4Z" fill="#4fb487"/>
+</svg>

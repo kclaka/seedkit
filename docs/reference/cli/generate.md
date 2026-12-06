@@ -1,0 +1,67 @@
+---
+myst:
+  html_meta:
+    description: "Generate seed data and write it to a file, stdout, or the database."
+---
+
+# seedkit generate
+
+```text
+seedkit generate [OPTIONS]
+```
+
+Reads the schema, generates rows for every selected table, writes them, and then writes `seedkit.lock`.
+
+```sh
+seedkit generate --rows 1000 --output seed.sql
+seedkit generate --rows 1000 --output direct
+seedkit generate --rows 100 --table-rows orders=500 --seed 42 --output data.json
+seedkit generate --from-lock --output seed.sql
+seedkit generate --schema-file schema.sql --dialect mysql --rows 50
+```
+
+## Source
+
+| Option | Meaning |
+| --- | --- |
+| `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
+| `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/schema-files.md). |
+| `--dialect DIALECT` | SQL dialect of `--schema-file`: `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
+
+## What to generate
+
+| Option | Meaning |
+| --- | --- |
+| `--rows N` | Rows per table. Default: `[generate] rows` in `seedkit.toml`, or 100. |
+| `--table-rows TABLE=N,...` | Row counts for particular tables, such as `users=500,orders=2000`. |
+| `--include TABLE,...` | Only these tables. |
+| `--exclude TABLE,...` | All tables except these. |
+| `--seed N` | Random seed. The same seed and schema give the same rows. Default: random, recorded in the lock. |
+| `--scenario NAME` | A named fixture from `[scenarios]` in `seedkit.toml`. See [Scenarios](/guides/scenarios.md). |
+| `--locale CODE` | Localize names, places, companies, and phone numbers, such as `de_DE`. See [Locales](/guides/locales.md). |
+| `--subset PATH` | Follow distributions from a profile written by [`seedkit sample`](/reference/cli/sample.md). |
+| `--ai` | Classify unrecognized columns with an LLM. See [AI classification](/guides/ai-classification.md). |
+| `--model NAME` | Model to use with `--ai`, such as `claude-sonnet-5-5`, `gpt-6-luna`, or `gemini-3.5-flash-lite`. |
+
+## Replay
+
+| Option | Meaning |
+| --- | --- |
+| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--table-rows`, `--include`, `--exclude`, `--scenario`, or `--locale`. |
+| `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
+
+## Output
+
+| Option | Meaning |
+| --- | --- |
+| `-o`, `--output PATH` | A `.sql`, `.json`, or `.csv` file, a directory for one CSV per table, or `direct` to insert into the database. Default: SQL to stdout. |
+| `--format FORMAT` | `sql`, `json`, or `csv`, when the extension doesn't say. |
+| `--copy` | Write PostgreSQL `COPY` blocks instead of `INSERT` statements. |
+
+See [Output formats](/guides/output-formats.md) for examples of each.
+
+## Files
+
+- Reads `seedkit.toml` and `.env` from the current directory, if present.
+- Writes `seedkit.lock` to the current directory after every successful run.

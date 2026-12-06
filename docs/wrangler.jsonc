@@ -1,0 +1,17 @@
+// The docs site, served by Cloudflare Workers as static assets (no Worker
+// code). Cloudflare Workers Builds builds and deploys it from main; see
+// docs/README.md for the build settings.
+{
+  "name": "seedkit-docs",
+  "compatibility_date": "2026-11-20",
+  "assets": {
+    "directory": "./_build/html",
+    // /guides/locales/ serves guides/locales/index.html; /guides/locales
+    // redirects to the trailing-slash URL.
+    "html_handling": "auto-trailing-slash",
+    // Missing paths get the nearest 404.html with a 404 status.
+    "not_found_handling": "404-page"
+  },
+  // Served at seedkit.org. Cloudflare creates the DNS record and certificate.
+  "routes": [{ "pattern": "seedkit.org", "custom_domain": true }]
+}

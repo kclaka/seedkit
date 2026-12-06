@@ -1,0 +1,194 @@
+<!doctype html>
+<!--
+  Source of public/og.png, the preview card shown when the docs are shared.
+  Regenerate from the docs/ directory:
+    "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
+      --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
+      --virtual-time-budget=3000 --screenshot=_static/og.png og/card.html
+-->
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<title>SeedKit social card</title>
+		<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=IBM+Plex+Sans:wght@400;600;700&display=block" />
+		<style>
+			:root {
+				--bg: #121b18;
+				--panel: #1b2723;
+				--line: #2e3d38;
+				--text: #f2f6f4;
+				--muted: #b8c6c0;
+				--faint: #849790;
+				--moss: #4fb487;
+				--moss-high: #bfe8d3;
+				--husk: #e2a64b;
+			}
+			* {
+				box-sizing: border-box;
+			}
+			html,
+			body {
+				margin: 0;
+				width: 1200px;
+				height: 630px;
+				overflow: hidden;
+				background: var(--bg);
+				color: var(--text);
+				font-family: 'IBM Plex Sans', sans-serif;
+			}
+			.card {
+				display: grid;
+				grid-template-columns: 590px 1fr;
+				gap: 56px;
+				height: 100%;
+				padding: 64px 64px 56px;
+			}
+			.left {
+				display: flex;
+				flex-direction: column;
+			}
+			.brand {
+				display: flex;
+				align-items: center;
+				gap: 14px;
+				font-size: 30px;
+				font-weight: 640;
+				letter-spacing: -0.02em;
+			}
+			.brand svg {
+				width: 46px;
+				height: 46px;
+			}
+			h1 {
+				margin: 44px 0 0;
+				font-size: 66px;
+				line-height: 1.04;
+				font-weight: 620;
+				letter-spacing: -0.03em;
+			}
+			.sub {
+				margin: 22px 0 0;
+				font-size: 25px;
+				line-height: 1.4;
+				color: var(--muted);
+			}
+			.byline {
+				margin-top: auto;
+				display: flex;
+				flex-direction: column;
+				gap: 6px;
+			}
+			.byline .name {
+				font-size: 24px;
+				color: var(--muted);
+			}
+			.byline .name strong {
+				color: var(--text);
+				font-weight: 600;
+			}
+			.byline .url {
+				font-family: 'IBM Plex Mono', monospace;
+				font-size: 19px;
+				color: var(--faint);
+			}
+			.right {
+				display: flex;
+				flex-direction: column;
+				justify-content: center;
+				font-family: 'IBM Plex Mono', monospace;
+				font-size: 17px;
+			}
+			.cmd {
+				margin: 0 0 14px 18px;
+				padding-left: 16px;
+				border-left: 2px solid var(--moss);
+				color: var(--muted);
+				white-space: nowrap;
+			}
+			.cmd span {
+				color: var(--husk);
+			}
+			.grid {
+				border: 1px solid var(--moss);
+				border-radius: 8px;
+				overflow: hidden;
+				background: #0e1613;
+			}
+			table {
+				width: 100%;
+				border-collapse: collapse;
+			}
+			th,
+			td {
+				padding: 10px 14px;
+				text-align: left;
+				white-space: nowrap;
+				border-bottom: 1px solid var(--line);
+			}
+			thead th {
+				background: var(--panel);
+				color: var(--faint);
+				font-weight: 500;
+			}
+			tbody tr:last-child > * {
+				border-bottom: 0;
+			}
+			tbody th {
+				width: 1%;
+				color: var(--husk);
+				font-weight: 500;
+				text-align: right;
+				border-right: 1px solid var(--line);
+			}
+			td {
+				color: var(--text);
+			}
+			.ok {
+				margin-top: 18px;
+				color: var(--moss-high);
+				font-size: 16px;
+			}
+		</style>
+	</head>
+	<body>
+		<div class="card">
+			<div class="left">
+				<div class="brand">
+					<svg viewBox="0 0 32 32" fill="none" aria-hidden="true">
+						<rect x="3" y="14" width="26" height="15" rx="2.5" stroke="#4fb487" stroke-width="2" />
+						<path d="M3 19.5h26M3 24.2h26M11 14v15" stroke="#4fb487" stroke-width="1.6" />
+						<rect x="4" y="15" width="6" height="3.5" rx="0.6" fill="#e2a64b" />
+						<path d="M16 14V8.5" stroke="#4fb487" stroke-width="2" stroke-linecap="round" />
+						<path d="M16 9.5c0-3.2 2.4-5.6 6.3-5.6 0 3.4-2.5 5.6-6.3 5.6Z" fill="#4fb487" />
+						<path d="M16 11c0-2.6-2-4.4-5.1-4.4 0 2.7 2 4.4 5.1 4.4Z" fill="#bfe8d3" />
+					</svg>
+					SeedKit
+				</div>
+				<h1>Seed data that passes every constraint</h1>
+				<p class="sub">Realistic rows for PostgreSQL, MySQL, and SQLite, generated from your schema.</p>
+				<div class="byline">
+					<div class="name">Developed by <strong>Kenny Igbechi</strong></div>
+					<div class="url">github.com/kclaka/seedkit</div>
+				</div>
+			</div>
+			<div class="right">
+				<div class="cmd"><span>$</span> seedkit generate --rows 1000</div>
+				<div class="grid">
+				<table>
+					<thead>
+						<tr><th></th><th>email</th><th>plan</th></tr>
+					</thead>
+					<tbody>
+						<tr><th>1</th><td>peggie.goodwin@example.com</td><td>pro</td></tr>
+						<tr><th>2</th><td>nya.prohaska.1@example.com</td><td>pro</td></tr>
+						<tr><th>3</th><td>afton.green.2@example.com</td><td>free</td></tr>
+						<tr><th>4</th><td>nils.kozey.3@example.com</td><td>team</td></tr>
+						<tr><th>5</th><td>corrine.dietrich.4@example.com</td><td>team</td></tr>
+					</tbody>
+				</table>
+				</div>
+				<div class="ok">✓ every row passes UNIQUE and CHECK</div>
+			</div>
+		</div>
+	</body>
+</html>

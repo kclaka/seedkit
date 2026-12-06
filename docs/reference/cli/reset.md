@@ -1,0 +1,37 @@
+---
+myst:
+  html_meta:
+    description: "Empty the generated tables and reseed them in one transaction."
+---
+
+# seedkit reset
+
+```text
+seedkit reset [OPTIONS]
+```
+
+Deletes every row in the selected tables and inserts newly generated rows, in one transaction. Asks for confirmation first. See [Resetting a database](/guides/reset.md) for the details.
+
+```sh
+seedkit reset --rows 50
+seedkit reset --exclude audit_logs --yes
+seedkit reset --from-lock --yes
+```
+
+## Options
+
+`reset` takes every option of [`generate`](/reference/cli/generate.md) except the output options (`--output`, `--format`, and `--copy`), plus:
+
+| Option | Meaning |
+| --- | --- |
+| `-y`, `--yes` | Skip the confirmation prompt. Required when there's no terminal, as in CI. |
+
+`reset` needs a live database connection, so `--schema-file` isn't useful with it.
+
+## Errors
+
+| Message | Cause |
+| --- | --- |
+| `Pass --yes to confirm.` | No terminal to ask, and `--yes` wasn't given. |
+| `would delete rows that tables outside the reset reference` | A table you're not resetting has a foreign key into one you are. Include it, or exclude the table it references. |
+| `Reset cancelled.` | You answered no at the prompt. Nothing was changed. |

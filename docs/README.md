@@ -1,0 +1,48 @@
+# SeedKit docs
+
+The documentation site, built with [Sphinx](https://www.sphinx-doc.org/) and the Alabaster theme. Pages are [MyST Markdown](https://myst-parser.readthedocs.io/).
+
+```sh
+python3 -m venv .venv
+.venv/bin/pip install -r docs/requirements.txt
+.venv/bin/sphinx-build -W -b dirhtml -d docs/_build/doctrees docs docs/_build/html
+python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
+```
+
+`-W` turns warnings into errors, so a broken link between pages, a missing heading anchor, or a code block that doesn't parse fails the build.
+
+- Pages live in `start/`, `guides/`, and `reference/`. The table of contents is the `toctree` in `index.md`.
+- Link between pages with root paths to the source file, such as `[Locales](/guides/locales.md)` or `/guides/column-generators.md#null-rate`. Sphinx checks them.
+- The version shown comes from the workspace `Cargo.toml`.
+- `_templates/` holds the footer credit, the sponsor sidebar block, and the page metadata (author, structured data). `_static/custom.css` has the few changes to Alabaster.
+- `_static/og.png` is the preview card for shared links. Its source is `og/card.html`; regenerate it with a headless browser screenshot at 1200×630 (see the comment in that file).
+
+## Deploying
+
+The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/locales/` serve that page's `index.html`, `/guides/locales` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.
+
+Cloudflare **Workers Builds** builds and deploys the site from `main`. The Worker is connected to this repository with these settings:
+
+| Setting | Value |
+| --- | --- |
+| Worker name | `seedkit-docs` (must match `name` in `wrangler.jsonc`) |
+| Production branch | `main` |
+| Root directory | `docs` |
+| Build command | `pip install -r requirements.txt && sphinx-build -W -b dirhtml -d _build/doctrees . _build/html` |
+| Deploy command | `npx wrangler@4.166.0 deploy` |
+| Build watch paths | include `docs/*` and `Cargo.toml` |
+| Environment variable | `PYTHON_VERSION` = `3.13` |
+
+`.github/workflows/docs.yml` runs the same build on pull requests that touch `docs/`, so a broken page fails the PR before it reaches `main`.
+
+To try the Worker locally after a build:
+
+```sh
+cd docs && npx wrangler@4.166.0 dev
+```
+
+### The seedkit.org domain
+
+`seedkit.org` is declared as a custom domain in `wrangler.jsonc`, so each deploy attaches it to the Worker; Cloudflare creates the DNS record and certificate. To serve `www.seedkit.org` too, add it to `routes` the same way and add a redirect rule to `https://seedkit.org`.
+
+The site URL used in link previews and metadata is `https://seedkit.org/` (`site_url` in `conf.py`).
