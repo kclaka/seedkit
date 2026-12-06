@@ -21,10 +21,19 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 
 The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/locales/` serve that page's `index.html`, `/guides/locales` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.
 
-`.github/workflows/docs.yml` builds the site on pull requests that touch `docs/`, and on `main` also deploys it with Wrangler. It needs two repository secrets:
+Cloudflare **Workers Builds** builds and deploys the site from `main`. The Worker is connected to this repository with these settings:
 
-- `CLOUDFLARE_API_TOKEN`: an API token created from the **Edit Cloudflare Workers** template
-- `CLOUDFLARE_ACCOUNT_ID`: shown on the Workers & Pages overview in the Cloudflare dashboard
+| Setting | Value |
+| --- | --- |
+| Worker name | `seedkit-docs` (must match `name` in `wrangler.jsonc`) |
+| Production branch | `main` |
+| Root directory | `docs` |
+| Build command | `pip install -r requirements.txt && sphinx-build -W -b dirhtml -d _build/doctrees . _build/html` |
+| Deploy command | `npx wrangler@4.166.0 deploy` |
+| Build watch paths | include `docs/*` and `Cargo.toml` |
+| Environment variable | `PYTHON_VERSION` = `3.13` |
+
+`.github/workflows/docs.yml` runs the same build on pull requests that touch `docs/`, so a broken page fails the PR before it reaches `main`.
 
 To try the Worker locally after a build:
 
@@ -34,8 +43,6 @@ cd docs && npx wrangler@4.166.0 dev
 
 ### The seedkit.org domain
 
-1. Add `seedkit.org` to your Cloudflare account and point the registrar's nameservers at Cloudflare.
-2. In **Workers & Pages → seedkit-docs → Settings → Domains & Routes**, add `seedkit.org` as a custom domain. Cloudflare creates the DNS record and certificate.
-3. Optionally add `www.seedkit.org` the same way, with a redirect rule to `https://seedkit.org`.
+`seedkit.org` is declared as a custom domain in `wrangler.jsonc`, so each deploy attaches it to the Worker; Cloudflare creates the DNS record and certificate. To serve `www.seedkit.org` too, add it to `routes` the same way and add a redirect rule to `https://seedkit.org`.
 
 The site URL used in link previews and metadata is `https://seedkit.org/` (`site_url` in `conf.py`).
