@@ -63,7 +63,7 @@ h1#_top {
 /* A full-width rule above each section. Starlight wraps headings that have
    anchor links in a flex container, so the rule goes on the wrapper. */
 .sl-markdown-content .sl-heading-wrapper.level-h2,
-.sl-markdown-content h2:not(.sl-heading-wrapper h2) {
+.sl-markdown-content h2:not(.sl-heading-wrapper h2, :where(.not-content *)) {
 	margin-top: 2.5rem;
 	padding-top: 1.5rem;
 	border-top: 1px solid var(--sl-color-hairline);
@@ -118,9 +118,6 @@ h1#_top {
 	max-width: 72rem;
 }
 
-[data-has-hero] .sl-markdown-content {
-	max-width: 46rem;
-}
 
 /* Buttons: squarer than the default pill to match the tables. */
 .sl-link-button {
