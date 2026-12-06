@@ -25,7 +25,7 @@ Cloudflare **Workers Builds** builds and deploys the site from `main`. The Worke
 
 | Setting | Value |
 | --- | --- |
-| Worker name | `seedkit` (must match `name` in `wrangler.jsonc`) |
+| Worker name | `seedkit-docs` (must match `name` in `wrangler.jsonc`) |
 | Production branch | `main` |
 | Root directory | `docs` |
 | Build command | `pip install -r requirements.txt && sphinx-build -W -b dirhtml -d _build/doctrees . _build/html` |
