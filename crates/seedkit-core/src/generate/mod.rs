@@ -1,9 +1,9 @@
 pub mod correlated;
-pub mod custom;
 pub mod engine;
 pub mod existing;
 pub mod foreign_key;
 pub mod numeric;
+pub mod pattern;
 pub mod plan;
 pub mod providers;
 pub mod random;

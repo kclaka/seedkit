@@ -172,7 +172,9 @@ pub async fn load(
                 ensure!(
                     !matches!(
                         column.strategy,
-                        GenerationStrategy::Custom { .. } | GenerationStrategy::ValueList { .. }
+                        GenerationStrategy::ValueList { .. }
+                            | GenerationStrategy::Pattern(_)
+                            | GenerationStrategy::Range { .. }
                     ),
                     "Conflicting column override and existing_parents for {}.{name}",
                     spec.table

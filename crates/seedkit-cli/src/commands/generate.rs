@@ -348,15 +348,9 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             Some(
                 column_overrides
                     .iter()
-                    .filter(|(_, cfg)| cfg.values.is_some())
-                    .map(|(k, cfg)| {
-                        (
-                            k.clone(),
-                            seedkit_core::lock::types::ColumnOverrideLock {
-                                values: cfg.values.clone(),
-                                weights: cfg.weights.clone(),
-                            },
-                        )
+                    .filter_map(|(k, cfg)| {
+                        seedkit_core::lock::types::ColumnOverrideLock::capture(cfg)
+                            .map(|saved| (k.clone(), saved))
                     })
                     .collect(),
             )
