@@ -3,6 +3,9 @@
   "version": "2.1.1",
   "description": "Generate realistic, constraint-safe seed data for any database",
   "license": "MIT",
+  "homepage": "https://seedkit.org",
+  "bugs": "https://github.com/kclaka/seedkit/issues",
+  "funding": "https://github.com/sponsors/kclaka",
   "repository": {
     "type": "git",
     "url": "https://github.com/kclaka/seedkit"

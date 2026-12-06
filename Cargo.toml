@@ -11,7 +11,7 @@ authors = ["Kenny Igbechi"]
 license = "MIT"
 description = "Generate realistic, constraint-safe seed data for any database"
 repository = "https://github.com/kclaka/seedkit"
-homepage = "https://github.com/kclaka/seedkit"
+homepage = "https://seedkit.org"
 readme = "README.md"
 keywords = ["database", "seed", "fixtures", "postgres", "testing"]
 

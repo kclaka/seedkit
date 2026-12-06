@@ -11,6 +11,7 @@ homepage.workspace = true
 readme.workspace = true
 keywords.workspace = true
 description = "Generate realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite"
+documentation = "https://seedkit.org"
 categories = ["command-line-utilities", "database", "development-tools::testing"]
 exclude = ["tests/"]
 
