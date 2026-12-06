@@ -10,13 +10,23 @@ pub struct SqliteIntrospector {
     pool: SqlitePool,
 }
 
+/// Whether a table is one SQLite creates for itself, such as `sqlite_sequence`
+/// for AUTOINCREMENT or `sqlite_stat1` for ANALYZE. SQLite reserves every name
+/// starting with `sqlite_`, in any case, for these.
+pub(crate) fn is_internal_table(name: &str) -> bool {
+    name.get(..7)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sqlite_"))
+}
+
 impl SqliteIntrospector {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }
     }
 
     async fn introspect_tables(&self) -> Result<IndexMap<String, Table>> {
-        let query = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name";
+        // `_` is a LIKE wildcard, so escape it: only SQLite's reserved
+        // `sqlite_` names are internal, not every name starting "sqlite".
+        let query = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
         let rows = sqlx::query(query)
             .fetch_all(&self.pool)
             .await

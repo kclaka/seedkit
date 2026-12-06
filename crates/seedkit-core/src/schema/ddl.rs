@@ -163,6 +163,11 @@ impl Builder {
 
     fn create_table(&mut self, create: CreateTable) {
         let name = last_part(&create.name);
+        if self.schema.database_type == DatabaseType::SQLite
+            && super::sqlite::is_internal_table(&name)
+        {
+            return;
+        }
         let mut table = Table::new(name.clone());
         if self.schema.database_type == DatabaseType::PostgreSQL {
             table.schema_name = Some(self.namespace.clone());
@@ -867,6 +872,23 @@ mod tests {
             posts.columns["title"].max_length, None,
             "SQLite records no lengths"
         );
+    }
+
+    #[test]
+    fn sqlite_internal_tables_are_skipped() {
+        // `sqlite3 app.db .schema` prints the tables SQLite creates for
+        // AUTOINCREMENT and ANALYZE. Live introspection skips them.
+        let schema = parse(
+            "CREATE TABLE users (id INTEGER PRIMARY KEY AUTOINCREMENT, email TEXT);
+             CREATE TABLE sqlite_sequence(name,seq);
+             CREATE TABLE posts (id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id));
+             CREATE TABLE sqlite_stat1(tbl,idx,stat);
+             CREATE TABLE SQLITE_STAT4(tbl,idx,neq,nlt,ndlt,sample);
+             CREATE TABLE sqlitebackups (id INTEGER PRIMARY KEY);",
+            DatabaseType::SQLite,
+        );
+        let names: Vec<&str> = schema.tables.keys().map(String::as_str).collect();
+        assert_eq!(names, ["posts", "sqlitebackups", "users"]);
     }
 
     #[test]
