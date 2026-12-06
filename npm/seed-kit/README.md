@@ -97,6 +97,9 @@ seedkit generate --db postgres://localhost/myapp --rows 1000 --subset seedkit.di
 | `seedkit preview` | Preview sample rows without full generation |
 | `seedkit check` | Detect schema drift against lock file (CI-friendly) |
 | `seedkit graph` | Visualize table dependencies (Mermaid or Graphviz) |
+| `seedkit reset` | Empty the generated tables and reseed them in one transaction |
+
+No database running? `generate`, `preview`, `introspect`, `graph`, and `check` accept `--schema-file schema.sql --dialect postgres` (or `mysql`, `sqlite`) and read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead.
 
 ## Configuration
 
@@ -109,6 +112,7 @@ url = "postgres://localhost/myapp"
 [generate]
 rows = 500
 seed = 42
+locale = "de_DE"   # localized names, addresses, companies, and phones
 
 [tables.users]
 rows = 1000
@@ -120,6 +124,19 @@ rows = 5000
 [columns."products.color"]
 values = ["red", "blue", "green", "black", "white"]
 weights = [0.25, 0.20, 0.20, 0.20, 0.15]
+
+# Patterns, ranges, generators, and null rates
+[columns."orders.number"]
+pattern = "INV-{row:06}"
+
+[columns."order_items.quantity"]
+range = [1, 5]
+
+[columns."accounts.employer"]
+semantic = "CompanyName"
+
+[columns."users.bio"]
+null_rate = 0.4
 ```
 
 ## Supported Platforms
