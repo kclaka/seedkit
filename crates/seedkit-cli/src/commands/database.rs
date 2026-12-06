@@ -5,23 +5,52 @@ use seedkit_core::config::{read_config, SeedKitConfig};
 use seedkit_core::schema::introspect::{database_type_from_url, SchemaIntrospector};
 use seedkit_core::schema::types::{DatabaseSchema, DatabaseType};
 
+use crate::args::{Dialect, SchemaFile};
+
+/// Message for commands that need a live connection.
+pub fn needs_database(action: &str) -> anyhow::Error {
+    anyhow::anyhow!(
+        "{action} writes to or reads from a database, so it can't be used with --schema-file"
+    )
+}
+
 pub async fn introspect_configured(
     db: Option<&str>,
     namespace: Option<&str>,
+    file: &SchemaFile,
 ) -> Result<DatabaseSchema> {
     let config = read_config(Path::new("."))?;
-    Ok(introspect(db, namespace, config.as_ref()).await?.1)
+    Ok(introspect(db, namespace, config.as_ref(), file).await?.1)
 }
 
+/// The database URL and schema. With `--schema-file`, the schema comes from
+/// the file, no connection is made, and the URL is empty.
 pub async fn introspect(
     db: Option<&str>,
     namespace: Option<&str>,
     config: Option<&SeedKitConfig>,
+    file: &SchemaFile,
 ) -> Result<(String, DatabaseSchema)> {
-    let db_url = resolve_db_url(db, config)?;
     let namespace = namespace
         .or_else(|| config.and_then(|cfg| cfg.database.schema.as_deref()))
         .unwrap_or("public");
+    if let (Some(path), Some(dialect)) = (&file.schema_file, file.dialect) {
+        let sql = std::fs::read_to_string(path)
+            .with_context(|| format!("Failed to read schema file {}", path.display()))?;
+        let database_type = match dialect {
+            Dialect::Postgres => DatabaseType::PostgreSQL,
+            Dialect::Mysql => DatabaseType::MySQL,
+            Dialect::Sqlite => DatabaseType::SQLite,
+        };
+        let name = path
+            .file_stem()
+            .map(|stem| stem.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "schema".into());
+        let schema = seedkit_core::schema::ddl::parse_schema(&sql, database_type, &name, namespace)
+            .with_context(|| format!("Reading {}", path.display()))?;
+        return Ok((String::new(), schema));
+    }
+    let db_url = resolve_db_url(db, config)?;
     let schema = match database_type_from_url(&db_url)? {
         DatabaseType::PostgreSQL => {
             let pool = sqlx::postgres::PgPoolOptions::new()

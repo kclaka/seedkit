@@ -11,6 +11,9 @@ use seedkit_core::schema::types::DatabaseSchema;
 use crate::args::ResetArgs;
 
 pub async fn run(args: &ResetArgs) -> Result<()> {
+    if args.options.schema_file.schema_file.is_some() {
+        return Err(super::database::needs_database("seedkit reset"));
+    }
     let prepared = super::generate::prepare(&args.options).await?;
     let tables: Vec<String> = prepared
         .plan

@@ -11,9 +11,13 @@ use crate::args::GraphArgs;
 
 pub async fn run(args: &GraphArgs) -> Result<()> {
     let config = read_config(Path::new("."))?;
-    let (_, schema) =
-        super::database::introspect(args.db.as_deref(), args.schema.as_deref(), config.as_ref())
-            .await?;
+    let (_, schema) = super::database::introspect(
+        args.db.as_deref(),
+        args.schema.as_deref(),
+        config.as_ref(),
+        &args.schema_file,
+    )
+    .await?;
 
     // Break cycles where `generate` does, so the diagram matches the output.
     let hints = config.map(|c| c.graph.break_cycle_at).unwrap_or_default();

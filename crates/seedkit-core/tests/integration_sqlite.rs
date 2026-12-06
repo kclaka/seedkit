@@ -86,3 +86,77 @@ async fn quoted_names_and_expression_indexes_introspect() {
         .collect();
     assert_eq!(unique, [vec!["code".to_string()]]);
 }
+
+#[tokio::test]
+async fn schema_files_match_live_sqlite_introspection() {
+    let ddl =
+        "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE, name VARCHAR(40));
+        CREATE TABLE posts (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            author_id INTEGER NOT NULL REFERENCES users(id),
+            editor INTEGER REFERENCES users,
+            status TEXT NOT NULL CHECK (status IN ('draft', 'live')),
+            UNIQUE (author_id, status)
+        );
+        CREATE TABLE tags (post_id INTEGER, label TEXT, PRIMARY KEY (post_id, label));";
+    let pool = SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(ddl).execute(&pool).await.unwrap();
+    let live = SqliteIntrospector::new(pool).introspect().await.unwrap();
+    let parsed = seedkit_core::schema::ddl::parse_schema(
+        ddl,
+        seedkit_core::schema::types::DatabaseType::SQLite,
+        "sqlite",
+        "public",
+    )
+    .unwrap();
+    let shape = |schema: &seedkit_core::schema::types::DatabaseSchema| {
+        let mut lines = Vec::new();
+        for (table_name, table) in &schema.tables {
+            for (column_name, c) in &table.columns {
+                lines.push(format!(
+                    "{table_name}.{column_name}: {:?} {} nullable={} auto={} pos={}",
+                    c.data_type, c.raw_type, c.nullable, c.is_auto_increment, c.ordinal_position
+                ));
+            }
+            lines.push(format!(
+                "{table_name} pk {:?}",
+                table.primary_key.as_ref().map(|p| &p.columns)
+            ));
+            let mut keys: Vec<String> = table
+                .foreign_keys
+                .iter()
+                .map(|fk| {
+                    format!(
+                        "fk {:?}->{}{:?}",
+                        fk.source_columns, fk.referenced_table, fk.referenced_columns
+                    )
+                })
+                .chain(
+                    table
+                        .unique_constraints
+                        .iter()
+                        .map(|u| format!("unique {:?}", u.columns)),
+                )
+                .collect();
+            keys.sort();
+            lines.extend(keys.into_iter().map(|k| format!("{table_name} {k}")));
+            let lists = table
+                .check_constraints
+                .iter()
+                .filter(|c| {
+                    matches!(
+                        c.parsed,
+                        Some(seedkit_core::schema::types::ParsedCheck::InValues { .. })
+                    )
+                })
+                .count();
+            lines.push(format!("{table_name} in-lists {lists}"));
+        }
+        lines
+    };
+    assert_eq!(shape(&parsed), shape(&live));
+}
