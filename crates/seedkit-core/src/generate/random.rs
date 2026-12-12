@@ -8,7 +8,9 @@ use sha2::{Digest, Sha256};
 pub enum GeneratorVersion {
     SequentialV1,
     FieldsV2,
-    /// V3 is reserved for sampled row counts. V4 adds constraint-aware generation.
+    /// Scale sampled ratios from each parent's resolved count.
+    RatiosV3,
+    /// Retain V3 counts and apply constraint-aware generation.
     #[default]
     ConstraintsV4,
 }

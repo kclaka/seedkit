@@ -25,7 +25,7 @@
 
 ---
 
-SeedKit reads your database schema and generates rows that satisfy its foreign keys, unique and check constraints, and enum types, so the data loads on the first try. The same seed gives the same rows on every machine.
+SeedKit reads your database schema and generates rows that satisfy its foreign keys, unique and check constraints, and enum types, so the data loads on the first try. Replay a committed lock file to reproduce the same rows and timestamps on every machine.
 
 ```console
 $ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql

@@ -19,7 +19,7 @@ seedkit generate --from-lock --output seed.sql    # identical seed.sql
 ## What it records
 
 - the random seed and the generator version
-- row counts, included and excluded tables, the locale, and cycle break points
+- the default row count, table overrides, included and excluded tables, the locale, and cycle break points
 - the column generators from `seedkit.toml`
 - the selected [scenario](/guides/scenarios.md), in full
 - the classifications returned by [`--ai`](/guides/ai-classification.md), so replay doesn't call the API
@@ -88,6 +88,14 @@ The `constraints-v4` generator applies null rates to deferred foreign keys, retr
 SeedKit keeps the earlier generator for simple plans that don't need the new rules. Older binaries cannot read a generator version they don't recognize.
 
 SeedKit rejects an unsafe cycle configuration before export even on replay. If the error names a deferred key with a `values`, `pattern`, or `range` override, remove the override or choose another [cycle break point](/reference/configuration.md#graph) and generate a fresh lock.
+
+## Replaying sampled row counts
+
+The lock records the inputs to [sampled ratios](/guides/sampling.md#row-counts), so the generator version determines how SeedKit calculates each table's size.
+
+Locks from SeedKit 2.1.2 and earlier (`fields-v2`, `sequential-v1`, or no generator version) keep the original calculation. Each ratio uses the parent's configured count or the default. With a default of 10, two teams per organization and three members per team, replay still creates 20 teams and 30 members.
+
+Both `ratios-v3` and `constraints-v4` scale each table using its parent’s final row count. The same example creates 20 teams and 60 members. To adopt these rules, generate a new lock with `--subset` and omit `--from-lock`.
 
 ## Merge conflicts
 

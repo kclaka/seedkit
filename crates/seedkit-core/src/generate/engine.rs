@@ -60,8 +60,11 @@ pub fn execute_plan(
         deferred_updates: Vec::new(),
     };
 
-    // Register unique constraints (both single and composite)
+    // Check all counts and register unique constraints before allocating rows.
     for table_plan in &plan.table_plans {
+        if let Some(message) = table_plan.sampled_count_warning() {
+            return Err(SeedKitError::Config { message });
+        }
         if let Some(table) = schema.tables.get(&table_plan.table_name) {
             for uc in &table.unique_constraints {
                 let Some(predicate) = &uc.predicate else {
@@ -94,10 +97,19 @@ pub fn execute_plan(
         }
     }
 
-    let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
+    let total_rows = plan.total_rows();
     let mut rows_generated = 0usize;
 
     for table_plan in &plan.table_plans {
+        let mut table_rows = Vec::new();
+        table_rows
+            .try_reserve_exact(table_plan.row_count)
+            .map_err(|_| SeedKitError::Config {
+                message: format!(
+                    "Cannot allocate {} rows for {}. Reduce the row count.",
+                    table_plan.row_count, table_plan.table_name
+                ),
+            })?;
         let bound;
         let table_plan = if let Some(rules) = plan.scenario.get(&table_plan.table_name) {
             bound = rules
@@ -115,8 +127,6 @@ pub fn execute_plan(
         } else {
             table_plan
         };
-        let mut table_rows = Vec::with_capacity(table_plan.row_count);
-
         for row_idx in 0..table_plan.row_count {
             let row = generate_row(
                 table_plan,
@@ -963,6 +973,7 @@ mod tests {
                 records: Vec::new(),
                 table_name: table.to_string(),
                 row_count,
+                sampled_ratio: None,
                 column_plans: vec![ColumnGenerationPlan {
                     column_name: column.to_string(),
                     semantic_type: crate::classify::semantic::SemanticType::Unknown,

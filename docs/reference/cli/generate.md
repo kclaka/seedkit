@@ -37,7 +37,7 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 | `--table-rows TABLE=N,...` | Row counts for particular tables, such as `users=500,orders=2000`. |
 | `--include TABLE,...` | Only these tables. |
 | `--exclude TABLE,...` | All tables except these. |
-| `--seed N` | Random seed. The same seed and schema give the same rows. Default: random, recorded in the lock. |
+| `--seed N` | Random seed. Use `--from-lock` to reproduce the reference time as well. Default: random, recorded in the lock. |
 | `--scenario NAME` | A named fixture from `[scenarios]` in `seedkit.toml`. See [Scenarios](/guides/scenarios.md). |
 | `--locale CODE` | Localize names, places, companies, and phone numbers, such as `de_DE`. See [Locales](/guides/locales.md). |
 | `--subset PATH` | Follow distributions from a profile written by [`seedkit sample`](/reference/cli/sample.md). |
@@ -48,7 +48,7 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 
 | Option | Meaning |
 | --- | --- |
-| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--table-rows`, `--include`, `--exclude`, `--scenario`, or `--locale`. |
+| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--table-rows`, `--include`, `--exclude`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
 
 ## Output
