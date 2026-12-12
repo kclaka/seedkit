@@ -72,6 +72,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
         name: Some("users_pkey".to_string()),
     });
     users.unique_constraints.push(UniqueConstraint {
+        predicate: None,
         name: Some("users_email_key".to_string()),
         columns: vec!["email".to_string()],
     });
@@ -198,6 +199,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
         is_deferrable: false,
     });
     products.unique_constraints.push(UniqueConstraint {
+        predicate: None,
         name: Some("products_sku_key".to_string()),
         columns: vec!["sku".to_string()],
     });

@@ -1,11 +1,28 @@
 use std::collections::{HashMap, HashSet};
 
+use indexmap::IndexMap;
+
+use crate::generate::predicate::RowFilter;
 use crate::generate::value::Value;
+use crate::schema::types::UniqueConstraint;
+
+/// A partial unique index whose WHERE clause can be evaluated: its columns
+/// are unique only among rows the clause matches.
+struct PartialUnique {
+    columns: Vec<String>,
+    predicate: String,
+    filter: RowFilter,
+    /// Tracker key: the columns plus the predicate, so a partial index never
+    /// shares values with a full one on the same columns.
+    key: Vec<String>,
+}
 
 /// Tracks generated values for unique constraint enforcement.
 pub struct UniqueTracker {
     /// Map from constraint key (table + columns) to set of seen values.
     constraints: HashMap<(String, Vec<String>), HashSet<Vec<String>>>,
+    /// Partial unique indexes, by table.
+    partial: HashMap<String, Vec<PartialUnique>>,
     /// Maximum retries before giving up.
     pub max_retries: usize,
 }
@@ -14,6 +31,7 @@ impl UniqueTracker {
     pub fn new() -> Self {
         Self {
             constraints: HashMap::new(),
+            partial: HashMap::new(),
             max_retries: 1000,
         }
     }
@@ -52,6 +70,81 @@ impl UniqueTracker {
         value: &Value,
     ) -> bool {
         self.try_insert(table_name, &[column_name.to_string()], &[value])
+    }
+
+    /// Register a partial unique index, enforced only for matching rows.
+    pub fn register_partial(
+        &mut self,
+        table_name: &str,
+        columns: &[String],
+        predicate: &str,
+        filter: RowFilter,
+    ) {
+        let mut key = columns.to_vec();
+        key.push(format!("\0WHERE {predicate}"));
+        self.register_constraint(table_name, &key);
+        self.partial
+            .entry(table_name.to_owned())
+            .or_default()
+            .push(PartialUnique {
+                columns: columns.to_vec(),
+                predicate: predicate.to_owned(),
+                filter,
+                key,
+            });
+    }
+
+    /// Whether a constraint is tracked as a partial index (rather than on
+    /// every row).
+    pub fn is_partial(&self, table_name: &str, unique: &UniqueConstraint) -> bool {
+        unique.predicate.as_ref().is_some_and(|predicate| {
+            self.partial.get(table_name).is_some_and(|indexes| {
+                indexes
+                    .iter()
+                    .any(|p| p.columns == unique.columns && &p.predicate == predicate)
+            })
+        })
+    }
+
+    /// The row's key for each partial index it falls under.
+    fn partial_keys<'a>(
+        &'a self,
+        table_name: &str,
+        row: &'a IndexMap<String, Value>,
+    ) -> impl Iterator<Item = (&'a Vec<String>, Vec<&'a Value>)> + 'a {
+        self.partial
+            .get(table_name)
+            .into_iter()
+            .flatten()
+            .filter(move |p| p.filter.matches(row))
+            .filter_map(move |p| {
+                let values: Option<Vec<&Value>> = p
+                    .columns
+                    .iter()
+                    .map(|c| row.get(c).filter(|v| !v.is_null()))
+                    .collect();
+                Some((&p.key, values?))
+            })
+    }
+
+    /// Whether the row repeats a key among the rows of a partial index it
+    /// falls under.
+    pub fn partial_collision(&self, table_name: &str, row: &IndexMap<String, Value>) -> bool {
+        self.partial_keys(table_name, row)
+            .any(|(key, values)| self.contains(table_name, key, &values))
+    }
+
+    /// Record the row's keys for the partial indexes it falls under.
+    pub fn insert_partial(&mut self, table_name: &str, row: &IndexMap<String, Value>) {
+        let keys: Vec<(Vec<String>, Vec<String>)> = self
+            .partial_keys(table_name, row)
+            .map(|(key, values)| (key.clone(), value_key(&values)))
+            .collect();
+        for (key, values) in keys {
+            if let Some(seen) = self.constraints.get_mut(&constraint_key(table_name, &key)) {
+                seen.insert(values);
+            }
+        }
     }
 
     /// Get the number of unique values tracked for a constraint.

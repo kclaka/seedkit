@@ -38,6 +38,7 @@ fn orders() -> DatabaseSchema {
         name: None,
     });
     table.unique_constraints.push(UniqueConstraint {
+        predicate: None,
         name: None,
         columns: vec!["code".into()],
     });

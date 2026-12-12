@@ -309,6 +309,7 @@ impl MySqlIntrospector {
         for ((table_name, constraint_name), columns) in uc_map {
             if let Some(table) = tables.get_mut(&table_name) {
                 table.unique_constraints.push(UniqueConstraint {
+                    predicate: None,
                     name: Some(constraint_name),
                     columns,
                 });
