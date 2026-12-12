@@ -578,7 +578,7 @@ fn check_constraint(name: Option<String>, expr: &Expr) -> CheckConstraint {
     let expression = expr.to_string();
     CheckConstraint {
         name,
-        parsed: super::postgres::parse_check_constraint(&expression),
+        parsed: super::checks::parse_check_expr(expr),
         expression,
     }
 }
