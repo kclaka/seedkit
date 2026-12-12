@@ -542,7 +542,13 @@ async fn test_mysql_generate_500_rows() {
 
 #[tokio::test]
 async fn replace_direct_clears_self_referencing_tables() {
-    let Some(url) = get_mysql_url() else { return };
+    // The positive reset case needs access to the full InnoDB catalog.
+    let Some(url) = std::env::var("TEST_MYSQL_ADMIN_URL")
+        .ok()
+        .or_else(get_mysql_url)
+    else {
+        return;
+    };
     let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
     setup_schema(
         &pool,
