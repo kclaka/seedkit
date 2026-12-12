@@ -49,6 +49,29 @@ fn get_mysql_url() -> Option<String> {
     std::env::var("TEST_MYSQL_URL").ok()
 }
 
+#[tokio::test]
+async fn default_generated_distinguishes_literal_and_function() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE items (code VARCHAR(64) DEFAULT 'uuid()');",
+    )
+    .await;
+    let reader = MySqlIntrospector::new(pool.clone(), extract_db_name(&url));
+    let literal = reader.introspect().await.unwrap();
+    sqlx::query("ALTER TABLE items MODIFY code VARCHAR(64) DEFAULT (uuid())")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let generated = reader.introspect().await.unwrap();
+    let hash = compute_schema_hash(&literal);
+    assert_eq!(hash, compute_schema_hash(&generated));
+    assert!(check_drift(&literal, &hash, &generated)
+        .summary()
+        .contains("items.code: default_changed"));
+}
+
 /// Fixed base time for deterministic tests.
 fn fixed_base_time() -> chrono::NaiveDateTime {
     chrono::NaiveDateTime::new(

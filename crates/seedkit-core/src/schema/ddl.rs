@@ -2,13 +2,15 @@
 //!
 //! `--schema-file schema.sql --dialect postgres|mysql|sqlite` builds the
 //! schema from `CREATE TABLE`, `CREATE TYPE … AS ENUM`, `CREATE UNIQUE INDEX`,
-//! and `ALTER TABLE … ADD CONSTRAINT` / `SET DEFAULT nextval(…)` statements,
-//! so seed data can be generated without a running database. Everything else,
+//! and `ALTER TABLE` statements that add constraints, set defaults or add
+//! identities. This supports generation without a running database. Everything else,
 //! including a whole `pg_dump --schema-only` preamble, is skipped.
 //!
 //! The result mirrors what live introspection reports for the same DDL in
 //! everything generation depends on: types, nullability, identity columns,
 //! keys, uniqueness, enum labels, and CHECK constraints.
+
+use std::collections::BTreeSet;
 
 use indexmap::IndexMap;
 use sqlparser::ast::{
@@ -41,8 +43,30 @@ pub fn parse_schema(
         namespace: namespace.to_owned(),
         deferred: Vec::new(),
         without_rowid: Default::default(),
+        enum_types: IndexMap::new(),
+        other_schemas: BTreeSet::new(),
     };
-    for statement in statements(&strip_client_commands(sql), dialect.as_ref())? {
+    let statements = statements(&strip_client_commands(sql), dialect.as_ref())?;
+    // Types can be referenced across schema boundaries, including when
+    // a same-named type exists in the selected schema.
+    for statement in &statements {
+        if let Statement::CreateType {
+            name,
+            representation: Some(UserDefinedTypeRepresentation::Enum { labels }),
+        } = statement
+        {
+            let ns = builder
+                .qualifier(name)
+                .unwrap_or_else(|| namespace.to_owned());
+            let name = builder.object_name(name);
+            let values: Vec<_> = labels.iter().map(|l| l.value.clone()).collect();
+            if ns == namespace {
+                builder.schema.enums.insert(name.clone(), values.clone());
+            }
+            builder.enum_types.insert((ns, name), values);
+        }
+    }
+    for statement in statements {
         builder.apply(statement);
     }
     builder.finish()
@@ -86,10 +110,11 @@ fn statements(sql: &str, dialect: &dyn Dialect) -> Result<Vec<Statement>> {
         if text.trim().is_empty() {
             continue;
         }
-        match Parser::new(dialect)
-            .with_tokens(chunk.to_vec())
-            .parse_statement()
-        {
+        let mut tokens = chunk.to_vec();
+        if dialect.is::<PostgreSqlDialect>() {
+            strip_identity_sequence_name(&mut tokens);
+        }
+        match Parser::new(dialect).with_tokens(tokens).parse_statement() {
             Ok(statement) => parsed.push(statement),
             Err(err) if is_create_table(&text) => {
                 let preview: String = text.trim().chars().take(120).collect();
@@ -101,6 +126,31 @@ fn statements(sql: &str, dialect: &dyn Dialect) -> Result<Vec<Statement>> {
         }
     }
     Ok(parsed)
+}
+
+/// sqlparser supports identity options except pg_dump's SEQUENCE NAME.
+/// Remove just that option, keeping quoted identifiers and strings intact.
+fn strip_identity_sequence_name(tokens: &mut Vec<Token>) {
+    use sqlparser::keywords::Keyword;
+    let keyword = |t: &Token, k| matches!(t, Token::Word(w) if w.keyword == k);
+    if !tokens.iter().any(|t| keyword(t, Keyword::IDENTITY)) {
+        return;
+    }
+    tokens.retain(|t| !matches!(t, Token::Whitespace(_)));
+    while let Some(i) = tokens.windows(6).position(|w| {
+        keyword(&w[0], Keyword::AS)
+            && keyword(&w[1], Keyword::IDENTITY)
+            && w[2] == Token::LParen
+            && keyword(&w[3], Keyword::SEQUENCE)
+            && keyword(&w[4], Keyword::NAME)
+            && matches!(w[5], Token::Word(_))
+    }) {
+        let mut end = i + 6;
+        while matches!(&tokens[end..], [Token::Period, Token::Word(_), ..]) {
+            end += 2;
+        }
+        tokens.drain(i + 3..end);
+    }
 }
 
 fn is_create_table(text: &str) -> bool {
@@ -121,7 +171,8 @@ enum Deferred {
     Constraint(String, Box<TableConstraint>),
     /// Table, columns, index name, and the WHERE clause of a partial index.
     UniqueIndex(String, Vec<String>, Option<String>, Option<String>),
-    Default(String, String, String),
+    Default(String, String, Box<Expr>),
+    Identity(String, String),
 }
 
 struct Builder {
@@ -129,6 +180,8 @@ struct Builder {
     namespace: String,
     deferred: Vec<Deferred>,
     without_rowid: std::collections::HashSet<String>,
+    enum_types: IndexMap<(String, String), Vec<String>>,
+    other_schemas: BTreeSet<String>,
 }
 
 impl Builder {
@@ -143,28 +196,19 @@ impl Builder {
     fn apply(&mut self, statement: Statement) {
         if self.schema.database_type == DatabaseType::PostgreSQL {
             let object = match &statement {
-                Statement::CreateType { name, .. } => name,
                 Statement::CreateTable(table) => &table.name,
                 Statement::CreateIndex(index) => &index.table_name,
                 Statement::AlterTable(alter) => &alter.name,
                 _ => return,
             };
-            if self
-                .qualifier(object)
-                .is_some_and(|ns| ns != self.namespace)
-            {
+            if let Some(ns) = self.qualifier(object).filter(|ns| *ns != self.namespace) {
+                if matches!(statement, Statement::CreateTable(_)) {
+                    self.other_schemas.insert(ns);
+                }
                 return;
             }
         }
         match statement {
-            Statement::CreateType {
-                name,
-                representation: Some(UserDefinedTypeRepresentation::Enum { labels }),
-            } => {
-                let labels = labels.into_iter().map(|l| l.value).collect();
-                let name = self.object_name(&name);
-                self.schema.enums.insert(name, labels);
-            }
             Statement::CreateTable(table) => self.create_table(table),
             Statement::CreateIndex(index) => self.create_index(index),
             Statement::AlterTable(alter) => {
@@ -180,8 +224,14 @@ impl Builder {
                         } => self.deferred.push(Deferred::Default(
                             table.clone(),
                             self.ident(&column_name),
-                            value.to_string(),
+                            Box::new(value),
                         )),
+                        AlterTableOperation::AlterColumn {
+                            column_name,
+                            op: AlterColumnOperation::AddGenerated { .. },
+                        } => self
+                            .deferred
+                            .push(Deferred::Identity(table.clone(), self.ident(&column_name))),
                         _ => {}
                     }
                 }
@@ -289,7 +339,7 @@ impl Builder {
                 };
                 DataType::Enum(self.ident(&def.name))
             }
-            (_, name) => match self.enum_type(name) {
+            (_, name) => match self.enum_type(&def.data_type) {
                 Some((type_name, labels)) if !is_array => {
                     enum_values = Some(labels);
                     DataType::Enum(type_name)
@@ -342,8 +392,7 @@ impl Builder {
                 ColumnOption::NotNull => column.nullable = false,
                 ColumnOption::Null => column.nullable = true,
                 ColumnOption::Default(expr) => {
-                    column.has_default = true;
-                    column.record_expression(&expr.to_string());
+                    apply_default(&mut column, expr, db);
                 }
                 // SQLite reports a primary key column as nullable unless the
                 // DDL says NOT NULL, so only the other databases imply it.
@@ -379,17 +428,28 @@ impl Builder {
         if auto_increment && db == DatabaseType::MySQL {
             column.nullable = false;
         }
-        column.is_auto_increment = auto_increment;
+        column.is_auto_increment |= auto_increment;
         column
     }
 
-    fn enum_type(&self, name: &str) -> Option<(String, Vec<String>)> {
-        let unqualified = name.rsplit('.').next().unwrap_or(name).trim_matches('"');
-        self.schema
-            .enums
-            .iter()
-            .find(|(type_name, _)| type_name.eq_ignore_ascii_case(unqualified))
-            .map(|(type_name, labels)| (type_name.clone(), labels.clone()))
+    fn enum_type(&self, ty: &SqlType) -> Option<(String, Vec<String>)> {
+        let SqlType::Custom(name, _) = ty else {
+            return None;
+        };
+        let key = self.object_name(name);
+        let lookup = |ns: &str| {
+            let labels = self.enum_types.get(&(ns.to_owned(), key.clone()))?;
+            let name = if ns == self.namespace {
+                key.clone()
+            } else {
+                format!("{ns}.{key}")
+            };
+            Some((name, labels.clone()))
+        };
+        match self.qualifier(name) {
+            Some(ns) => lookup(&ns),
+            None => lookup(&self.namespace).or_else(|| lookup("public")),
+        }
     }
 
     fn table_constraint(&self, table: &mut Table, constraint: TableConstraint) {
@@ -503,10 +563,20 @@ impl Builder {
                         .get_mut(&table_name)
                         .and_then(|t| t.columns.get_mut(&column_name))
                     {
-                        column.is_auto_increment =
-                            expression.to_ascii_lowercase().contains("nextval(");
-                        column.record_expression(&expression);
+                        apply_default(column, &expression, self.schema.database_type);
+                    }
+                }
+                Deferred::Identity(table, name) => {
+                    if let Some(column) = self
+                        .schema
+                        .tables
+                        .get_mut(&table)
+                        .and_then(|table| table.columns.get_mut(&name))
+                    {
+                        column.is_auto_increment = true;
                         column.has_default = true;
+                        column.nullable = false;
+                        column.expression_hash = None;
                     }
                 }
             }
@@ -576,6 +646,18 @@ impl Builder {
             }
         }
         if self.schema.tables.is_empty() {
+            if let Some(example) = self.other_schemas.first() {
+                let found = self
+                    .other_schemas
+                    .iter()
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                return Err(config_error(format!(
+                    "No tables found in schema '{}'. Found tables in {found}. Try --schema {example}.",
+                    self.namespace
+                )));
+            }
             return Err(config_error(
                 "the schema file contains no CREATE TABLE statements".into(),
             ));
@@ -620,6 +702,18 @@ impl Builder {
     fn restore_table_order(&mut self) {
         self.schema.tables.sort_keys();
     }
+}
+
+fn apply_default(column: &mut Column, expr: &Expr, db: DatabaseType) {
+    column.has_default = true;
+    column.record_expression(&expr.to_string());
+    let mut value = expr;
+    while let Expr::Nested(inner) | Expr::Cast { expr: inner, .. } = value {
+        value = inner;
+    }
+    column.is_auto_increment = db == DatabaseType::PostgreSQL
+        && matches!(value, Expr::Function(f) if f.name.0.last().and_then(|p| p.as_ident())
+            .is_some_and(|id| id.value.eq_ignore_ascii_case("nextval")));
 }
 
 fn enum_labels(members: &[EnumMember]) -> Vec<String> {
@@ -739,6 +833,62 @@ mod tests {
 
     fn parse(sql: &str, db: DatabaseType) -> DatabaseSchema {
         parse_schema(sql, db, "app", "public").unwrap()
+    }
+
+    #[test]
+    fn schema_file_expression_fingerprints_are_stable_across_parser_upgrades() {
+        let schema = parse_schema(
+            "CREATE TABLE costs (qty integer DEFAULT (1 + 2), cost integer GENERATED ALWAYS AS (qty * 3) STORED, label text DEFAULT 'MiXeD');",
+            DatabaseType::PostgreSQL, "pin", "public"
+        ).unwrap();
+        // Structural digest captured with SeedKit 2.1.2, also used for the AI cache.
+        assert_eq!(
+            crate::check::compute_schema_hash(&schema),
+            "776e19b834075c6aad75d3599642c5c46c298f3e7d1b17072fb83aa709cf2ae5"
+        );
+        let cols = &schema.tables["costs"].columns;
+        for (name, expected) in [
+            (
+                "qty",
+                "545136b536339922d5a112e928fd2ef9efaca8cd53f64cc40a1737f8bbd31294",
+            ),
+            (
+                "cost",
+                "db2405a9eb87aa6a452b8c02cc80517f70c3c2c8eaa980660a9ff360d9d6c0a1",
+            ),
+            (
+                "label",
+                "e6c23575cd17e587f479f106871eb0d07c04c62cd4842bd6dcea94760109aa0b",
+            ),
+        ] {
+            assert_eq!(
+                cols[name].expression_hash.as_deref(),
+                Some(expected),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn defaults_and_identities_from_create_and_alter_table_agree() {
+        let schema = parse(
+            "CREATE TABLE ids (a int DEFAULT nextval('s'), b int,
+            c int GENERATED BY DEFAULT AS IDENTITY, d int, note TEXT DEFAULT 'nextval(');
+            ALTER TABLE ids ALTER COLUMN b SET DEFAULT nextval('s');
+            ALTER TABLE ids ALTER COLUMN d ADD GENERATED BY DEFAULT AS IDENTITY;
+            ALTER TABLE ids ALTER COLUMN note SET DEFAULT 'nextval(';",
+            DatabaseType::PostgreSQL,
+        );
+        let cols = &schema.tables["ids"].columns;
+        for name in ["a", "b", "c", "d"] {
+            assert!(
+                cols[name].is_auto_increment && cols[name].has_default,
+                "{name}"
+            );
+        }
+        assert_eq!(cols["a"].expression_hash, cols["b"].expression_hash);
+        assert!(!cols["note"].is_auto_increment && cols["note"].expression_hash.is_some());
+        assert!(!cols["d"].nullable);
     }
 
     #[test]

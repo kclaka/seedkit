@@ -33,6 +33,79 @@ fn ok(out: Output) -> String {
 
 const FILE: [&str; 4] = ["--schema-file", "schema.sql", "--dialect", "sqlite"];
 
+#[test]
+fn the_first_explicit_sequence_default_is_drift_even_if_the_hash_is_unchanged() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("schema.sql");
+    fs::write(
+        &path,
+        "CREATE TABLE users (id SERIAL PRIMARY KEY, username text);",
+    )
+    .unwrap();
+    let file = ["--schema-file", "schema.sql", "--dialect", "postgres"];
+    ok(seedkit(
+        dir,
+        &[&["generate", "--rows", "1"][..], &file].concat(),
+    ));
+    let before = fs::read_to_string(dir.join("seedkit.lock")).unwrap();
+    assert!(!before.contains("expression_hash"));
+    fs::write(&path, "CREATE TABLE users (id INTEGER NOT NULL DEFAULT nextval('other_seq') PRIMARY KEY, username text);").unwrap();
+    let result = seedkit(dir, &[&["check"][..], &file].concat());
+    assert!(!result.status.success());
+    assert!(String::from_utf8_lossy(&result.stdout).contains("users.id: default_changed"));
+    let replay = seedkit(dir, &[&["generate", "--from-lock"][..], &file].concat());
+    assert!(!replay.status.success());
+    assert!(String::from_utf8_lossy(&replay.stderr).contains("users.id: default_changed"));
+}
+
+#[test]
+fn pg_dump_selects_the_schema_resolves_external_enums_and_omits_sequence_columns() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    fs::write(
+        dir.join("dump.sql"),
+        r#"
+        CREATE TYPE public.kind AS ENUM ('external');
+        CREATE TYPE app.kind AS ENUM ('local');
+        CREATE TYPE "Other"."Kind" AS ENUM ('quoted');
+        CREATE TABLE app.t (
+            id bigint NOT NULL, seq integer DEFAULT nextval('s'::regclass),
+            local_kind kind NOT NULL, public_kind public.kind NOT NULL,
+            quoted "Other"."Kind" NOT NULL, label text DEFAULT 'nextval('
+        );
+        ALTER TABLE app.t ALTER COLUMN id ADD GENERATED ALWAYS AS IDENTITY (
+            SEQUENCE NAME app.t_id_seq
+            START WITH 1 INCREMENT BY 1 NO MINVALUE NO MAXVALUE CACHE 1
+        );
+        ALTER TABLE ONLY app.t ADD CONSTRAINT t_pkey PRIMARY KEY (id);
+        CREATE TABLE logs.ignored(id integer);
+    "#,
+    )
+    .unwrap();
+    let file = [
+        "generate",
+        "--schema-file",
+        "dump.sql",
+        "--dialect",
+        "postgres",
+    ];
+    let missing = seedkit(dir, &file);
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(!missing.status.success());
+    assert!(
+        error.contains("app, logs") && error.contains("--schema app"),
+        "{error}"
+    );
+    let args = [&file[..], &["--schema", "app", "--rows", "1"]].concat();
+    let sql = ok(seedkit(dir, &args));
+    assert!(
+        sql.contains(r#"INSERT INTO "app"."t" ("local_kind", "public_kind", "quoted", "label")"#),
+        "{sql}"
+    );
+    assert!(sql.contains("'local', 'external', 'quoted'"), "{sql}");
+}
+
 #[tokio::test]
 async fn generates_from_a_schema_file_without_a_database() {
     let temp = tempfile::tempdir().unwrap();

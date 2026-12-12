@@ -1,4 +1,6 @@
 use indexmap::IndexMap;
+use sqlparser::dialect::MySqlDialect;
+use sqlparser::tokenizer::{Token, Tokenizer};
 use sqlx::mysql::MySqlPool;
 use sqlx::Row;
 
@@ -49,6 +51,7 @@ impl MySqlIntrospector {
                 CAST(column_type AS CHAR) AS column_type,
                 CAST(is_nullable AS CHAR) AS is_nullable,
                 CAST(column_default AS CHAR) AS column_default,
+                CAST(VERSION() LIKE '%MariaDB%' AS SIGNED) AS is_mariadb,
                 CAST(generation_expression AS CHAR) AS generation_expression,
                 CAST(character_maximum_length AS SIGNED) AS character_maximum_length,
                 CAST(numeric_precision AS SIGNED) AS numeric_precision,
@@ -95,13 +98,22 @@ impl MySqlIntrospector {
 
             let mut column = Column::new(column_name.clone(), data_type, data_type_str);
             column.nullable = is_nullable == "YES";
-            column.has_default = column_default.is_some();
+            let maria = row.get::<i64, _>("is_mariadb") != 0;
+            // MariaDB spells a missing nullable default as the unquoted text NULL.
+            let default = column_default.filter(|s| !maria || s != "NULL");
+            column.has_default = default.is_some();
             if let Some(expr) = row
                 .get::<Option<String>, _>("generation_expression")
                 .filter(|s| !s.is_empty())
-                .or(column_default)
             {
-                column.record_expression(&expr);
+                column.record_expression(&normalize_expression(&expr));
+            } else if let Some(value) = default {
+                column.record_expression(&default_fingerprint_input(
+                    &value,
+                    &extra,
+                    maria,
+                    column.data_type.is_temporal(),
+                ));
             }
             column.is_auto_increment = is_auto;
             column.is_generated =
@@ -362,9 +374,88 @@ fn parse_mysql_enum_values(column_type: &str) -> Vec<String> {
     Vec::new()
 }
 
+// MySQL exposes literal bytes and labels expressions in EXTRA. MariaDB
+// quotes string literals and leaves expressions unquoted. Keep the kind
+// in the digest so DEFAULT 'uuid()' differs from DEFAULT (uuid()).
+fn default_fingerprint_input(value: &str, extra: &str, maria: bool, temporal: bool) -> String {
+    if maria {
+        if let Some(s) = value.strip_prefix('\'').and_then(|s| s.strip_suffix('\'')) {
+            return format!("literal:{}", s.replace("''", "'"));
+        }
+    }
+    let expression = extra.contains("DEFAULT_GENERATED")
+        || (maria && value.parse::<f64>().is_err())
+        || (temporal && value.to_ascii_lowercase().starts_with("current_timestamp"));
+    if expression {
+        format!("expr:{}", normalize_expression(value))
+    } else {
+        format!("literal:{value}")
+    }
+}
+
+fn normalize_expression(expr: &str) -> String {
+    let Ok(mut tokens) = Tokenizer::new(&MySqlDialect {}, expr).tokenize() else {
+        return expr.to_owned();
+    };
+    tokens.retain(|t| !matches!(t, Token::Whitespace(_)));
+    let mut tokens = tokens.as_slice();
+    // MySQL adds outer parentheses to some generated expressions.
+    while let [Token::LParen, inner @ .., Token::RParen] = tokens {
+        if super::checks::closing_paren(inner).is_some() {
+            break;
+        }
+        tokens = inner;
+    }
+    let parts: Vec<_> = tokens
+        .iter()
+        .map(|t| match t {
+            // Only fold SQL words. Case and whitespace inside literals are data.
+            Token::Word(w)
+                if w.quote_style.is_none()
+                    || w.value
+                        .chars()
+                        .all(|c| c.is_ascii_alphanumeric() || c == '_') =>
+            {
+                w.value.to_ascii_lowercase()
+            }
+            _ => t.to_string(),
+        })
+        .collect();
+    let normalized = parts.join(" ");
+    if normalized == "current_timestamp ( )" {
+        "current_timestamp".into()
+    } else {
+        normalized
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mysql_and_mariadb_metadata_preserve_literal_case_and_expression_kind() {
+        let mysql = |s, flag| default_fingerprint_input(s, flag, false, false);
+        let maria = |s| default_fingerprint_input(s, "", true, false);
+        assert_eq!(
+            mysql("CURRENT_TIMESTAMP", "DEFAULT_GENERATED"),
+            maria("current_timestamp()")
+        );
+        assert_eq!(mysql("I'm Bob", ""), maria("'I''m Bob'"));
+        assert_eq!(mysql("42", ""), maria("42"));
+        assert_eq!(mysql("uuid()", "DEFAULT_GENERATED"), maria("uuid()"));
+        assert_eq!(mysql("uuid()", ""), maria("'uuid()'"));
+        assert_ne!(mysql("uuid()", "DEFAULT_GENERATED"), mysql("uuid()", ""));
+        assert_ne!(mysql("Foo", ""), mysql("foo", ""));
+        assert_eq!(
+            normalize_expression("(`n` * 2)"),
+            normalize_expression("n * 2")
+        );
+        assert_ne!(
+            normalize_expression("concat(`n`, 'A')"),
+            normalize_expression("concat(n, 'a')")
+        );
+    }
 
     #[test]
     fn test_parse_mysql_enum_values() {

@@ -127,21 +127,17 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         }
         let lf = lock::read_lock_file(lock_path)?;
 
-        if !args.force
-            && !seedkit_core::check::schema_matches(&lf.schema_snapshot, &lf.schema_hash, &schema)
-        {
-            let current_hash = compute_schema_hash(&schema);
-            bail!(
-                "Schema has changed since {} was created.\n\
-                 Lock hash: {:.16}\n\
-                 Current:   {:.16}\n\
-                 \n\
-                 Run with --force to regenerate, or delete {} and run fresh.",
-                lock::LOCK_FILE_NAME,
-                lf.schema_hash,
-                current_hash,
-                lock::LOCK_FILE_NAME,
-            );
+        if !args.force {
+            let report = seedkit_core::check::check_lock(&lf, &schema);
+            if report.has_drift {
+                bail!(
+                    "Schema has changed since {} was created.\n{}\n\n\
+                     Run with --force to regenerate, or delete {} and run fresh.",
+                    lock::LOCK_FILE_NAME,
+                    report.summary(),
+                    lock::LOCK_FILE_NAME,
+                );
+            }
         }
         Some(lf)
     } else {
