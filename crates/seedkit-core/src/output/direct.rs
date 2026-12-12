@@ -332,7 +332,10 @@ async fn check_reset_scope(
             )
             .fetch_all(&mut **tx)
             .await
-            .map_err(catalog_error)?;
+            .map_err(|source| SeedKitError::Introspection {
+                query: "cannot verify incoming references in INNODB_FOREIGN, reset stopped before deletion".into(),
+                source,
+            })?;
             for (db, parent, child) in inbound {
                 let in_scope = |path: &str| {
                     path.split_once('/').is_some_and(|(database, table)| {

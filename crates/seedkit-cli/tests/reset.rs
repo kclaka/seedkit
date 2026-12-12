@@ -293,7 +293,10 @@ async fn mysql_refuses_cross_database_cascades() {
         format!("CREATE TABLE `{name}`.audit(user_id INT, FOREIGN KEY(user_id) REFERENCES `{app}`.`{name}`(id) ON DELETE CASCADE)"),
         format!("INSERT INTO `{name}`.audit VALUES (41)"),
     ] { sqlx::query(&sql).execute(&pool).await.unwrap(); }
-    let out = server_reset(&url, &["--include", &name]);
+    // Some MySQL versions restrict the global InnoDB catalog to PROCESS.
+    // A restricted account must fail closed even when it cannot see audit.
+    let restricted = server_reset(&url, &["--include", &name]);
+    let out = server_reset(&admin, &["--include", &name]);
     let remaining: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{name}`.audit"))
         .fetch_one(&pool)
         .await
@@ -306,6 +309,12 @@ async fn mysql_refuses_cross_database_cascades() {
         .execute(&pool)
         .await
         .unwrap();
+    let reason = String::from_utf8_lossy(&restricted.stderr);
+    assert!(
+        !restricted.status.success()
+            && (reason.contains("audit") || reason.contains("INNODB_FOREIGN")),
+        "{reason}"
+    );
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("audit"),
