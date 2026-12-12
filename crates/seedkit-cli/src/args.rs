@@ -124,7 +124,7 @@ pub struct GenerationOptions {
     pub schema_file: SchemaFile,
 
     /// Use LLM for enhanced semantic classification
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from_lock")]
     pub ai: bool,
 
     /// LLM model to use with --ai
@@ -181,7 +181,7 @@ pub struct PreviewArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
 
-    /// Maximum rows displayed per table (defaults to --rows or 5)
+    /// Rows to display per table (defaults to --rows or 5, at most 1000)
     #[arg(long)]
     pub limit: Option<usize>,
 }

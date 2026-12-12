@@ -312,6 +312,9 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     let locked_subset = restored_lock
         .as_ref()
         .and_then(|lf| lf.config.subset.as_ref());
+    if restored_lock.is_some() && args.subset.is_some() && locked_subset.is_none() {
+        bail!("Cannot add --subset to a lock created without a profile. Generate without --from-lock to use a new profile.");
+    }
     let subset_path = args
         .subset
         .as_deref()
@@ -337,7 +340,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         (None, None)
     };
 
-    let mut plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build_with_version(
         &schema,
         &classifications,
         &filtered_order,
@@ -348,10 +351,8 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         base_time,
         &column_overrides,
         dist_profiles.as_deref(),
+        restored_lock.as_ref().map(|lf| lf.generator_version),
     );
-    if let Some(lf) = &restored_lock {
-        plan.generator_version = lf.generator_version;
-    }
     plan.locale = match &restored_lock {
         Some(lf) => lf.config.locale.unwrap_or_default(),
         None => args
@@ -484,7 +485,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
     // Phase 3: Generate data
-    let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
+    let total_rows = plan.total_rows();
     let pb3 = ProgressBar::new(total_rows as u64);
     pb3.set_style(
         ProgressStyle::default_bar()
@@ -707,7 +708,15 @@ fn write_output<W: Write>(
         OutputFormat::Sql => output::sql::write_sql(writer, data, schema),
         OutputFormat::Json => output::json::write_json(writer, data),
         OutputFormat::Csv => output::csv::write_csv(writer, data),
-    }
+    }?;
+    // BufWriter discards errors during drop. Finish before reporting success
+    // or replacing the lock for an export that may never reach the reader.
+    writer
+        .flush()
+        .map_err(|source| seedkit_core::error::SeedKitError::Output {
+            message: "flushing generated output".into(),
+            source,
+        })
 }
 
 #[cfg(test)]
@@ -715,6 +724,27 @@ mod output_tests {
     use super::*;
     use clap::Parser;
     use seedkit_core::generate::value::Value;
+
+    #[test]
+    fn final_buffered_write_errors_are_returned() {
+        struct Broken;
+        impl Write for Broken {
+            fn write(&mut self, _: &[u8]) -> std::io::Result<usize> {
+                Err(std::io::ErrorKind::BrokenPipe.into())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let data = engine::GeneratedData {
+            tables: Default::default(),
+            deferred_updates: vec![],
+        };
+        let schema = DatabaseSchema::new(DatabaseType::SQLite, "test".into());
+        let args = GenerateArgs::parse_from(["seedkit"]);
+        let err = write_output(&mut BufWriter::new(Broken), &args, &data, &schema).unwrap_err();
+        assert!(err.to_string().contains("flushing generated output"));
+    }
 
     #[test]
     fn copy_to_stdout_emits_default_inserts_and_copy_blocks() {

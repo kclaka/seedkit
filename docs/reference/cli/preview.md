@@ -10,7 +10,7 @@ myst:
 seedkit preview [OPTIONS]
 ```
 
-Runs the same plan as `generate`, with the same configuration and table selection, and prints a few rows of each table. It doesn't write to the database or touch `seedkit.lock`.
+Uses the same configuration and table selection as `generate` and prints a few rows of each table. It doesn't write to the database or touch `seedkit.lock`.
 
 ```sh
 seedkit preview
@@ -30,7 +30,7 @@ seedkit preview --scenario workspace
 +----------------------------+------------+-----------+---------------+
 ```
 
-The count in the heading is how many rows `generate` would create.
+The heading shows the full planned count. To keep memory use manageable, `preview` generates at most 1,000 rows per table. When a table exceeds that limit, SeedKit prints a notice. References drawn from a smaller pool of parent rows can differ from a full run.
 
 ## Options
 
@@ -38,4 +38,4 @@ The count in the heading is how many rows `generate` would create.
 
 | Option | Meaning |
 | --- | --- |
-| `--limit N` | Rows to show per table. Default: `--rows` if given, otherwise 5. |
+| `--limit N` | Show up to N rows per table, capped at 1,000. Defaults to `--rows` if given, otherwise 5. |
