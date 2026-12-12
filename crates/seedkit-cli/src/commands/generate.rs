@@ -247,7 +247,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
             .unwrap_or(100);
 
-        (seed, rows, overrides, None)
+        (seed, rows, overrides, args.as_of)
     };
 
     // Apply --include / --exclude table filtering.

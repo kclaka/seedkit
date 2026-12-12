@@ -94,6 +94,10 @@ pub struct GenerationOptions {
     #[arg(long, conflicts_with = "from_lock")]
     pub seed: Option<u64>,
 
+    /// Reference date (YYYY-MM-DD at midnight UTC) or RFC 3339 timestamp
+    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = parse_as_of)]
+    pub as_of: Option<chrono::NaiveDateTime>,
+
     /// Named relational fixture from [scenarios] in seedkit.toml
     #[arg(long, conflicts_with = "from_lock")]
     pub scenario: Option<String>,
@@ -276,6 +280,17 @@ pub enum CheckFormat {
 pub enum GraphFormat {
     Mermaid,
     Dot,
+}
+
+fn parse_as_of(value: &str) -> Result<chrono::NaiveDateTime, String> {
+    if value.len() == 10 {
+        if let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d") {
+            return Ok(date.and_time(chrono::NaiveTime::MIN));
+        }
+    }
+    chrono::DateTime::parse_from_rfc3339(value)
+        .map(|time| time.naive_utc())
+        .map_err(|_| "expected a valid YYYY-MM-DD date or an RFC 3339 timestamp with a time zone, e.g. 2025-01-01T12:00:00Z".into())
 }
 
 fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {
