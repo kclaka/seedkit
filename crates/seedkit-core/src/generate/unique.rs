@@ -3,8 +3,34 @@ use std::collections::{HashMap, HashSet};
 use indexmap::IndexMap;
 
 use crate::generate::predicate::RowFilter;
+use crate::generate::random::GeneratorVersion;
 use crate::generate::value::Value;
-use crate::schema::types::UniqueConstraint;
+use crate::schema::types::{Table, UniqueConstraint};
+
+/// Use distinct parents first for any unique key. Only a recognized
+/// partial predicate can allow reuse after all parents have been paired.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum KeyMode {
+    Ordinary,
+    Partial,
+    Distinct,
+}
+
+impl KeyMode {
+    pub(super) fn pick<'a, T>(
+        self,
+        pool: &'a [T],
+        index: usize,
+        rng: &mut impl rand::Rng,
+    ) -> Option<&'a T> {
+        use rand::prelude::IndexedRandom;
+        match self {
+            Self::Distinct => pool.get(index),
+            Self::Partial => pool.get(index).or_else(|| pool.choose(rng)),
+            Self::Ordinary => pool.choose(rng),
+        }
+    }
+}
 
 /// A partial unique index whose WHERE clause can be evaluated: its columns
 /// are unique only among rows the clause matches.
@@ -19,6 +45,7 @@ struct PartialUnique {
 
 /// Tracks generated values for unique constraint enforcement.
 pub struct UniqueTracker {
+    version: GeneratorVersion,
     /// Map from constraint key (table + columns) to set of seen values.
     constraints: HashMap<(String, Vec<String>), HashSet<Vec<String>>>,
     /// Partial unique indexes, by table.
@@ -29,17 +56,88 @@ pub struct UniqueTracker {
 
 impl UniqueTracker {
     pub fn new() -> Self {
+        Self::with_version(GeneratorVersion::default())
+    }
+
+    pub(super) fn with_version(version: GeneratorVersion) -> Self {
         Self {
+            version,
             constraints: HashMap::new(),
             partial: HashMap::new(),
             max_retries: 1000,
         }
     }
 
+    pub(super) fn key_mode(&self, table: &Table, columns: &[String]) -> KeyMode {
+        let same =
+            |key: &[String]| key.len() == columns.len() && key.iter().all(|c| columns.contains(c));
+        if table
+            .primary_key
+            .as_ref()
+            .is_some_and(|pk| same(&pk.columns))
+        {
+            return KeyMode::Distinct;
+        }
+        let mut mode = KeyMode::Ordinary;
+        for index in table.unique_constraints.iter().filter(|u| same(&u.columns)) {
+            if !self.version.uses_constraints() || !self.is_partial(&table.name, index) {
+                return KeyMode::Distinct;
+            }
+            mode = KeyMode::Partial;
+        }
+        mode
+    }
+
     /// Recheck final rows after replacing temporary NULLs in cyclic references.
     pub(super) fn clear_values(&mut self) {
         for seen in self.constraints.values_mut() {
             seen.clear();
+        }
+    }
+
+    /// Probe before reserving any key, so retries cannot collide with their own
+    /// discarded candidates. Return the columns that need another parent.
+    pub(super) fn collision_columns(
+        &self,
+        table: &Table,
+        row: &IndexMap<String, Value>,
+    ) -> Option<Vec<String>> {
+        for (key, values) in self.partial_keys(&table.name, row) {
+            if self.contains(&table.name, key, &values) {
+                // The last element distinguishes indexes by their predicate.
+                return Some(key[..key.len() - 1].to_vec());
+            }
+        }
+        self.full_keys(table, row).find_map(|(columns, values)| {
+            self.contains(&table.name, columns, &values)
+                .then(|| columns.to_vec())
+        })
+    }
+
+    fn full_keys<'a, 'b: 'a>(
+        &'a self,
+        table: &'b Table,
+        row: &'b IndexMap<String, Value>,
+    ) -> impl Iterator<Item = (&'b [String], Vec<&'b Value>)> + 'a {
+        table
+            .unique_constraints
+            .iter()
+            .filter(|u| !self.is_partial(&table.name, u))
+            .map(|u| &u.columns)
+            .chain(table.primary_key.iter().map(|pk| &pk.columns))
+            .filter_map(move |columns| {
+                let values: Option<Vec<_>> = columns
+                    .iter()
+                    .map(|c| row.get(c).filter(|v| !v.is_null()))
+                    .collect();
+                Some((columns.as_slice(), values?))
+            })
+    }
+
+    pub(super) fn reserve_row(&mut self, table: &Table, row: &IndexMap<String, Value>) {
+        self.insert_partial(&table.name, row);
+        for (columns, values) in self.full_keys(table, row).collect::<Vec<_>>() {
+            self.try_insert(&table.name, columns, &values);
         }
     }
 
@@ -123,7 +221,7 @@ impl UniqueTracker {
             .get(table_name)
             .into_iter()
             .flatten()
-            .filter(move |p| p.filter.matches(row))
+            .filter(move |p| p.filter.matches_for(row, self.version))
             .filter_map(move |p| {
                 let values: Option<Vec<&Value>> = p
                     .columns

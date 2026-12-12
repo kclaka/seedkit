@@ -95,17 +95,6 @@ pub fn classify_column(
 
     let normalized = normalize_column_name(column_name);
 
-    // Text labels such as "active" and "admin" cannot populate numeric
-    // status or role codes. Leave those to the numeric fallback or CHECK list.
-    if data_type.is_numeric()
-        && matches!(
-            normalized.as_str(),
-            "status" | "state" | "role" | "priority" | "category"
-        )
-    {
-        return SemanticType::Unknown;
-    }
-
     // Pass 1: Table-contextual rules (highest priority)
     for rule in COMPILED_TABLE_CONTEXT_RULES.iter() {
         if let Some(table_re) = &rule.table_pattern {

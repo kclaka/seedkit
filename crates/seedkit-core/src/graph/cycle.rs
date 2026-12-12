@@ -17,6 +17,23 @@ pub fn break_cycles(
     graph: &mut DependencyGraph,
     break_at: &[String], // User-specified edges like "users.invited_by_id"
 ) -> Result<Vec<DeferredEdge>> {
+    use petgraph::visit::EdgeRef;
+    // Check all hints before removing any edges, including self-references.
+    for edge in graph
+        .graph
+        .edge_references()
+        .filter(|e| !e.weight().is_nullable)
+    {
+        let table = graph.table_name(edge.source());
+        for column in &edge.weight().source_columns {
+            let key = format!("{table}.{column}");
+            if break_at.contains(&key) {
+                return Err(SeedKitError::Config {
+                    message: format!("graph.break_cycle_at cannot defer {key} because the foreign key includes a NOT NULL column. Choose a nullable foreign key."),
+                });
+            }
+        }
+    }
     let mut deferred = Vec::new();
 
     loop {

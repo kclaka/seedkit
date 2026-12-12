@@ -31,11 +31,12 @@ INSERT INTO "public"."employees" ("name", "email", "department_id", "manager_id"
 INSERT INTO "public"."departments" ("name", "head_id", "budget") VALUES ...
 
 -- Deferred foreign key updates (cycle resolution)
-UPDATE "public"."employees" SET "department_id" = 2 WHERE "id" = 1;
-UPDATE "public"."employees" SET "manager_id" = 2 WHERE "id" = 1;
+UPDATE "public"."employees" SET "department_id" = 2, "manager_id" = 2 WHERE "id" = 1;
 ```
 
 SeedKit needs a nullable edge to break the cycle. A deferrable foreign key still enforces `NOT NULL` at insertion time. When no nullable edge exists, generation stops before writing any rows.
+
+For a unique self-reference, SeedKit pairs each row with the next one and wraps around at the end. A single row keeps `NULL`. This avoids direct self-links but can still form a cycle. If a deferred assignment violates uniqueness, SeedKit tries other parents and leaves the key `NULL` when it runs out of retries.
 
 ## 3. Classify the columns
 
@@ -43,7 +44,7 @@ SeedKit decides what kind of data each column holds, from its name and type. `em
 
 You can change the result in three ways:
 
-- Set `semantic`, `values`, `pattern`, or `range` for a column in [`seedkit.toml`](/guides/column-generators.md). Config always wins.
+- Set `semantic`, `values`, `pattern`, or `range` for a column in [`seedkit.toml`](/guides/column-generators.md). [Deferred foreign keys](/reference/configuration.md#graph) must start as `NULL`.
 - Pass [`--ai`](/guides/ai-classification.md) to have an LLM classify the columns the naming rules couldn't place.
 - Pass [`--subset`](/guides/sampling.md) with a profile sampled from production, so numbers and categories follow real distributions.
 
@@ -58,6 +59,12 @@ SeedKit fills the tables in order, one row at a time. For each column it:
 - keeps to `CHECK` lists and ranges, enum labels, and the column's maximum length
 - makes the column `NULL` 5% of the time when it's nullable (80% for soft-delete columns like `deleted_at`), unless you set [`null_rate`](/guides/column-generators.md#null-rate)
 - leaves out auto-increment keys and generated columns, so the database fills them
+
+A unique foreign key takes parent IDs in order. For a partial unique index, SeedKit can reuse parent IDs once it has paired every parent, provided the index allows it. If SeedKit cannot evaluate the index's `WHERE` clause, it enforces uniqueness on every row.
+
+If you exclude a local parent table, supply known IDs with `values` or load keys from [existing rows](/guides/existing-rows.md). Otherwise SeedKit leaves a nullable reference empty and stops on a required reference.
+
+SeedKit retries rows that fail supported numeric and temporal comparisons. The database checks text ordering using its own collation.
 
 Some columns are generated as a group so they agree with each other:
 

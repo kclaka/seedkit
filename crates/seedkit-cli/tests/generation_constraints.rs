@@ -22,9 +22,13 @@ impl Fixture {
     }
 
     fn run(&self, args: &[&str]) -> Output {
+        self.generate(&[&["--seed", "42"][..], args].concat())
+    }
+
+    fn generate(&self, args: &[&str]) -> Output {
         Command::new(env!("CARGO_BIN_EXE_seedkit"))
             .current_dir(self.dir.path())
-            .args(["generate", "--db", "sqlite://fixture.db", "--seed", "42"])
+            .args(["generate", "--db", "sqlite://fixture.db"])
             .args(args)
             .output()
             .unwrap()
@@ -91,7 +95,9 @@ async fn deferred_foreign_keys_keep_unique_values_and_intentional_nulls() {
     fixture.insert(&["--rows", "10"]);
     assert_eq!(
         fixture
-            .count("SELECT COUNT(DISTINCT prev_id) FROM nodes WHERE root_id IS NULL")
+            .count(
+                "SELECT COUNT(DISTINCT prev_id) FROM nodes WHERE root_id IS NULL AND prev_id <> id"
+            )
             .await,
         10
     );
@@ -157,4 +163,195 @@ async fn impossible_comparisons_name_the_check_before_output() {
     )
     .await;
     fixture.refuses(&["--rows", "1"], "lo < hi");
+}
+
+#[tokio::test]
+async fn unique_references_pair_in_order_for_supported_and_unsupported_predicates() {
+    for (predicate, count) in [("length(note)>0", 20), ("user_id IS NOT NULL", 200)] {
+        let fixture = Fixture::new(
+            &format!("CREATE TABLE users(id INTEGER PRIMARY KEY);
+             CREATE TABLE profiles(user_id INTEGER NOT NULL REFERENCES users(id), note TEXT NOT NULL);
+             CREATE UNIQUE INDEX once_per_user ON profiles(user_id) WHERE {predicate};"),
+            "",
+        ).await;
+        fixture.insert(&["--rows", &count.to_string()]);
+        assert_eq!(
+            fixture
+                .count("SELECT count(*) FROM profiles WHERE user_id=rowid")
+                .await,
+            count
+        );
+    }
+}
+
+#[tokio::test]
+async fn unsupported_predicates_require_distinct_generated_and_existing_parents() {
+    for existing in [false, true] {
+        let fixture = Fixture::new(
+            "CREATE TABLE users(id INTEGER PRIMARY KEY);
+             CREATE TABLE profiles(user_id INTEGER NOT NULL REFERENCES users(id), note TEXT NOT NULL);
+             CREATE UNIQUE INDEX one ON profiles(user_id) WHERE length(note)>0;
+             INSERT INTO users VALUES(1);",
+            if existing { "[[existing_parents]]\ntable='profiles'\ncolumns=['user_id']" } else { "" }
+        ).await;
+        fixture.refuses(
+            &[
+                "--include",
+                "profiles",
+                "--table-rows",
+                "users=1,profiles=2",
+            ],
+            "distinct",
+        );
+    }
+}
+
+#[tokio::test]
+async fn explicit_parent_ids_survive_exclusion() {
+    let fixture = Fixture::new(
+        "CREATE TABLE users(id INTEGER PRIMARY KEY);
+         CREATE TABLE orders(user_id INTEGER NOT NULL REFERENCES users(id));
+         INSERT INTO users VALUES(1),(2);",
+        "[columns.'orders.user_id']\nvalues=[1,2]",
+    )
+    .await;
+    fixture.insert(&["--exclude", "users", "--rows", "20"]);
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM orders WHERE user_id IN (1,2)")
+            .await,
+        20
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(DISTINCT user_id) FROM orders")
+            .await,
+        2
+    );
+}
+
+#[tokio::test]
+async fn deferred_overrides_stop_before_writing_an_invalid_insert() {
+    for setting in ["values=[3]", "pattern='{row}'", "range=[1,3]"] {
+        let fixture = Fixture::new(
+            "CREATE TABLE categories(id INTEGER PRIMARY KEY, parent_id INT REFERENCES categories(id));",
+            &format!("[columns.'categories.parent_id']\n{setting}"),
+        ).await;
+        fixture.refuses(
+            &["--format", "sql", "--rows", "3"],
+            "deferred foreign key categories.parent_id",
+        );
+    }
+}
+
+#[tokio::test]
+async fn required_cycle_hint_names_the_invalid_column() {
+    let fixture = Fixture::new(
+        "CREATE TABLE a(id INTEGER PRIMARY KEY, b_id INT NOT NULL REFERENCES b(id));
+         CREATE TABLE b(id INTEGER PRIMARY KEY, a_id INT REFERENCES a(id));",
+        "[graph]\nbreak_cycle_at=['a.b_id']",
+    )
+    .await;
+    fixture.refuses(&["--rows", "2"], "break_cycle_at cannot defer a.b_id");
+}
+
+#[tokio::test]
+async fn deferred_collisions_retry_then_leave_only_the_exhausted_key_null() {
+    for parents in [1, 5] {
+        let fixture = Fixture::new(
+            "CREATE TABLE a(id INTEGER PRIMARY KEY, b_id INT REFERENCES b(id), bucket INT NOT NULL,
+                other INT REFERENCES a(id), UNIQUE(b_id, bucket));
+             CREATE TABLE b(id INTEGER PRIMARY KEY, a_id INT NOT NULL REFERENCES a(id));",
+            "[graph]\nbreak_cycle_at=['a.b_id']\n[columns.'a.b_id']\nnull_rate=0\n[columns.'a.other']\nnull_rate=0\n[columns.'a.bucket']\nvalues=[1]",
+        ).await;
+        fixture.insert(&["--table-rows", &format!("a=5,b={parents}")]);
+        assert_eq!(
+            fixture.count("SELECT count(DISTINCT b_id) FROM a").await,
+            parents
+        );
+        assert_eq!(fixture.count("SELECT count(other) FROM a").await, 5);
+    }
+}
+
+#[tokio::test]
+async fn string_comparisons_follow_database_collation() {
+    let fixture = Fixture::new(
+        "CREATE TABLE words(lo TEXT COLLATE NOCASE NOT NULL, hi TEXT NOT NULL, CHECK(lo < hi));",
+        "[columns.'words.lo']\nvalues=['a']\n[columns.'words.hi']\nvalues=['B']",
+    )
+    .await;
+    fixture.insert(&["--rows", "1"]);
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM words WHERE lo < hi")
+            .await,
+        1
+    );
+}
+
+#[tokio::test]
+async fn old_locks_keep_null_draws_numeric_providers_and_deferred_order() {
+    let fixture = Fixture::new(
+        "CREATE TABLE nodes(id INTEGER PRIMARY KEY, parent_id INT REFERENCES nodes(id), next_id INT REFERENCES nodes(id),
+         status INTEGER NOT NULL, role INTEGER NOT NULL, price INTEGER NOT NULL, score REAL NOT NULL);",
+        "[columns.'nodes.parent_id']\nnull_rate=1\n[columns.'nodes.next_id']\nnull_rate=0.4",
+    ).await;
+    let fresh = fixture.run(&["--rows", "3", "--format", "sql"]);
+    assert!(
+        fresh.status.success(),
+        "{}",
+        String::from_utf8_lossy(&fresh.stderr)
+    );
+    let path = fixture.dir.path().join("seedkit.lock");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(lock["generator_version"], "constraints-v4");
+    let replay = || {
+        let out = fixture.generate(&["--from-lock", "--format", "sql"]);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        String::from_utf8(out.stdout).unwrap()
+    };
+    assert_eq!(replay().as_bytes(), fresh.stdout);
+    // Captured from SeedKit 2.1.2 with seed 42. V1 predates generator_version.
+    for (version, first_row, ids) in [
+        (
+            Some("fields-v2"),
+            "'active', 'moderator', 342.06, 4.2",
+            [1, 1, 3, 2, 2, 2],
+        ),
+        (
+            None,
+            "'suspended', 'editor', 405.9, 1.1",
+            [3, 1, 2, 1, 1, 2],
+        ),
+    ] {
+        if let Some(version) = version {
+            lock["generator_version"] = version.into();
+        } else {
+            lock.as_object_mut().unwrap().remove("generator_version");
+        }
+        std::fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+        let output = replay();
+        assert!(output.contains(first_row), "{output}");
+        let updates: Vec<_> = output
+            .lines()
+            .filter(|line| line.starts_with("UPDATE"))
+            .collect();
+        assert_eq!(updates.len(), ids.len());
+        for (i, id) in ids.iter().enumerate() {
+            let key = if i < 3 { "parent_id" } else { "next_id" };
+            assert_eq!(
+                updates[i],
+                format!(
+                    r#"UPDATE "nodes" SET "{key}" = {id} WHERE "id" = {};"#,
+                    i % 3 + 1
+                )
+            );
+        }
+        assert_eq!(replay(), output);
+    }
 }

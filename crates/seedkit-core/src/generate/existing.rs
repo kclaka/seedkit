@@ -9,6 +9,7 @@ use sha2::{Digest, Sha256};
 use sqlx::{AnyConnection, Connection, Row};
 
 use crate::generate::plan::{GenerationPlan, GenerationStrategy};
+use crate::generate::predicate::RowFilter;
 use crate::generate::value::Value;
 use crate::schema::types::{DataType, DatabaseSchema, DatabaseType, ForeignKey};
 
@@ -129,7 +130,10 @@ pub async fn load(
             let projections: Vec<Vec<usize>> = table
                 .unique_constraints
                 .iter()
-                .filter(|u| u.predicate.is_none())
+                .filter(|u| {
+                    !plan.generator_version.uses_constraints()
+                        || u.predicate.as_deref().and_then(RowFilter::parse).is_none()
+                })
                 .map(|u| &u.columns)
                 .chain(table.primary_key.iter().map(|p| &p.columns))
                 .filter_map(|cols| {

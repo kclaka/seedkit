@@ -79,6 +79,16 @@ Each table, row, and column draws from its own random stream. Adding an unrelate
 
 Locks written before SeedKit introduced per-column streams replay with the original sequential generator, so their output doesn't change either.
 
+## Generation rules
+
+`lock_version` describes the file format. `generator_version` selects the rules for planning and generating rows. Replaying a lock keeps its generator even when SeedKit updates the file format.
+
+The `constraints-v4` generator applies null rates to deferred foreign keys, retries supported checks, and uses whole numbers for integer columns. Earlier generators keep their original random draws, numeric providers, rounding, and deferred update order. To adopt the new rules, generate a fresh lock without `--from-lock`.
+
+SeedKit keeps the earlier generator for simple plans that don't need the new rules. Older binaries cannot read a generator version they don't recognize.
+
+SeedKit rejects an unsafe cycle configuration before export even on replay. If the error names a deferred key with a `values`, `pattern`, or `range` override, remove the override or choose another [cycle break point](/reference/configuration.md#graph) and generate a fresh lock.
+
 ## Merge conflicts
 
 Don't resolve a conflict in `seedkit.lock` by hand. Take one side, then replay it against the merged schema to record the new snapshot:

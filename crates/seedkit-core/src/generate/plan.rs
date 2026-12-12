@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::random::GeneratorVersion;
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
@@ -19,7 +20,7 @@ pub struct GenerationPlan {
     pub deferred_edges: Vec<DeferredEdge>,
     /// Global seed for deterministic generation.
     pub seed: u64,
-    pub generator_version: crate::generate::random::GeneratorVersion,
+    pub generator_version: GeneratorVersion,
     /// Default row count per table (can be overridden per-table).
     pub default_row_count: usize,
     /// Pinned base timestamp for deterministic temporal generation.
@@ -80,7 +81,7 @@ pub enum GenerationStrategy {
     },
     /// This column is assigned together with the other columns of its foreign key.
     CompositeReference,
-    /// One-to-one relationship in which the child's primary key is the parent key.
+    /// Pair a unique foreign key with parent keys in insertion order.
     SharedPrimaryKey {
         referenced_table: String,
         referenced_column: String,
@@ -146,6 +147,36 @@ impl GenerationPlan {
         column_overrides: &BTreeMap<String, ColumnConfig>,
         distribution_profiles: Option<&[DistributionProfile]>,
     ) -> Self {
+        Self::build_with_version(
+            schema,
+            classifications,
+            insertion_order,
+            deferred_edges,
+            default_row_count,
+            table_row_overrides,
+            seed,
+            base_time,
+            column_overrides,
+            distribution_profiles,
+            None,
+        )
+    }
+
+    /// Select the lock's generator before choosing column strategies.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_version(
+        schema: &DatabaseSchema,
+        classifications: &BTreeMap<(String, String), SemanticType>,
+        insertion_order: &[String],
+        deferred_edges: Vec<DeferredEdge>,
+        default_row_count: usize,
+        table_row_overrides: &BTreeMap<String, usize>,
+        seed: u64,
+        base_time: Option<chrono::NaiveDateTime>,
+        column_overrides: &BTreeMap<String, ColumnConfig>,
+        distribution_profiles: Option<&[DistributionProfile]>,
+        locked_version: Option<GeneratorVersion>,
+    ) -> Self {
         let deferred_columns: HashMap<(&str, &str), bool> = deferred_edges
             .iter()
             .flat_map(|e| {
@@ -187,6 +218,8 @@ impl GenerationPlan {
             })
             .collect();
 
+        let generator_version = locked_version
+            .unwrap_or_else(|| fresh_version(schema, insertion_order, &deferred_edges));
         let mut table_plans = Vec::new();
 
         for table_name in insertion_order {
@@ -289,21 +322,28 @@ impl GenerationPlan {
                     })
                 });
 
+                let explicit_ids =
+                    matches!(config_strategy, Some(GenerationStrategy::ValueList { .. }));
                 let external_key = table.foreign_keys.iter().find(|fk| {
                     fk.source_columns.contains(col_name)
                         && (fk.referenced_schema.is_some()
-                            || !insertion_order.contains(&fk.referenced_table))
+                            || (generator_version.uses_constraints()
+                                && !explicit_ids
+                                && !insertion_order.contains(&fk.referenced_table)))
                 });
                 let foreign_key = table.local_foreign_keys().find(|fk| {
                     fk.source_columns.len() == 1
                         && fk.referenced_columns.len() == 1
                         && fk.source_columns[0] == *col_name
                 });
+                // Pair even partial keys in order. The engine permits reuse after
+                // the pool runs out only for predicates it can evaluate.
                 let shared_key = foreign_key.filter(|fk| {
                     (pk_columns.as_slice() == [col_name.as_str()]
-                        || table.unique_constraints.iter().any(|u| {
-                            u.predicate.is_none() && u.columns.as_slice() == [col_name.as_str()]
-                        }))
+                        || table
+                            .unique_constraints
+                            .iter()
+                            .any(|u| u.columns.as_slice() == [col_name.as_str()]))
                         && fk.referenced_table != *table_name
                         && insertion_order.contains(&fk.referenced_table)
                 });
@@ -337,9 +377,14 @@ impl GenerationPlan {
                         GenerationStrategy::SemanticProvider
                     }
                 } else if let Some(fk) = foreign_key {
-                    GenerationStrategy::ForeignKeyReference {
-                        referenced_table: fk.referenced_table.clone(),
-                        referenced_column: fk.referenced_columns[0].clone(),
+                    if insertion_order.contains(&fk.referenced_table) {
+                        GenerationStrategy::ForeignKeyReference {
+                            referenced_table: fk.referenced_table.clone(),
+                            referenced_column: fk.referenced_columns[0].clone(),
+                        }
+                    } else {
+                        // Legacy locks generated an ordinary value for excluded parents.
+                        GenerationStrategy::SemanticProvider
                     }
                 } else if let Some(dist) =
                     dist_lookup.get(&(table_name.as_str(), col_name.as_str()))
@@ -357,13 +402,19 @@ impl GenerationPlan {
                     GenerationStrategy::SemanticProvider
                 };
 
-                let strategy = if column.data_type.is_numeric()
-                    && !numeric_provider(semantic_type)
-                    && matches!(
-                        strategy,
-                        GenerationStrategy::SemanticProvider
-                            | GenerationStrategy::Correlated { .. }
-                    ) {
+                let use_numeric_fallback = if generator_version.uses_constraints() {
+                    column.data_type.is_numeric()
+                        && !numeric_provider(semantic_type)
+                        && matches!(
+                            strategy,
+                            GenerationStrategy::SemanticProvider
+                                | GenerationStrategy::Correlated { .. }
+                        )
+                } else {
+                    semantic_type == SemanticType::Unknown
+                        && matches!(strategy, GenerationStrategy::SemanticProvider)
+                };
+                let strategy = if use_numeric_fallback {
                     NumericFallback::for_column(column)
                         .map(GenerationStrategy::NumericFallback)
                         .unwrap_or(strategy)
@@ -450,7 +501,7 @@ impl GenerationPlan {
             seed,
             default_row_count,
             base_time: base_time.unwrap_or_else(|| chrono::Utc::now().naive_utc()),
-            generator_version: Default::default(),
+            generator_version,
             sequence_offset: 0,
             locale: Default::default(),
         }
@@ -509,6 +560,47 @@ pub fn filter_insertion_order(
         .filter(|t| wanted.contains(t.as_str()))
         .cloned()
         .collect()
+}
+
+/// Keep simple locks readable by earlier clients. Check the selected tables
+/// before planning, since the version also determines column strategies.
+fn fresh_version(
+    schema: &DatabaseSchema,
+    order: &[String],
+    deferred: &[DeferredEdge],
+) -> GeneratorVersion {
+    if !deferred.is_empty() {
+        return GeneratorVersion::ConstraintsV4;
+    }
+    for table in order.iter().filter_map(|name| schema.tables.get(name)) {
+        let row_checks = table.check_constraints.iter().any(|check| {
+            matches!(
+                check.parsed,
+                Some(ParsedCheck::ColumnLessThan { .. } | ParsedCheck::MinLength { .. })
+            )
+        });
+        let numeric = table.columns.iter().any(|(name, column)| {
+            column.data_type.is_numeric()
+                && !column.is_generated
+                && !column.is_auto_increment
+                && !table
+                    .local_foreign_keys()
+                    .any(|fk| fk.source_columns.contains(name))
+        });
+        if row_checks
+            || numeric
+            || table
+                .unique_constraints
+                .iter()
+                .any(|u| u.predicate.is_some())
+            || table
+                .local_foreign_keys()
+                .any(|fk| !order.contains(&fk.referenced_table))
+        {
+            return GeneratorVersion::ConstraintsV4;
+        }
+    }
+    GeneratorVersion::FieldsV2
 }
 
 /// Semantic names are hints. A numeric storage type still needs numbers
