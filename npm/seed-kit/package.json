@@ -1,6 +1,6 @@
 {
   "name": "@seed-kit/cli",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "Generate realistic, constraint-safe seed data for any database",
   "license": "MIT",
   "homepage": "https://seedkit.org",
@@ -15,10 +15,10 @@
   },
   "keywords": ["database", "seed", "testing", "fake-data", "sql", "cli"],
   "optionalDependencies": {
-    "@seed-kit/cli-linux-x64": "2.1.1",
-    "@seed-kit/cli-linux-arm64": "2.1.1",
-    "@seed-kit/cli-darwin-x64": "2.1.1",
-    "@seed-kit/cli-darwin-arm64": "2.1.1",
-    "@seed-kit/cli-win32-x64": "2.1.1"
+    "@seed-kit/cli-linux-x64": "2.1.2",
+    "@seed-kit/cli-linux-arm64": "2.1.2",
+    "@seed-kit/cli-darwin-x64": "2.1.2",
+    "@seed-kit/cli-darwin-arm64": "2.1.2",
+    "@seed-kit/cli-win32-x64": "2.1.2"
   }
 }
