@@ -327,7 +327,10 @@ impl GenerationPlan {
                         referenced_column: fk.referenced_columns[0].clone(),
                     }
                 } else if column.is_auto_increment || column.data_type.is_serial() {
-                    if pk_columns.contains(&col_name.as_str()) {
+                    // PostgreSQL can enforce GENERATED ALWAYS on non-key columns too.
+                    if schema.database_type == DatabaseType::PostgreSQL
+                        || pk_columns.contains(&col_name.as_str())
+                    {
                         GenerationStrategy::AutoIncrement
                     } else {
                         GenerationStrategy::SemanticProvider

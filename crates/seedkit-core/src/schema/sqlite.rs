@@ -36,13 +36,18 @@ impl SqliteIntrospector {
             })?;
 
         let mut tables = IndexMap::new();
+        let mut definitions = Vec::new();
         for row in rows {
             let name: String = row.get("name");
-            let mut table = Table::new(name.clone());
+            tables.insert(name.clone(), Table::new(name.clone()));
             if let Some(ddl) = row.get::<Option<String>, _>("sql") {
-                table.check_constraints = super::checks::sqlite_checks(&ddl);
+                definitions.push((name, ddl));
             }
-            tables.insert(name, table);
+        }
+        self.introspect_columns(&mut tables).await?;
+        for (name, ddl) in definitions {
+            let table = &mut tables[&name];
+            table.check_constraints = super::checks::sqlite_checks(&ddl, &mut table.columns);
         }
         Ok(tables)
     }
@@ -75,6 +80,9 @@ impl SqliteIntrospector {
                 let mut column = Column::new(name.clone(), data_type, type_str);
                 column.nullable = notnull == 0;
                 column.has_default = dflt_value.is_some();
+                if let Some(expr) = dflt_value {
+                    column.record_expression(&expr);
+                }
                 column.is_auto_increment = is_auto;
                 column.is_generated = matches!(row.get::<i32, _>("hidden"), 2 | 3);
                 column.ordinal_position = cid as u32;
@@ -264,7 +272,6 @@ impl SchemaIntrospector for SqliteIntrospector {
         let mut schema = DatabaseSchema::new(DatabaseType::SQLite, "sqlite".to_string());
 
         schema.tables = self.introspect_tables().await?;
-        self.introspect_columns(&mut schema.tables).await?;
         self.introspect_foreign_keys(&mut schema.tables).await?;
         self.introspect_unique_constraints(&mut schema.tables)
             .await?;
