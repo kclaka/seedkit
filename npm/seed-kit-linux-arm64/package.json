@@ -1,6 +1,6 @@
 {
   "name": "@seed-kit/cli-linux-arm64",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "seedkit pre-built binary for Linux ARM64 (musl, static)",
   "license": "MIT",
   "repository": {

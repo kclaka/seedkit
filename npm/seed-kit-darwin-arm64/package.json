@@ -1,6 +1,6 @@
 {
   "name": "@seed-kit/cli-darwin-arm64",
-  "version": "2.1.1",
+  "version": "2.1.2",
   "description": "seedkit pre-built binary for macOS Apple Silicon",
   "license": "MIT",
   "repository": {
