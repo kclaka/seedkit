@@ -21,12 +21,6 @@ pub fn write_sql<W: Write>(
     writeln!(writer, "-- Database: {}", schema.database_name).context("writing header")?;
     writeln!(writer).context("writing newline")?;
 
-    // Disable FK checks for MySQL
-    if matches!(db_type, DatabaseType::MySQL) {
-        writeln!(writer, "SET FOREIGN_KEY_CHECKS = 0;").context("writing FK disable")?;
-        writeln!(writer).context("writing newline")?;
-    }
-
     // One transaction, so a failed import leaves no partial dataset behind.
     let begin = match db_type {
         DatabaseType::PostgreSQL => "BEGIN;",
@@ -53,11 +47,6 @@ pub fn write_sql<W: Write>(
     write_deferred_updates(writer, data, schema)?;
 
     writeln!(writer, "COMMIT;").context("writing COMMIT")?;
-
-    // Re-enable FK checks for MySQL
-    if matches!(db_type, DatabaseType::MySQL) {
-        writeln!(writer, "SET FOREIGN_KEY_CHECKS = 1;").context("writing FK enable")?;
-    }
 
     Ok(())
 }
@@ -413,16 +402,11 @@ mod tests {
     }
 
     #[test]
-    fn mysql_exports_commit_before_restoring_foreign_key_checks() {
+    fn mysql_exports_keep_foreign_keys_enabled() {
         let statements = export(DatabaseType::MySQL, false);
-        assert_eq!(
-            statements[..2],
-            ["SET FOREIGN_KEY_CHECKS = 0;", "START TRANSACTION;"]
-        );
-        assert_eq!(
-            statements[statements.len() - 2..],
-            ["COMMIT;", "SET FOREIGN_KEY_CHECKS = 1;"]
-        );
+        assert_eq!(statements.first().unwrap(), "START TRANSACTION;");
+        assert_eq!(statements.last().unwrap(), "COMMIT;");
+        assert!(statements.iter().all(|s| !s.contains("FOREIGN_KEY_CHECKS")));
     }
 
     #[test]

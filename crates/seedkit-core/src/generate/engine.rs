@@ -1,4 +1,4 @@
-use crate::generate::random::RandomStreams;
+use crate::generate::random::{GeneratorVersion, RandomStreams};
 use indexmap::IndexMap;
 use rand::rngs::StdRng;
 use rand::Rng;
@@ -12,10 +12,10 @@ use crate::generate::locale::Locale;
 use crate::generate::plan::*;
 use crate::generate::predicate::RowFilter;
 use crate::generate::providers::generate_localized;
-use crate::generate::unique::UniqueTracker;
+use crate::generate::unique::{KeyMode, UniqueTracker};
 use crate::generate::value::Value;
 use crate::sample::stats::ColumnDistribution;
-use crate::schema::types::{DatabaseSchema, ParsedCheck};
+use crate::schema::types::{DatabaseSchema, ParsedCheck, Table};
 
 /// The result of generating data for all tables.
 #[derive(Debug)]
@@ -51,9 +51,10 @@ pub fn execute_plan(
     schema: &DatabaseSchema,
     progress_callback: Option<&dyn Fn(&str, usize, usize)>,
 ) -> Result<GeneratedData> {
+    super::deferred::validate(plan, schema)?;
     let mut streams = RandomStreams::new(plan.seed, plan.generator_version);
     let mut fk_pool = ForeignKeyPool::new();
-    let mut unique_tracker = UniqueTracker::new();
+    let mut unique_tracker = UniqueTracker::with_version(plan.generator_version);
     let mut generated = GeneratedData {
         tables: IndexMap::new(),
         deferred_updates: Vec::new(),
@@ -137,6 +138,7 @@ pub fn execute_plan(
                 RowSettings {
                     base_time: plan.base_time,
                     locale: plan.locale,
+                    version: plan.generator_version,
                 },
             )?;
 
@@ -161,47 +163,21 @@ pub fn execute_plan(
             .insert(table_plan.table_name.clone(), table_rows);
     }
 
-    // Generate deferred FK values — these are UPDATE statements that run
-    // after all INSERTs to resolve circular dependencies.
-    for deferred in &plan.deferred_edges {
-        if let Some(rows) = generated.tables.get(&deferred.source_table) {
-            let edge = deferred.source_columns.join("\0");
-            for (row_idx, _row) in rows.iter().enumerate() {
-                let rng = streams.stream(&deferred.source_table, row_idx, 0, "deferred", &edge);
-                let values = if let [col] = deferred.target_columns.as_slice() {
-                    fk_pool
-                        .pick_reference(&deferred.target_table, col, rng)
-                        .map(|v| vec![v])
-                } else {
-                    use rand::prelude::IndexedRandom;
-                    fk_pool
-                        .tuples(&deferred.target_table, &deferred.target_columns)
-                        .choose(rng)
-                        .cloned()
-                };
-                if let Some(values) = values {
-                    for (col, value) in deferred.source_columns.iter().zip(values) {
-                        if schema.tables[&deferred.source_table].columns[col].is_generated {
-                            continue;
-                        }
-                        generated.deferred_updates.push(DeferredUpdate {
-                            table_name: deferred.source_table.clone(),
-                            row_index: row_idx,
-                            column_name: col.clone(),
-                            value,
-                        });
-                    }
-                }
-            }
-        }
-    }
-
+    super::deferred::resolve(
+        plan,
+        schema,
+        &mut generated,
+        &fk_pool,
+        &mut streams,
+        &mut unique_tracker,
+    )?;
     Ok(generated)
 }
 
 /// Settings shared by every row of a run.
 #[derive(Clone, Copy)]
 struct RowSettings {
+    version: GeneratorVersion,
     /// Pinned timestamp that temporal values are derived from.
     base_time: chrono::NaiveDateTime,
     locale: Locale,
@@ -209,7 +185,7 @@ struct RowSettings {
 
 /// Maximum attempts to regenerate an entire row when a composite unique
 /// constraint collision is detected.
-const MAX_ROW_RETRIES: usize = 50;
+pub(super) const MAX_ROW_RETRIES: usize = 50;
 
 /// Attempts to regenerate a semantic value that falls outside the column's
 /// CHECK bounds before drawing uniformly from within them.
@@ -243,6 +219,35 @@ fn near_bound(checks: &[ParsedCheck], (low, high): (f64, f64)) -> Vec<ParsedChec
         });
     }
     checks
+}
+
+/// Check supported predicates on complete values. SQL accepts an unknown
+/// CHECK result (e.g. a NULL operand). Omitted values belong to the database.
+pub(super) fn failed_check<'a>(table: &'a Table, row: &IndexMap<String, Value>) -> Option<&'a str> {
+    table.check_constraints.iter().find_map(|check| {
+        let failed = match check.parsed.as_ref()? {
+            ParsedCheck::ColumnLessThan { left, right } => {
+                match (row.get(left)?, row.get(right)?) {
+                    (Value::Int(a), Value::Int(b)) => a >= b,
+                    (Value::Float(a), Value::Float(b)) => a >= b,
+                    (Value::Int(a), Value::Float(b)) => *a as f64 >= *b,
+                    (Value::Float(a), Value::Int(b)) => *a >= *b as f64,
+                    (Value::Date(a), Value::Date(b)) => a >= b,
+                    (Value::Timestamp(a), Value::Timestamp(b)) => {
+                        a.and_utc().timestamp() >= b.and_utc().timestamp()
+                    }
+                    (Value::Time(a), Value::Time(b)) => a >= b,
+                    // Only the database knows the collation for text comparisons.
+                    _ => false,
+                }
+            }
+            ParsedCheck::MinLength { column, min } => {
+                matches!(row.get(column), Some(Value::String(s)) if s.chars().count() <= *min)
+            }
+            _ => false,
+        };
+        failed.then_some(check.expression.as_str())
+    })
 }
 
 /// Generate a single row for a table, with full retry for composite unique
@@ -291,6 +296,23 @@ fn generate_row(
             settings,
         )?;
 
+        // Retry before reserving any keys. Independent column generators
+        // cannot enforce comparisons between values in the same row.
+        if let Some(check) = schema
+            .tables
+            .get(&table_plan.table_name)
+            .filter(|_| settings.version.uses_constraints())
+            .and_then(|table| failed_check(table, &row))
+        {
+            attempts += 1;
+            if attempts >= MAX_ROW_RETRIES {
+                return Err(SeedKitError::Config {
+                    message: format!("Cannot satisfy CHECK ({check}) in {} at row {row_index} after {attempts} attempts", table_plan.table_name),
+                });
+            }
+            continue;
+        }
+
         // Check all composite unique constraints against the candidate row.
         let mut collision = false;
         for columns in &composite_constraints {
@@ -309,24 +331,8 @@ fn generate_row(
         collision = collision || unique_tracker.partial_collision(&table_plan.table_name, &row);
 
         if !collision {
-            unique_tracker.insert_partial(&table_plan.table_name, &row);
             if let Some(table) = schema.tables.get(&table_plan.table_name) {
-                let keys: Vec<&Vec<String>> = table
-                    .unique_constraints
-                    .iter()
-                    .filter(|u| !unique_tracker.is_partial(&table.name, u))
-                    .map(|u| &u.columns)
-                    .chain(table.primary_key.iter().map(|p| &p.columns))
-                    .collect();
-                for columns in keys {
-                    let values: Option<Vec<_>> = columns
-                        .iter()
-                        .map(|c| row.get(c).filter(|v| !v.is_null()))
-                        .collect();
-                    if let Some(values) = values {
-                        unique_tracker.try_insert(&table.name, columns, &values);
-                    }
-                }
+                unique_tracker.reserve_row(table, &row);
             }
             return Ok(row);
         }
@@ -364,7 +370,11 @@ fn generate_row_candidate(
     schema: &DatabaseSchema,
     settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
-    let RowSettings { base_time, locale } = settings;
+    let RowSettings {
+        base_time,
+        locale,
+        version,
+    } = settings;
     let mut row = IndexMap::new();
 
     // First pass: generate correlated groups
@@ -416,7 +426,11 @@ fn generate_row_candidate(
             &col_plan.column_name,
         );
         // Check null probability
-        if col_plan.nullable && col_plan.null_probability > 0.0 {
+        if col_plan.nullable
+            && col_plan.null_probability > 0.0
+            && (!version.uses_constraints()
+                || !matches!(col_plan.strategy, GenerationStrategy::Deferred))
+        {
             let roll: f64 = rng.random();
             if roll < col_plan.null_probability {
                 row.insert(col_plan.column_name.clone(), Value::Null);
@@ -431,6 +445,25 @@ fn generate_row_candidate(
             .filter(|c| c.data_type.is_string())
             .and_then(|c| c.max_length)
             .map(|n| n as usize);
+        let integer = schema
+            .tables
+            .get(&table_plan.table_name)
+            .and_then(|t| t.columns.get(&col_plan.column_name))
+            .is_some_and(|c| c.data_type.is_integer());
+        let store_number = |value| match value {
+            Value::Float(x)
+                if integer
+                    && (version.uses_constraints()
+                        || matches!(
+                            col_plan.strategy,
+                            GenerationStrategy::Distribution { .. }
+                        )) =>
+            {
+                Value::Int(x.round() as i64)
+            }
+            Value::Bool(b) if integer && version.uses_constraints() => Value::Int(i64::from(b)),
+            other => other,
+        };
         let provider_value = |rng: &mut StdRng, index| {
             if let Some(allowed) = &col_plan.allowed_values {
                 use rand::prelude::IndexedRandom;
@@ -466,7 +499,7 @@ fn generate_row_candidate(
                         ),
                     })
             } else {
-                Ok(fit_length(
+                Ok(store_number(fit_length(
                     generate_localized(
                         locale,
                         col_plan.semantic_type,
@@ -476,7 +509,7 @@ fn generate_row_candidate(
                         base_time,
                     ),
                     max_chars,
-                ))
+                )))
             }
         };
         let value = match &col_plan.strategy {
@@ -488,7 +521,7 @@ fn generate_row_candidate(
             GenerationStrategy::ExternalReference { target } => {
                 if !col_plan.nullable {
                     return Err(SeedKitError::Config {
-                        message: format!("{}.{} references {target} outside the write schema; configure [[existing_parents]] for this relationship", table_plan.table_name, col_plan.column_name),
+                        message: format!("{}.{} references {target} outside the generation plan. Include the parent or configure [[existing_parents]] for this relationship", table_plan.table_name, col_plan.column_name),
                     });
                 }
                 Value::Null
@@ -507,12 +540,21 @@ fn generate_row_candidate(
             } => {
                 // Pair each child with a distinct generated parent. A second
                 // independently allocated sequence can refer to older parents.
-                fk_pool.get_pool(referenced_table, referenced_column)
-                    .and_then(|parents| parents.get(row_index)).cloned()
-                    .ok_or_else(|| SeedKitError::Other(format!(
+                let mode = unique_tracker.key_mode(
+                    &schema.tables[&table_plan.table_name],
+                    std::slice::from_ref(&col_plan.column_name),
+                );
+                let parents = fk_pool
+                    .get_pool(referenced_table, referenced_column)
+                    .unwrap_or_default();
+                match mode.pick(parents, row_index, rng) {
+                    Some(parent) => parent.clone(),
+                    None if col_plan.nullable && mode == KeyMode::Partial => Value::Null,
+                    None => return Err(SeedKitError::Other(format!(
                         "No distinct parent in {referenced_table}.{referenced_column} for {}.{} row {row_index}",
                         table_plan.table_name, col_plan.column_name
-                    )))?
+                    ))),
+                }
             }
             GenerationStrategy::ForeignKeyReference {
                 referenced_table,
@@ -572,19 +614,11 @@ fn generate_row_candidate(
             }
         };
 
-        // Sampled numeric profiles are continuous. Integer columns store whole numbers.
-        let value = match value {
-            Value::Float(sampled)
-                if matches!(col_plan.strategy, GenerationStrategy::Distribution { .. })
-                    && schema
-                        .tables
-                        .get(&table_plan.table_name)
-                        .and_then(|t| t.columns.get(&col_plan.column_name))
-                        .is_some_and(|c| c.data_type.is_integer()) =>
-            {
-                Value::Int(sampled.round() as i64)
+        let value = match col_plan.strategy {
+            GenerationStrategy::Distribution { .. } | GenerationStrategy::Correlated { .. } => {
+                store_number(value)
             }
-            value => value,
+            _ => value,
         };
 
         // Database constraints outrank realistic ranges: a semantic or
@@ -665,6 +699,21 @@ fn generate_row_candidate(
                         GenerationStrategy::ValueList { values, weights } => {
                             pick_literal(values, weights.as_deref(), rng)
                         }
+                        GenerationStrategy::SharedPrimaryKey {
+                            referenced_table,
+                            referenced_column,
+                        }
+                        | GenerationStrategy::ForeignKeyReference {
+                            referenced_table,
+                            referenced_column,
+                        } => fk_pool
+                            .pick_reference(referenced_table, referenced_column, rng)
+                            .ok_or_else(|| SeedKitError::ForeignKeyResolution {
+                                source_table: table_plan.table_name.clone(),
+                                source_column: col_plan.column_name.clone(),
+                                target_table: referenced_table.clone(),
+                                target_column: referenced_column.clone(),
+                            })?,
                         _ => provider_value(rng, row_index + col_attempts)?,
                     };
                 }
@@ -710,22 +759,10 @@ fn generate_row_candidate(
                 "composite",
                 &edge,
             );
-            let one_to_one = table
-                .primary_key
-                .iter()
-                .map(|p| &p.columns)
-                .chain(table.unique_constraints.iter().map(|u| &u.columns))
-                .any(|key| {
-                    key.len() == fk.source_columns.len()
-                        && key.iter().all(|c| fk.source_columns.contains(c))
-                });
-            let values = if fixed.is_empty() && one_to_one {
-                // The parent tuple is unique. Pair rows directly rather than
-                // exhausting random retries as the available keys run out.
-                pool.get(row_index)
-            } else if fixed.is_empty() {
-                use rand::prelude::IndexedRandom;
-                pool.choose(rng)
+            let values = if fixed.is_empty() {
+                unique_tracker
+                    .key_mode(table, &fk.source_columns)
+                    .pick(pool, row_index, rng)
             } else {
                 use rand::seq::IteratorRandom;
                 pool.iter()

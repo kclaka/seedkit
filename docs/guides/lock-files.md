@@ -79,13 +79,23 @@ Each table, row, and column draws from its own random stream. Adding an unrelate
 
 Locks written before SeedKit introduced per-column streams replay with the original sequential generator, so their output doesn't change either.
 
+## Generation rules
+
+`lock_version` describes the file format. `generator_version` selects the rules for planning and generating rows. Replaying a lock keeps its generator even when SeedKit updates the file format.
+
+The `constraints-v4` generator applies null rates to deferred foreign keys, retries supported checks, and uses whole numbers for integer columns. Earlier generators keep their original random draws, numeric providers, rounding, and deferred update order. To adopt the new rules, generate a fresh lock without `--from-lock`.
+
+SeedKit keeps the earlier generator for simple plans that don't need the new rules. Older binaries cannot read a generator version they don't recognize.
+
+SeedKit rejects an unsafe cycle configuration before export even on replay. If the error names a deferred key with a `values`, `pattern`, or `range` override, remove the override or choose another [cycle break point](/reference/configuration.md#graph) and generate a fresh lock.
+
 ## Replaying sampled row counts
 
 The lock records the inputs to [sampled ratios](/guides/sampling.md#row-counts), so the generator version determines how SeedKit calculates each table's size.
 
 Locks from SeedKit 2.1.2 and earlier (`fields-v2`, `sequential-v1`, or no generator version) keep the original calculation. Each ratio uses the parent's configured count or the default. With a default of 10, two teams per organization and three members per team, replay still creates 20 teams and 30 members.
 
-Fresh runs with sampled ratios use `ratios-v3`. The same example creates 20 teams and 60 members. To adopt these rules, generate a new lock with `--subset` and omit `--from-lock`.
+Both `ratios-v3` and `constraints-v4` scale each table using its parent’s final row count. The same example creates 20 teams and 60 members. To adopt these rules, generate a new lock with `--subset` and omit `--from-lock`.
 
 ## Merge conflicts
 

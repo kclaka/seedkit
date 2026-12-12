@@ -37,7 +37,7 @@ pub enum SeedKitError {
         suggested_break: String,
     },
 
-    #[error("No breakable edge found for circular dependency involving: {tables}\n  All FK columns in the cycle are NOT NULL. Consider:\n  1. Making one FK column nullable\n  2. Adding a break_cycle_at override in seedkit.toml")]
+    #[error("Cannot resolve foreign key cycle involving {tables}. The deferred columns must accept NULL during insertion.")]
     UnbreakableCycle { tables: String },
 
     #[error("Failed to generate unique value for {table}.{column} at row {row_index}: {max_retries} retries exhausted\n  Consider reducing --rows or adding more variation to the column's generator")]

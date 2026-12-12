@@ -16,6 +16,7 @@ use sqlparser::dialect::PostgreSqlDialect;
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::Token;
 
+use crate::generate::random::GeneratorVersion;
 use crate::generate::value::Value;
 
 /// A literal in a WHERE clause.
@@ -118,23 +119,36 @@ impl RowFilter {
 
     /// Whether the row matches. Unknown (NULL) results do not match.
     pub fn matches(&self, row: &IndexMap<String, Value>) -> bool {
-        self.eval(row) == Some(true)
+        self.matches_for(row, GeneratorVersion::default())
+    }
+
+    pub(super) fn matches_for(
+        &self,
+        row: &IndexMap<String, Value>,
+        version: GeneratorVersion,
+    ) -> bool {
+        self.eval(row, version) == Some(true)
     }
 
     /// SQL three-valued logic: `None` is unknown.
-    fn eval(&self, row: &IndexMap<String, Value>) -> Option<bool> {
+    fn eval(&self, row: &IndexMap<String, Value>, version: GeneratorVersion) -> Option<bool> {
         match self {
             Self::All(parts) => {
-                parts
-                    .iter()
-                    .try_fold(true, |acc, part| match (acc, part.eval(row)) {
-                        (_, Some(false)) => Some(false),
-                        (acc, Some(true)) => Some(acc),
-                        _ => None,
-                    })
+                // FALSE dominates UNKNOWN in either operand order.
+                let mut result = Some(true);
+                for part in parts {
+                    match part.eval(row, version) {
+                        Some(false) => return Some(false),
+                        // Older generators stopped at the first unknown operand.
+                        None if !version.uses_constraints() => return None,
+                        None => result = None,
+                        Some(true) => {}
+                    }
+                }
+                result
             }
             Self::Any(parts) => {
-                let results: Vec<_> = parts.iter().map(|p| p.eval(row)).collect();
+                let results: Vec<_> = parts.iter().map(|p| p.eval(row, version)).collect();
                 if results.contains(&Some(true)) {
                     Some(true)
                 } else if results.contains(&None) {
@@ -143,7 +157,7 @@ impl RowFilter {
                     Some(false)
                 }
             }
-            Self::Not(inner) => inner.eval(row).map(|b| !b),
+            Self::Not(inner) => inner.eval(row, version).map(|b| !b),
             Self::Equals {
                 column,
                 literal,

@@ -63,12 +63,14 @@ null_rate = 0
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `break_cycle_at` | array of `"table.column"` | Foreign keys to break first when resolving circular references. The column is inserted as `NULL` and set by an `UPDATE` afterward. |
+| `break_cycle_at` | array of `"table.column"` | Nullable foreign keys to break first when resolving circular references. SeedKit inserts `NULL` and assigns a parent in a later `UPDATE`. |
 
 ```toml
 [graph]
 break_cycle_at = ["users.invited_by_id", "comments.parent_id"]
 ```
+
+Every column in a deferred foreign key must allow `NULL`. A hint that points to a required key stops generation and names the column. You can set `null_rate` on a deferred column. Remove any `values`, `pattern`, or `range` override on that column, or choose another key to break the cycle.
 
 ## `[scenarios.<name>]`
 

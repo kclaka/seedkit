@@ -2,18 +2,24 @@ use rand::{rngs::StdRng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// Locks pin both the random streams and the sampled row-count rules.
+/// Locks pin the random streams and the generation rules that consume them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GeneratorVersion {
     SequentialV1,
-    #[default]
     FieldsV2,
-    /// Use the final counts of already planned parents for sampled ratios.
+    /// Scale sampled ratios from each parent's resolved count.
     RatiosV3,
+    /// Retain V3 counts and apply constraint-aware generation.
+    #[default]
+    ConstraintsV4,
 }
 
 impl GeneratorVersion {
+    pub(super) fn uses_constraints(self) -> bool {
+        self == Self::ConstraintsV4
+    }
+
     pub(crate) fn legacy() -> Self {
         Self::SequentialV1
     }
@@ -34,7 +40,7 @@ impl RandomStreams {
         }
     }
 
-    /// V1 consumes a single stream in plan order. V2 and V3 start an independent
+    /// V1 consumes a single stream in plan order. Later versions start an independent
     /// stream for each field or correlation group and each candidate retry.
     pub fn stream(
         &mut self,

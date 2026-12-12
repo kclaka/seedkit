@@ -277,3 +277,50 @@ fn large_plans_preview_a_sample_and_require_explicit_generation_counts() {
         .status
         .success());
 }
+
+#[tokio::test]
+async fn constraint_rules_keep_v3_counts_without_changing_v3_values() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    sample_chain(dir).await;
+    let db = SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join("source.db")),
+    )
+    .await
+    .unwrap();
+    sqlx::query("ALTER TABLE members ADD COLUMN status INTEGER NOT NULL DEFAULT 0")
+        .execute(&db)
+        .await
+        .unwrap();
+    db.close().await;
+    let path = dir.join("seedkit.lock");
+    let fresh = run(
+        dir,
+        &[
+            "generate",
+            "--rows",
+            "10",
+            "--seed",
+            "42",
+            "--subset",
+            "profile.json",
+            "--format",
+            "json",
+        ],
+    )
+    .stdout;
+    let replay = || run(dir, &["generate", "--from-lock", "--format", "json"]).stdout;
+    let mut lock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(lock["generator_version"], "constraints-v4");
+    assert_eq!(replay(), fresh);
+    let v4: Value = serde_json::from_slice(&fresh).unwrap();
+    assert_eq!(v4["members"].as_array().unwrap().len(), 60);
+    assert!(v4["members"][0]["status"].is_i64());
+
+    lock["generator_version"] = "ratios-v3".into();
+    fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let v3: Value = serde_json::from_slice(&replay()).unwrap();
+    assert_eq!(v3["members"].as_array().unwrap().len(), 60);
+    assert!(v3["members"][0]["status"].is_string());
+    assert_eq!(v4["teams"], v3["teams"]);
+}
