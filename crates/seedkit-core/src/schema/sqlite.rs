@@ -122,8 +122,11 @@ impl SqliteIntrospector {
                 let to = to
                     .or_else(|| {
                         let seq: i32 = row.get("seq");
+                        // SQLite matches table names ignoring case.
                         tables
-                            .get(&table)?
+                            .iter()
+                            .find(|(name, _)| name.eq_ignore_ascii_case(&table))?
+                            .1
                             .primary_key
                             .as_ref()?
                             .columns
@@ -233,6 +236,7 @@ impl SchemaIntrospector for SqliteIntrospector {
         self.introspect_foreign_keys(&mut schema.tables).await?;
         self.introspect_unique_constraints(&mut schema.tables)
             .await?;
+        super::resolve_names_ignoring_case(&mut schema);
 
         Ok(schema)
     }

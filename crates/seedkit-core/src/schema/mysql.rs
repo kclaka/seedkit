@@ -331,6 +331,8 @@ impl SchemaIntrospector for MySqlIntrospector {
             .await?;
 
         self.introspect_checks(&mut schema.tables).await?;
+        // MySQL column names are case-insensitive.
+        super::resolve_names_ignoring_case(&mut schema);
         Ok(schema)
     }
 }
