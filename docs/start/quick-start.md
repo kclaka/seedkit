@@ -81,12 +81,20 @@ seedkit introspect
 
 If a column gets the wrong type, fix it in `seedkit.toml` with a [column generator](/guides/column-generators.md).
 
+## Check the plan
+
+Use [`plan`](/reference/cli/plan.md) to see the insertion order, row counts, dependencies, and potential constraint failures. With four selected tables, this plans 400 rows without generating them.
+
+```sh
+seedkit plan --rows 100 --seed 42 --as-of 2025-01-01
+```
+
 ## Preview a few rows
 
 [`preview`](/reference/cli/preview.md) shows the planned counts and prints up to five rows per table by default. It writes nothing.
 
 ```sh
-seedkit preview --seed 42
+seedkit preview --seed 42 --as-of 2025-01-01
 ```
 
 ```text
@@ -137,5 +145,5 @@ seedkit generate --from-lock --output seed.sql
 ## Next steps
 
 - Shape values per column with [column generators](/guides/column-generators.md).
-- Start over during development with [`seedkit reset`](/guides/reset.md).
+- Inspect the deletion counts with [`seedkit reset --dry-run`](/guides/reset.md) before starting over.
 - Learn what the lock file guarantees in [Lock files](/guides/lock-files.md).

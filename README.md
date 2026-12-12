@@ -51,7 +51,10 @@ seedkit introspect --db postgres://localhost/myapp
 seedkit plan --db postgres://localhost/myapp --rows 1000
 
 # Preview a few generated rows per table
-seedkit preview --db postgres://localhost/myapp
+seedkit preview --db postgres://localhost/myapp --seed 42 --as-of 2025-01-01
+
+# Check what a reset would delete and preserve
+seedkit reset --db postgres://localhost/myapp --dry-run
 
 # Write 1,000 rows per table to a SQL file, or insert them directly
 seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql

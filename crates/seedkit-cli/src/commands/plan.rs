@@ -5,7 +5,8 @@ use std::io::{self, Write};
 use anyhow::{bail, Result};
 use seedkit_core::generate::plan::{GenerationStrategy, TableGenerationPlan};
 use seedkit_core::generate::predicate::RowFilter;
-use seedkit_core::schema::types::{ForeignKey, Table};
+use seedkit_core::output::direct::ResetInspection;
+use seedkit_core::schema::types::{DatabaseType, ForeignKey, Table};
 use serde::Serialize;
 
 use super::generate::{prepare_report, Prepared};
@@ -21,15 +22,21 @@ pub(super) struct Report {
     seed: u64,
     as_of: String,
     total_rows: usize,
-    pub tables: Vec<PlannedTable>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    total_delete_rows: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reset_method: Option<&'static str>,
+    tables: Vec<PlannedTable>,
     preserved_tables: Vec<String>,
     warnings: Vec<String>,
     pub errors: Vec<String>,
 }
 
 #[derive(Serialize)]
-pub(super) struct PlannedTable {
-    pub name: String,
+struct PlannedTable {
+    name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    delete_rows: Option<i64>,
     rows: usize,
     dependencies: Vec<Dependency>,
 }
@@ -58,6 +65,8 @@ impl Report {
                 .and_utc()
                 .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
             total_rows: plan.total_rows(),
+            total_delete_rows: None,
+            reset_method: None,
             tables: Vec::new(),
             preserved_tables: schema
                 .tables
@@ -113,6 +122,7 @@ impl Report {
             }
             report.tables.push(PlannedTable {
                 name: name.clone(),
+                delete_rows: None,
                 rows: selected.row_count,
                 dependencies,
             });
@@ -244,6 +254,24 @@ impl Report {
         }
     }
 
+    pub fn add_reset(&mut self, inspection: ResetInspection, db: DatabaseType) {
+        if let Some(error) = inspection.blocker {
+            self.errors.push(error.to_string());
+        }
+        let mut total = 0_i64;
+        for table in &mut self.tables {
+            let count = inspection.row_counts[&table.name];
+            total = total.saturating_add(count);
+            table.delete_rows = Some(count);
+        }
+        self.total_delete_rows = Some(total);
+        self.reset_method = Some(match db {
+            DatabaseType::PostgreSQL => "TRUNCATE selected tables and restart identities",
+            DatabaseType::SQLite => "DELETE children first and restart AUTOINCREMENT counters",
+            DatabaseType::MySQL => "DELETE children first and keep AUTO_INCREMENT counters",
+        });
+    }
+
     pub fn write(&self, format: ReportFormat) -> Result<()> {
         let mut out = io::stdout().lock();
         match format {
@@ -264,15 +292,35 @@ impl Report {
     }
 
     fn write_text(&self, out: &mut impl Write) -> Result<()> {
-        writeln!(
-            out,
-            "Generation plan · {} tables · {} rows",
-            self.tables.len(),
-            self.total_rows
-        )?;
+        if let (Some(count), Some(method)) = (self.total_delete_rows, self.reset_method) {
+            writeln!(
+                out,
+                "Reset dry run · {} tables · delete {count} rows · insert {} rows",
+                self.tables.len(),
+                self.total_rows
+            )?;
+            writeln!(out, "{method}. No changes made.")?;
+        } else {
+            writeln!(
+                out,
+                "Generation plan · {} tables · {} rows",
+                self.tables.len(),
+                self.total_rows
+            )?;
+        }
         writeln!(out, "Seed {} · as of {}", self.seed, self.as_of)?;
         for (i, table) in self.tables.iter().enumerate() {
-            writeln!(out, "{}. {} — {} rows", i + 1, table.name, table.rows)?;
+            if let Some(count) = table.delete_rows {
+                writeln!(
+                    out,
+                    "{}. {} — delete {count}, insert {}",
+                    i + 1,
+                    table.name,
+                    table.rows
+                )?;
+            } else {
+                writeln!(out, "{}. {} — {} rows", i + 1, table.name, table.rows)?;
+            }
             for dep in &table.dependencies {
                 writeln!(
                     out,

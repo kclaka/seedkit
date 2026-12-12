@@ -59,7 +59,7 @@ SeedKit loads `.env` from the current directory before reading these.
 
 ## Output streams
 
-Generated SQL, JSON, CSV, and graphs go to stdout. Progress, warnings, and errors go to stderr, so redirecting stdout to a file never mixes in log lines:
+Generated SQL, JSON, CSV, graphs, and plan reports go to stdout. Progress, warnings, and errors go to stderr, so redirecting stdout to a file never mixes in log lines:
 
 ```sh
 seedkit generate --rows 100 > seed.sql
@@ -70,7 +70,7 @@ seedkit generate --rows 100 > seed.sql
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, or no drift for `check` |
-| `1` | An error, or drift found by `check` |
+| `1` | An error, drift found by `check`, or blockers reported by `plan` or `reset --dry-run` |
 
 ```{toctree}
 :hidden:

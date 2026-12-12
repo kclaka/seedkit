@@ -160,6 +160,14 @@ pub struct ResetArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
 
+    /// Count rows to delete and show the replacement plan without writing
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Report format for --dry-run (default: text)
+    #[arg(long, requires = "dry_run")]
+    pub format: Option<ReportFormat>,
+
     /// Skip the confirmation prompt
     #[arg(long, short = 'y')]
     pub yes: bool,

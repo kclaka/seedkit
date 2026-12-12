@@ -8,13 +8,19 @@ use seedkit_core::generate::engine;
 use seedkit_core::output;
 use seedkit_core::schema::types::DatabaseSchema;
 
-use crate::args::ResetArgs;
+use super::generate::{self, Prepared};
+use super::plan::Report;
+use crate::args::{ReportFormat, ResetArgs};
 
 pub async fn run(args: &ResetArgs) -> Result<()> {
     if args.options.schema_file.schema_file.is_some() {
         return Err(super::database::needs_database("seedkit reset"));
     }
-    let prepared = super::generate::prepare(&args.options).await?;
+    let prepared = if args.dry_run {
+        generate::prepare_report(&args.options).await?
+    } else {
+        generate::prepare(&args.options).await?
+    };
     let tables: Vec<String> = prepared
         .plan
         .table_plans
@@ -24,21 +30,19 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
     if tables.is_empty() {
         bail!("No tables to reset.");
     }
-    refuse_outside_references(prepared.introspected(), &tables)?;
-    // Existing parent keys were read before the reset. Reusing their numeric
-    // IDs after deletion could link children to unrelated replacement rows.
-    for name in &tables {
-        for fk in prepared.introspected().tables[name].local_foreign_keys() {
-            if tables.contains(&fk.referenced_table)
-                && !prepared.schema.tables[name]
-                    .local_foreign_keys()
-                    .any(|kept| kept.source_columns == fk.source_columns)
-            {
-                bail!("Cannot reset {} because {name}.{} uses its existing rows. Exclude {} from the reset or remove the existing_parents entry.",
-                    fk.referenced_table, fk.source_columns.join(", "), fk.referenced_table);
-            }
+    let scope = validate_selection(&prepared, &tables);
+    if args.dry_run {
+        let mut report = Report::new(&prepared);
+        if let Err(error) = scope {
+            report.errors.push(error.to_string());
         }
+        let inspection =
+            output::direct::inspect_reset(prepared.introspected(), prepared.db_url(), &tables)
+                .await?;
+        report.add_reset(inspection, prepared.schema.database_type);
+        return report.write(args.format.unwrap_or(ReportFormat::Text));
     }
+    scope?;
     confirm(&tables, args.yes)?;
 
     let data = engine::execute_plan(&prepared.plan, &prepared.schema, None)?;
@@ -54,6 +58,25 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
     .await?;
     eprintln!("✓ Reset {} tables with {rows} rows", tables.len());
     prepared.write_lock()
+}
+
+fn validate_selection(prepared: &Prepared, tables: &[String]) -> Result<()> {
+    refuse_outside_references(prepared.introspected(), tables)?;
+    // Existing parent keys were read before the reset. Reusing their numeric
+    // IDs after deletion could link children to unrelated replacement rows.
+    for name in tables {
+        for fk in prepared.introspected().tables[name].local_foreign_keys() {
+            if tables.contains(&fk.referenced_table)
+                && !prepared.schema.tables[name]
+                    .local_foreign_keys()
+                    .any(|kept| kept.source_columns == fk.source_columns)
+            {
+                bail!("Cannot reset {} because {name}.{} uses its existing rows. Exclude {} from the reset or remove the existing_parents entry.",
+                    fk.referenced_table, fk.source_columns.join(", "), fk.referenced_table);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// Deleting rows that a table outside the reset references would fail, or

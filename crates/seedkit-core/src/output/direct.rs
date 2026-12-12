@@ -100,7 +100,7 @@ async fn write_direct(
         .await
         .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
     if !clear.is_empty() {
-        check_reset_scope(&mut tx, schema, clear).await?;
+        check_reset_scope(&mut tx, schema, clear, ResetMode::Apply).await?;
     }
     for sql in clear_statements(schema, clear) {
         sqlx::query(&sql)
@@ -262,12 +262,95 @@ async fn write_direct(
     Ok(())
 }
 
-/// Check the server's actual delete scope before changing rows. Keep locks
-/// until commit so a concurrent DDL change cannot invalidate the check.
+/// Physical rows currently in the tables selected for reset. A catalog check
+/// can block the reset even when all row counts are available.
+pub struct ResetInspection {
+    pub row_counts: HashMap<String, i64>,
+    pub blocker: Option<SeedKitError>,
+}
+
+#[derive(PartialEq, Eq)]
+enum ResetMode {
+    Inspect,
+    Apply,
+}
+
+/// Inspect the proposed deletion with SELECTs only. A real reset must repeat
+/// the scope check under its write locks, since the schema can change.
+pub async fn inspect_reset(
+    schema: &DatabaseSchema,
+    db_url: &str,
+    tables: &[String],
+) -> Result<ResetInspection> {
+    sqlx::any::install_default_drivers();
+    let introspection = |source| SeedKitError::Introspection {
+        query: "inspect reset scope".into(),
+        source,
+    };
+    let mut conn = sqlx::AnyConnection::connect(db_url)
+        .await
+        .map_err(introspection)?;
+    let mut tx = conn.begin().await.map_err(introspection)?;
+    let mut row_counts = HashMap::new();
+    for name in tables {
+        let quoted = schema.quoted_table(name);
+        let query = match schema.database_type {
+            DatabaseType::PostgreSQL => {
+                // TRUNCATE bypasses row filters. A filtered count would understate
+                // the impact. ONLY avoids counting partitions twice.
+                let restricted: bool =
+                    sqlx::query_scalar("SELECT pg_catalog.row_security_active($1::regclass)")
+                        .bind(&quoted)
+                        .fetch_one(&mut *tx)
+                        .await
+                        .map_err(introspection)?;
+                if restricted {
+                    return Err(SeedKitError::Other(format!(
+                        "Cannot count all rows in {quoted} with row security active"
+                    )));
+                }
+                format!("SELECT COUNT(*) FROM ONLY {quoted}")
+            }
+            DatabaseType::MySQL => format!("SELECT CAST(COUNT(*) AS SIGNED) FROM {quoted}"),
+            DatabaseType::SQLite => format!("SELECT COUNT(*) FROM {quoted}"),
+        };
+        let count = sqlx::query_scalar(&query)
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|source| SeedKitError::Introspection { query, source })?;
+        row_counts.insert(name.clone(), count);
+    }
+    let blocker = check_reset_scope(&mut tx, schema, tables, ResetMode::Inspect)
+        .await
+        .err();
+    tx.rollback().await.map_err(introspection)?;
+    Ok(ResetInspection {
+        row_counts,
+        blocker,
+    })
+}
+
+fn selected_pg_table(
+    schema: &DatabaseSchema,
+    tables: &[String],
+    namespace: &str,
+    child: &str,
+) -> bool {
+    tables.iter().any(|name| name == child)
+        && schema
+            .tables
+            .get(child)
+            .and_then(|table| table.schema_name.as_deref())
+            .unwrap_or("public")
+            == namespace
+}
+
+/// The writer holds locks until commit so concurrent DDL cannot invalidate the check.
 async fn check_reset_scope(
     tx: &mut sqlx::Transaction<'_, sqlx::Any>,
     schema: &DatabaseSchema,
     tables: &[String],
+    mode: ResetMode,
 ) -> Result<()> {
     let catalog_error = |source| SeedKitError::Introspection {
         query: "verify tables affected by reset".into(),
@@ -280,12 +363,32 @@ async fn check_reset_scope(
             // will therefore undergo this same check for its own children.
             for name in tables {
                 let quoted = schema.quoted_table(name);
-                sqlx::query(&format!(
-                    "LOCK TABLE ONLY {quoted} IN ACCESS EXCLUSIVE MODE"
-                ))
-                .execute(&mut **tx)
-                .await
-                .map_err(catalog_error)?;
+                if mode == ResetMode::Apply {
+                    sqlx::query(&format!(
+                        "LOCK TABLE ONLY {quoted} IN ACCESS EXCLUSIVE MODE"
+                    ))
+                    .execute(&mut **tx)
+                    .await
+                    .map_err(catalog_error)?;
+                } else {
+                    // TRUNCATE without CASCADE checks these at execution time.
+                    // A preview must discover inbound references without trying it.
+                    let incoming: Vec<(String, String)> = sqlx::query_as(
+                        "SELECT n.nspname::text, c.relname::text FROM pg_constraint f
+                         JOIN pg_class c ON c.oid = f.conrelid
+                         JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE f.contype = 'f' AND f.confrelid = $1::regclass",
+                    )
+                    .bind(&quoted)
+                    .fetch_all(&mut **tx)
+                    .await
+                    .map_err(catalog_error)?;
+                    for (namespace, child) in incoming {
+                        if !selected_pg_table(schema, tables, &namespace, &child) {
+                            return Err(SeedKitError::Other(format!("Cannot reset {quoted}: {namespace}.{child} references it from outside the reset")));
+                        }
+                    }
+                }
                 let children: Vec<(String, String)> = sqlx::query_as(
                     "SELECT n.nspname::text, c.relname::text FROM pg_inherits i
                      JOIN pg_class c ON c.oid = i.inhrelid
@@ -297,14 +400,7 @@ async fn check_reset_scope(
                 .await
                 .map_err(catalog_error)?;
                 for (namespace, child) in children {
-                    if !tables.contains(&child)
-                        || schema
-                            .tables
-                            .get(&child)
-                            .and_then(|table| table.schema_name.as_deref())
-                            .unwrap_or("public")
-                            != namespace
-                    {
+                    if !selected_pg_table(schema, tables, &namespace, &child) {
                         return Err(SeedKitError::Other(format!(
                             "Cannot reset {quoted}: descendant {namespace}.{child} is outside the reset"
                         )));

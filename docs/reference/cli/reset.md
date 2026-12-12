@@ -13,8 +13,10 @@ seedkit reset [OPTIONS]
 Deletes every row in the selected tables and inserts newly generated rows, in one transaction. Asks for confirmation first. See [Resetting a database](/guides/reset.md) for the details.
 
 ```sh
+seedkit reset --dry-run --rows 50
 seedkit reset --rows 50
 seedkit reset --exclude audit_logs --yes
+seedkit reset --from-lock --dry-run --format json
 seedkit reset --from-lock --yes
 ```
 
@@ -24,7 +26,11 @@ seedkit reset --from-lock --yes
 
 | Option | Meaning |
 | --- | --- |
-| `-y`, `--yes` | Skip the confirmation prompt. Required when there's no terminal, as in CI. |
+| `--dry-run` | Show current deletion counts, planned insertions, preserved tables, and safety checks without making changes or prompting. |
+| `--format FORMAT` | Use `text` (default) or `json` with `--dry-run` only. |
+| `-y`, `--yes` | Skip the confirmation prompt for a real reset. Required for writes without a terminal. Never overrides `--dry-run`. |
+
+A dry run adds `delete_rows` to each table in the [plan report](/reference/cli/plan.md), plus `total_delete_rows` and `reset_method` at the top level. The `rows` and `total_rows` fields describe the replacements. Check the exit status before applying the reset.
 
 `reset` needs a live database connection, so `--schema-file` isn't useful with it.
 

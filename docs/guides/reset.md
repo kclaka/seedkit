@@ -28,13 +28,40 @@ Continue? [y/N] y
 ✓ Reset 3 tables with 150 rows
 ```
 
-`reset` takes the same options as [`generate`](/reference/cli/generate.md), including `--include`, `--exclude`, `--table-rows`, `--scenario`, `--locale`, and `--from-lock`. It always writes to the database, so it has no `--output`.
+`reset` takes the same options as [`generate`](/reference/cli/generate.md), including `--include`, `--exclude`, `--table-rows`, `--scenario`, `--locale`, and `--from-lock`. It needs a live database and has no `--output` option.
+
+## Inspect a reset first
+
+Run the same command with `--dry-run` to count the rows that would be deleted and show the number of rows going back into each table. The report lists the tables in insertion order and names the tables left alone in the selected schema.
+
+```sh
+seedkit reset --dry-run --exclude audit --table-rows users=3,orders=12 --seed 42 --as-of 2025-01-01
+```
+
+In a SQLite database with two users, one order and an independent audit table, the report looks like this.
+
+```text
+Reset dry run · 2 tables · delete 3 rows · insert 15 rows
+DELETE children first and restart AUTOINCREMENT counters. No changes made.
+Seed 42 · as of 2025-01-01T00:00:00Z
+1. users — delete 2, insert 3
+2. orders — delete 1, insert 12
+   user_id -> users.id (generated)
+Preserved tables — audit
+```
+
+**A selected table with zero planned rows would still be emptied.** Use `--exclude` to preserve its contents.
+
+A dry run never prompts, generates rows, calls an AI model, or writes a lock file. It reads the catalogs and counts selected tables, which can take time on large databases. PostgreSQL counts each partition separately to avoid double counting. MySQL requires the same catalog access as a real reset.
+
+A blocker such as an incoming foreign key from an excluded table gives a nonzero exit status. A dry run does not execute triggers or verify every generated value. Counts can change before you run the reset, so SeedKit repeats its scope checks when you apply it.
 
 ## Restore a known dataset
 
 With a committed [lock file](/guides/lock-files.md), `reset --from-lock` brings back exactly the same rows each time. That makes it a good first step for manual testing or a demo:
 
 ```sh
+seedkit reset --from-lock --dry-run --format json
 seedkit reset --from-lock --yes
 ```
 
