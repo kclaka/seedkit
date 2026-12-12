@@ -86,10 +86,41 @@ pub fn compute_schema_hash(schema: &DatabaseSchema) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Both check and replay compare only the properties the lock format recorded.
+pub fn check_lock(lock: &crate::lock::types::LockFile, current: &DatabaseSchema) -> DriftReport {
+    if lock.lock_version == 0 {
+        let mut legacy = current.clone();
+        clear_expressions(&mut legacy);
+        return check_drift(&lock.schema_snapshot, &lock.schema_hash, &legacy);
+    }
+    check_drift(&lock.schema_snapshot, &lock.schema_hash, current)
+}
+
+fn clear_expressions(schema: &mut DatabaseSchema) {
+    for table in schema.tables.values_mut() {
+        for column in table.columns.values_mut() {
+            column.expression_hash = None;
+        }
+    }
+}
+
+// Tables and columns keep their IndexMap order in the structural hash.
+// Include names so moving an expression between columns also counts as drift.
+fn fingerprints(schema: &DatabaseSchema) -> impl Iterator<Item = (&str, &str, &str)> {
+    schema.tables.iter().flat_map(|(name, table)| {
+        table.columns.iter().filter_map(move |(key, col)| {
+            Some((name.as_str(), key.as_str(), col.expression_hash.as_deref()?))
+        })
+    })
+}
+
 /// Clone the schema and sort all non-deterministic arrays so that
 /// serialization is order-independent.
 fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
     let mut normalized = schema.clone();
+    // The structural hash is also the classification cache key and must
+    // remain readable by older releases. Compare expressions separately.
+    clear_expressions(&mut normalized);
 
     for table in normalized.tables.values_mut() {
         // Old PostgreSQL snapshots used None for their implicit public schema.
@@ -131,9 +162,8 @@ fn unique_label(unique: &crate::schema::types::UniqueConstraint) -> String {
 
 /// Compare the lock file's stored schema snapshot against the current live schema.
 ///
-/// Uses a fast-path hash comparison first: if the hashes match, returns
-/// immediately with no drift. When they differ, delegates to
-/// `check_drift_detailed` to produce an actionable column-level diff.
+/// The structural hash excludes expression fingerprints, which are compared
+/// by column even when the hash matches.
 ///
 /// The lock file stores the full `DatabaseSchema` snapshot (like
 /// `package-lock.json` stores the full dependency tree), so this always
@@ -143,10 +173,9 @@ pub fn check_drift(
     schema_hash: &str,
     current_schema: &DatabaseSchema,
 ) -> DriftReport {
-    let current_hash = compute_schema_hash(current_schema);
-
-    // Fast path: if hashes match, no drift.
-    if current_hash == schema_hash {
+    if compute_schema_hash(current_schema) == schema_hash
+        && fingerprints(schema_snapshot).eq(fingerprints(current_schema))
+    {
         return DriftReport {
             has_drift: false,
             new_tables: Vec::new(),
@@ -285,6 +314,17 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                             old_col.has_default, current_col.has_default
                         ),
                     ));
+                }
+                if current_col.expression_hash != old_col.expression_hash
+                    && current_col.has_default == old_col.has_default
+                    && current_col.is_generated == old_col.is_generated
+                {
+                    let (kind, detail) = if current_col.is_generated {
+                        ("generated_changed", "generation expression changed")
+                    } else {
+                        ("default_changed", "default expression changed")
+                    };
+                    changed_columns.push(change(kind, detail.into()));
                 }
                 if current_col.enum_values != old_col.enum_values {
                     changed_columns.push(change(
@@ -477,6 +517,31 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
 mod tests {
     use super::*;
     use crate::schema::types::*;
+
+    #[test]
+    fn fingerprints_do_not_invalidate_structural_hashes_or_classification_cache_keys() {
+        use crate::schema::{ddl::parse_schema, types::DatabaseType};
+        let current = parse_schema(
+            "CREATE TABLE stock (id INT DEFAULT 1)",
+            DatabaseType::SQLite,
+            "db",
+            "public",
+        )
+        .unwrap();
+        let mut legacy = current.clone();
+        legacy.tables["stock"].columns["id"].expression_hash = None;
+        let hash = compute_schema_hash(&legacy);
+        assert_eq!(hash, compute_schema_hash(&current));
+        assert!(check_drift(&legacy, &hash, &current).has_drift);
+        let changed = parse_schema(
+            "CREATE TABLE stock (id INT NOT NULL DEFAULT 2)",
+            DatabaseType::SQLite,
+            "db",
+            "public",
+        )
+        .unwrap();
+        assert_ne!(hash, compute_schema_hash(&changed));
+    }
 
     #[allow(clippy::type_complexity)]
     fn make_schema(tables: Vec<(&str, Vec<(&str, DataType, bool)>)>) -> DatabaseSchema {

@@ -32,7 +32,7 @@ pub async fn run(args: &CheckArgs) -> Result<()> {
     )
     .await?;
 
-    let report = check::check_drift(&lock_file.schema_snapshot, &lock_file.schema_hash, &schema);
+    let report = check::check_lock(&lock_file, &schema);
 
     match args.format {
         CheckFormat::Json => {
