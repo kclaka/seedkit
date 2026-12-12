@@ -117,6 +117,9 @@ pub struct Column {
     pub raw_type: String,
     pub nullable: bool,
     pub has_default: bool,
+    /// Fingerprint the expression without recording literal defaults in locks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expression_hash: Option<String>,
     pub is_auto_increment: bool,
     /// Value is computed by the database from a generation expression.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -129,6 +132,11 @@ pub struct Column {
 }
 
 impl Column {
+    pub(crate) fn record_expression(&mut self, expression: &str) {
+        use sha2::{Digest, Sha256};
+        self.expression_hash = Some(format!("{:x}", Sha256::digest(expression.as_bytes())));
+    }
+
     pub fn new(name: String, data_type: DataType, raw_type: String) -> Self {
         Self {
             name,
@@ -136,6 +144,7 @@ impl Column {
             raw_type,
             nullable: true,
             has_default: false,
+            expression_hash: None,
             is_auto_increment: false,
             is_generated: false,
             max_length: None,

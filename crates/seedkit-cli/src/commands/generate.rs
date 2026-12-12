@@ -127,8 +127,10 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         }
         let lf = lock::read_lock_file(lock_path)?;
 
-        let current_hash = compute_schema_hash(&schema);
-        if current_hash != lf.schema_hash && !args.force {
+        if !args.force
+            && !seedkit_core::check::schema_matches(&lf.schema_snapshot, &lf.schema_hash, &schema)
+        {
+            let current_hash = compute_schema_hash(&schema);
             bail!(
                 "Schema has changed since {} was created.\n\
                  Lock hash: {:.16}\n\

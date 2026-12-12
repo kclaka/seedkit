@@ -49,6 +49,7 @@ impl MySqlIntrospector {
                 CAST(column_type AS CHAR) AS column_type,
                 CAST(is_nullable AS CHAR) AS is_nullable,
                 CAST(column_default AS CHAR) AS column_default,
+                CAST(generation_expression AS CHAR) AS generation_expression,
                 CAST(character_maximum_length AS SIGNED) AS character_maximum_length,
                 CAST(numeric_precision AS SIGNED) AS numeric_precision,
                 CAST(numeric_scale AS SIGNED) AS numeric_scale,
@@ -95,6 +96,13 @@ impl MySqlIntrospector {
             let mut column = Column::new(column_name.clone(), data_type, data_type_str);
             column.nullable = is_nullable == "YES";
             column.has_default = column_default.is_some();
+            if let Some(expr) = row
+                .get::<Option<String>, _>("generation_expression")
+                .filter(|s| !s.is_empty())
+                .or(column_default)
+            {
+                column.record_expression(&expr);
+            }
             column.is_auto_increment = is_auto;
             column.is_generated =
                 extra.contains("VIRTUAL GENERATED") || extra.contains("STORED GENERATED");

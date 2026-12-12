@@ -121,7 +121,7 @@ enum Deferred {
     Constraint(String, Box<TableConstraint>),
     /// Table, columns, index name, and the WHERE clause of a partial index.
     UniqueIndex(String, Vec<String>, Option<String>, Option<String>),
-    NextvalDefault(String, String),
+    Default(String, String, String),
 }
 
 struct Builder {
@@ -177,12 +177,11 @@ impl Builder {
                         AlterTableOperation::AlterColumn {
                             column_name,
                             op: AlterColumnOperation::SetDefault { value },
-                        } if value.to_string().to_ascii_lowercase().contains("nextval(") => {
-                            self.deferred.push(Deferred::NextvalDefault(
-                                table.clone(),
-                                self.ident(&column_name),
-                            ))
-                        }
+                        } => self.deferred.push(Deferred::Default(
+                            table.clone(),
+                            self.ident(&column_name),
+                            value.to_string(),
+                        )),
                         _ => {}
                     }
                 }
@@ -342,7 +341,10 @@ impl Builder {
             match &option.option {
                 ColumnOption::NotNull => column.nullable = false,
                 ColumnOption::Null => column.nullable = true,
-                ColumnOption::Default(_) => column.has_default = true,
+                ColumnOption::Default(expr) => {
+                    column.has_default = true;
+                    column.record_expression(&expr.to_string());
+                }
                 // SQLite reports a primary key column as nullable unless the
                 // DDL says NOT NULL, so only the other databases imply it.
                 ColumnOption::PrimaryKey(_) if db != DatabaseType::SQLite => {
@@ -351,7 +353,8 @@ impl Builder {
                 ColumnOption::Generated {
                     generation_expr, ..
                 } => {
-                    if generation_expr.is_some() {
+                    if let Some(expr) = generation_expr {
+                        column.record_expression(&expr.to_string());
                         column.is_generated = true;
                     } else {
                         // GENERATED … AS IDENTITY
@@ -493,14 +496,16 @@ impl Builder {
                         });
                     }
                 }
-                Deferred::NextvalDefault(table_name, column_name) => {
+                Deferred::Default(table_name, column_name, expression) => {
                     if let Some(column) = self
                         .schema
                         .tables
                         .get_mut(&table_name)
                         .and_then(|t| t.columns.get_mut(&column_name))
                     {
-                        column.is_auto_increment = true;
+                        column.is_auto_increment =
+                            expression.to_ascii_lowercase().contains("nextval(");
+                        column.record_expression(&expression);
                         column.has_default = true;
                     }
                 }

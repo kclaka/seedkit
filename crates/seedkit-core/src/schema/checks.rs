@@ -242,13 +242,30 @@ pub(super) fn mysql_check(clause: &str) -> Option<ParsedCheck> {
 /// Every CHECK constraint in a SQLite `CREATE TABLE`. Ones generation can't
 /// interpret are kept with `parsed: None`, so a change to them still counts
 /// as schema drift.
-pub(super) fn sqlite_checks(ddl: &str) -> Vec<CheckConstraint> {
+pub(super) fn sqlite_checks(
+    ddl: &str,
+    columns: &mut indexmap::IndexMap<String, super::types::Column>,
+) -> Vec<CheckConstraint> {
     let Ok(statements) = Parser::parse_sql(&SQLiteDialect {}, ddl) else {
         return Vec::new();
     };
     let [Statement::CreateTable(table)] = statements.as_slice() else {
         return Vec::new();
     };
+    // PRAGMA table_xinfo exposes the generated flag but not the expression.
+    for def in &table.columns {
+        if let Some(col) = columns.get_mut(&def.name.value) {
+            for option in &def.options {
+                if let ColumnOption::Generated {
+                    generation_expr: Some(expr),
+                    ..
+                } = &option.option
+                {
+                    col.record_expression(&expr.to_string());
+                }
+            }
+        }
+    }
     let column_checks = table
         .columns
         .iter()
@@ -339,6 +356,7 @@ mod tests {
                 status TEXT,
                 CONSTRAINT known_status CHECK (status IN ('a', 'b'))
             )",
+            &mut Default::default(),
         );
         let summary: Vec<(String, bool)> = checks
             .iter()

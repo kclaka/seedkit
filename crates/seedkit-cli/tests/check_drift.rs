@@ -95,3 +95,38 @@ async fn check_reports_changed_check_constraints_even_ones_it_cannot_interpret()
         assert!(report.contains(expected), "{report}");
     }
 }
+
+#[tokio::test]
+async fn changing_an_expression_invalidates_check_and_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    let table = |default, factor| {
+        format!(
+            "CREATE TABLE stock (id INTEGER PRIMARY KEY, qty INT DEFAULT {default},
+         total INT GENERATED ALWAYS AS (qty * {factor}) STORED)"
+        )
+    };
+    recreate(dir.path(), &table(1, 2)).await;
+    assert!(seedkit(dir.path(), &["generate", "--rows", "1"])
+        .status
+        .success());
+    assert!(seedkit(dir.path(), &["check"]).status.success());
+    for (default, factor, expected) in [
+        (3, 2, "stock.qty: default_changed"),
+        (1, 4, "stock.total: generated_changed"),
+    ] {
+        recreate(
+            dir.path(),
+            &format!("DROP TABLE stock; {}", table(default, factor)),
+        )
+        .await;
+        let out = seedkit(dir.path(), &["check"]);
+        let report = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            !out.status.success() && report.contains(expected),
+            "{report}"
+        );
+        assert!(!seedkit(dir.path(), &["generate", "--from-lock"])
+            .status
+            .success());
+    }
+}

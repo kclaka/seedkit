@@ -86,6 +86,32 @@ pub fn compute_schema_hash(schema: &DatabaseSchema) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+/// Locks predating expression fingerprints can only compare the original
+/// column properties. A successful replay upgrades the snapshot.
+pub fn schema_matches(snapshot: &DatabaseSchema, hash: &str, current: &DatabaseSchema) -> bool {
+    if compute_schema_hash(current) == hash {
+        return true;
+    }
+    let has_fingerprints = |s: &DatabaseSchema| {
+        s.tables
+            .values()
+            .flat_map(|t| t.columns.values())
+            .any(|c| c.expression_hash.is_some())
+    };
+    if has_fingerprints(snapshot) || !has_fingerprints(current) {
+        return false;
+    }
+    let mut legacy = current.clone();
+    for col in legacy
+        .tables
+        .values_mut()
+        .flat_map(|t| t.columns.values_mut())
+    {
+        col.expression_hash = None;
+    }
+    compute_schema_hash(&legacy) == hash
+}
+
 /// Clone the schema and sort all non-deterministic arrays so that
 /// serialization is order-independent.
 fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
@@ -143,10 +169,7 @@ pub fn check_drift(
     schema_hash: &str,
     current_schema: &DatabaseSchema,
 ) -> DriftReport {
-    let current_hash = compute_schema_hash(current_schema);
-
-    // Fast path: if hashes match, no drift.
-    if current_hash == schema_hash {
+    if schema_matches(schema_snapshot, schema_hash, current_schema) {
         return DriftReport {
             has_drift: false,
             new_tables: Vec::new(),
@@ -285,6 +308,18 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                             old_col.has_default, current_col.has_default
                         ),
                     ));
+                }
+                if old_col.expression_hash.is_some()
+                    && current_col.expression_hash != old_col.expression_hash
+                    && current_col.has_default == old_col.has_default
+                    && current_col.is_generated == old_col.is_generated
+                {
+                    let (kind, detail) = if current_col.is_generated {
+                        ("generated_changed", "generation expression changed")
+                    } else {
+                        ("default_changed", "default expression changed")
+                    };
+                    changed_columns.push(change(kind, detail.into()));
                 }
                 if current_col.enum_values != old_col.enum_values {
                     changed_columns.push(change(
@@ -477,6 +512,30 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
 mod tests {
     use super::*;
     use crate::schema::types::*;
+
+    #[test]
+    fn legacy_locks_compare_the_properties_they_recorded() {
+        use crate::schema::{ddl::parse_schema, types::DatabaseType};
+        let current = parse_schema(
+            "CREATE TABLE stock (id INT DEFAULT 1)",
+            DatabaseType::SQLite,
+            "db",
+            "public",
+        )
+        .unwrap();
+        let mut legacy = current.clone();
+        legacy.tables["stock"].columns["id"].expression_hash = None;
+        let hash = compute_schema_hash(&legacy);
+        assert!(schema_matches(&legacy, &hash, &current));
+        let changed = parse_schema(
+            "CREATE TABLE stock (id INT NOT NULL DEFAULT 2)",
+            DatabaseType::SQLite,
+            "db",
+            "public",
+        )
+        .unwrap();
+        assert!(!schema_matches(&legacy, &hash, &changed));
+    }
 
     #[allow(clippy::type_complexity)]
     fn make_schema(tables: Vec<(&str, Vec<(&str, DataType, bool)>)>) -> DatabaseSchema {

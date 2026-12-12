@@ -68,6 +68,8 @@ Run [`seedkit check`](/reference/cli/check.md) to see what changed. `--force` re
 seedkit generate --from-lock --force --output seed.sql
 ```
 
+New snapshots include fingerprints of default and generated expressions. Older locks can only check the properties they originally recorded. A successful replay writes the fingerprints for future checks.
+
 ## Stable values as the schema grows
 
 Each table, row, and column draws from its own random stream. Adding an unrelated column doesn't change the values already generated for the other columns, so fixtures that tests depend on stay put. Columns generated as a group, such as a person's name and email, share a stream.
