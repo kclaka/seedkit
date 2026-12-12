@@ -48,7 +48,7 @@ The lock records the UTC reference time in `base_time`. Replay restores it autom
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
-  "seedkit_version": "2.1.2",
+  "seedkit_version": "2.2.0",
   "config": {
     "default_row_count": 100,
     "table_row_overrides": {},
