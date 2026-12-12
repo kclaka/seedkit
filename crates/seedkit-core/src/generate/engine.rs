@@ -14,7 +14,7 @@ use crate::generate::providers::generate_localized;
 use crate::generate::unique::UniqueTracker;
 use crate::generate::value::Value;
 use crate::sample::stats::ColumnDistribution;
-use crate::schema::types::DatabaseSchema;
+use crate::schema::types::{DatabaseSchema, ParsedCheck};
 
 /// The result of generating data for all tables.
 #[derive(Debug)]
@@ -178,6 +178,40 @@ struct RowSettings {
 /// Maximum attempts to regenerate an entire row when a composite unique
 /// constraint collision is detected.
 const MAX_ROW_RETRIES: usize = 50;
+
+/// Attempts to regenerate a semantic value that falls outside the column's
+/// CHECK bounds before drawing uniformly from within them.
+const BOUNDED_RETRIES: usize = 20;
+
+fn outside(value: &Value, (low, high): (f64, f64)) -> bool {
+    let number = match value {
+        Value::Int(i) => *i as f64,
+        Value::Float(f) => *f,
+        _ => return false,
+    };
+    number < low || number > high
+}
+
+/// The column's checks, with a one-sided bound closed off near its limit,
+/// so `age > 100` draws ages just above 100 rather than anywhere up to the
+/// type's maximum.
+fn near_bound(checks: &[ParsedCheck], (low, high): (f64, f64)) -> Vec<ParsedCheck> {
+    let span = |limit: f64| 100_f64.max(limit.abs() * 0.5);
+    let mut checks = checks.to_vec();
+    let column = String::new();
+    if low.is_finite() && !high.is_finite() {
+        checks.push(ParsedCheck::LessThanOrEqual {
+            column,
+            value: low + span(low),
+        });
+    } else if high.is_finite() && !low.is_finite() {
+        checks.push(ParsedCheck::GreaterThanOrEqual {
+            column,
+            value: high - span(high),
+        });
+    }
+    checks
+}
 
 /// Generate a single row for a table, with full retry for composite unique
 /// constraint collisions.
@@ -512,6 +546,50 @@ fn generate_row_candidate(
                 Value::Int(sampled.round() as i64)
             }
             value => value,
+        };
+
+        // Database constraints outrank realistic ranges: a semantic or
+        // correlated number outside the column's CHECK bounds is regenerated,
+        // and if that keeps missing, drawn from within the bounds.
+        let value = match crate::generate::numeric::check_bounds(&col_plan.check_constraints) {
+            Some(bounds)
+                if outside(&value, bounds)
+                    && matches!(
+                        col_plan.strategy,
+                        GenerationStrategy::SemanticProvider
+                            | GenerationStrategy::Correlated { .. }
+                    ) =>
+            {
+                let mut fixed = None;
+                if matches!(col_plan.strategy, GenerationStrategy::SemanticProvider) {
+                    for _ in 0..BOUNDED_RETRIES {
+                        let candidate = provider_value(rng, row_index)?;
+                        if !outside(&candidate, bounds) {
+                            fixed = Some(candidate);
+                            break;
+                        }
+                    }
+                }
+                let kind = schema
+                    .tables
+                    .get(&table_plan.table_name)
+                    .and_then(|t| t.columns.get(&col_plan.column_name))
+                    .and_then(crate::generate::numeric::NumericFallback::for_column);
+                match (fixed, kind) {
+                    (Some(candidate), _) => candidate,
+                    (None, Some(kind)) => kind
+                        .sample(rng, &near_bound(&col_plan.check_constraints, bounds))
+                        .ok_or_else(|| SeedKitError::Config {
+                            message: format!(
+                                "No representable numeric value for {}.{} within its checks",
+                                table_plan.table_name, col_plan.column_name
+                            ),
+                        })?,
+                    // Not a numeric column: leave the value to the database.
+                    (None, None) => value,
+                }
+            }
+            _ => value,
         };
 
         // Single-column unique constraint check with retry
