@@ -50,11 +50,11 @@ Seed 42 · as of 2025-01-01T00:00:00Z
 Preserved tables — audit
 ```
 
-**A selected table with zero planned rows would still be emptied.** Use `--exclude` to preserve its contents.
+**A selected table with zero planned rows would still be emptied.** If a child would use configured keys in that table, the dry run reports a blocker. Use `--exclude` to preserve the parent rows.
 
-A dry run never prompts, generates rows, calls an AI model, or writes a lock file. It needs `SELECT` access to the selected tables. Counting rows can take time on large databases.
+A dry run never prompts, generates rows, calls an AI model, or writes a lock file. It needs `SELECT` access to the selected tables. Each count releases its read locks before the next count begins. Large tables can take time to count, and concurrent writes can change the data between counts.
 
-- PostgreSQL counts each partition separately to avoid double counting. If row-level security applies to your account on a selected table, the dry run stops. A filtered count could understate how many rows `TRUNCATE` would remove.
+- PostgreSQL counts each partition separately to avoid double counting. If row-level security applies, the report marks that table's count as unknown and lists a blocker. Other counts remain visible. A filtered count could understate how many rows `TRUNCATE` would remove.
 - MySQL requires the same [catalog access](mysql-reset-permissions) as a real reset.
 
 A blocker such as an incoming foreign key from an excluded table gives a nonzero exit status. A dry run does not execute triggers or verify every generated value. Counts can change before you run the reset, so SeedKit repeats its scope checks when you apply it.

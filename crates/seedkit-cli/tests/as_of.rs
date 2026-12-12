@@ -59,6 +59,10 @@ fn reference_time_is_utc_reproducible_and_replayed() {
     );
     for args in [
         &["--as-of", "2023-02-29"][..],
+        &["--as-of", "0000-01-01"],
+        &["--as-of", "+10000-1-1"],
+        &["--as-of", "9999-12-31T23:59:59-01:00"],
+        &["--as-of", "0001-01-01T00:00:00+02:00"],
         &["--as-of", "2024-02-29T13:45:00"],
         &["--as-of", "2024-02-29", "--from-lock"],
     ] {
@@ -66,4 +70,65 @@ fn reference_time_is_utc_reproducible_and_replayed() {
         assert!(!out.status.success());
         assert!(String::from_utf8_lossy(&out.stderr).contains("--as-of"));
     }
+}
+
+#[test]
+fn mysql_timestamp_bounds_apply_only_to_selected_generated_columns() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("schema.sql"),
+        "CREATE TABLE events(created_at TIMESTAMP(6) NOT NULL);
+         CREATE TABLE calendar(created_at DATETIME NOT NULL);",
+    )
+    .unwrap();
+    let run = |cmd: &str, table: &str, time: &str| {
+        Command::new(env!("CARGO_BIN_EXE_seedkit"))
+            .current_dir(dir.path())
+            .arg(cmd)
+            .args([
+                "--schema-file",
+                "schema.sql",
+                "--dialect",
+                "mysql",
+                "--format",
+                "json",
+                "--seed",
+                "42",
+                "--rows",
+                "1",
+                "--include",
+                table,
+                "--as-of",
+                time,
+            ])
+            .output()
+            .unwrap()
+    };
+    for (time, ok) in [
+        ("1970-01-01T00:00:00Z", false),
+        ("1970-01-01T00:00:01Z", true),
+        ("2038-01-19T04:14:07+01:00", true),
+        ("2038-01-19T03:14:08Z", false),
+        ("2040-01-01", false),
+    ] {
+        let out = run("plan", "events", time);
+        assert_eq!(
+            out.status.success(),
+            ok,
+            "{time}: {}",
+            String::from_utf8_lossy(&out.stdout)
+        );
+        if !ok {
+            let report: Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(report["errors"][0]
+                .as_str()
+                .unwrap()
+                .contains("events.created_at"));
+        }
+    }
+    // A valid reference time can still produce a date before the epoch.
+    let out = run("generate", "events", "1970-01-01T00:00:01Z");
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("MySQL TIMESTAMP"));
+    assert!(run("generate", "calendar", "2040-01-01").status.success());
 }

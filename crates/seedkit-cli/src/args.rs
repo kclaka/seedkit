@@ -304,14 +304,21 @@ pub enum GraphFormat {
 }
 
 fn parse_as_of(value: &str) -> Result<chrono::NaiveDateTime, String> {
-    if value.len() == 10 {
-        if let Ok(date) = chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d") {
-            return Ok(date.and_time(chrono::NaiveTime::MIN));
-        }
-    }
-    chrono::DateTime::parse_from_rfc3339(value)
-        .map(|time| time.naive_utc())
-        .map_err(|_| "expected a valid YYYY-MM-DD date or an RFC 3339 timestamp with a time zone, e.g. 2025-01-01T12:00:00Z".into())
+    use chrono::Datelike;
+    // Chrono also accepts signed years and unpadded month/day fields.
+    let time = if value.len() == 10 {
+        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .ok()
+            .filter(|date| date.to_string() == value)
+            .map(|date| date.and_time(chrono::NaiveTime::MIN))
+    } else {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .filter(|time| (1..=9999).contains(&time.year()))
+            .map(|time| time.naive_utc())
+    };
+    time.filter(|time| (1..=9999).contains(&time.year()))
+        .ok_or_else(|| "expected YYYY-MM-DD or an RFC 3339 timestamp with a time zone, in years 0001–9999 before and after conversion to UTC".into())
 }
 
 fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {

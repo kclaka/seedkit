@@ -1,9 +1,9 @@
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
-use crate::generate::random::GeneratorVersion;
+use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
@@ -157,7 +157,127 @@ pub struct CorrelationGroupPlan {
     pub columns: Vec<(String, SemanticType)>,
 }
 
+/// Both live MySQL types and DDL map TIMESTAMP and DATETIME to Timestamp.
+/// Only the former stores seconds in the signed Unix timestamp range.
+pub fn time_range_error(
+    db: DatabaseType,
+    col: &Column,
+    time: chrono::NaiveDateTime,
+) -> Option<&'static str> {
+    use chrono::Datelike;
+    if db == DatabaseType::MySQL && col.raw_type.eq_ignore_ascii_case("timestamp") {
+        return (!(1..=i64::from(i32::MAX)).contains(&time.and_utc().timestamp())).then_some(
+            "MySQL TIMESTAMP requires 1970-01-01T00:00:01Z through 2038-01-19T03:14:07Z",
+        );
+    }
+    if matches!(
+        col.data_type,
+        DataType::Timestamp | DataType::TimestampTz | DataType::Date
+    ) {
+        if db == DatabaseType::MySQL && !(1000..=9999).contains(&time.year()) {
+            return Some("MySQL DATE and DATETIME require years 1000–9999");
+        }
+        if !(1..=9999).contains(&time.year()) {
+            return Some("generated dates require years 0001–9999");
+        }
+    }
+    None
+}
+
+pub(super) fn integer_bounds(min: f64, max: f64) -> (i64, i64) {
+    (min.ceil() as i64, max.floor() as i64)
+}
+
+impl ColumnGenerationPlan {
+    /// Upper bounds for providers with a finite domain. Integer ranges use the
+    /// same inclusive endpoints as the sampler, even at the limits of i64.
+    pub fn distinct_capacity(&self) -> Option<usize> {
+        match &self.strategy {
+            GenerationStrategy::ValueList { values, weights } => {
+                // An all-zero weight list falls back to uniform selection.
+                let weights = weights.as_ref().filter(|w| w.iter().any(|&v| v > 0.0));
+                Some(
+                    values
+                        .iter()
+                        .enumerate()
+                        .filter(|(i, _)| {
+                            weights.is_none_or(|w| w.get(*i).is_some_and(|&v| v > 0.0))
+                        })
+                        .map(|(_, v)| v.to_value().to_unique_key())
+                        .collect::<HashSet<_>>()
+                        .len(),
+                )
+            }
+            GenerationStrategy::EnumValue { values } => Some(values.len()),
+            _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
+            GenerationStrategy::Range {
+                min,
+                max,
+                decimals: None,
+            } => {
+                let (lo, hi) = integer_bounds(*min, *max);
+                usize::try_from((hi as i128 - lo as i128 + 1).max(1)).ok()
+            }
+            GenerationStrategy::SemanticProvider
+                if self.semantic_type == SemanticType::BooleanFlag =>
+            {
+                Some(2)
+            }
+            _ => None,
+        }
+    }
+
+    pub(super) fn draw_null(&self, rng: &mut impl rand::Rng, version: GeneratorVersion) -> bool {
+        self.nullable
+            && self.null_probability > 0.0
+            && (!version.uses_constraints()
+                || !matches!(self.strategy, GenerationStrategy::Deferred))
+            && rng.random::<f64>() < self.null_probability
+    }
+}
+
 impl GenerationPlan {
+    /// Estimate how many non-NULL values the generator needs, excluding fixed records.
+    /// For positional foreign keys only the rows past the parent pool matter.
+    pub fn non_null_demand(
+        &self,
+        table: &TableGenerationPlan,
+        column: &ColumnGenerationPlan,
+        start: usize,
+    ) -> usize {
+        let fixed = |i: usize| {
+            table
+                .records
+                .get(i)
+                .is_some_and(|r| r.contains_key(&column.column_name))
+        };
+        let rows = table.row_count.saturating_sub(start);
+        let rate = column.null_probability;
+        if rate == 1.0 || rows == 0 {
+            return 0;
+        }
+        // Independent field streams let us replay the first NULL draw cheaply.
+        // Bound the work even on billion-row plans. V1 shares one stream across
+        // every field, so predicting its draws would require full generation.
+        if rate == 0.0 || rows > 4096 || self.generator_version == GeneratorVersion::SequentialV1 {
+            let pinned = (start..table.records.len().min(table.row_count))
+                .filter(|&i| fixed(i))
+                .count();
+            let free = rows - pinned;
+            return free.saturating_sub((free as f64 * rate).round() as usize);
+        }
+        let mut streams = RandomStreams::new(self.seed, self.generator_version);
+        (start..table.row_count)
+            .filter(|&i| {
+                !fixed(i)
+                    && !column.draw_null(
+                        streams.stream(&table.table_name, i, 0, "column", &column.column_name),
+                        self.generator_version,
+                    )
+            })
+            .count()
+    }
+
     /// Progress reporting must not wrap on very large plans.
     pub fn total_rows(&self) -> usize {
         self.table_plans

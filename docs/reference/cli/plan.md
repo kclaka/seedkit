@@ -46,8 +46,12 @@ seedkit plan --schema-file schema.sql --dialect postgres --format json > plan.js
 
 The JSON report contains `seed`, `as_of`, `total_rows`, `tables`, `preserved_tables`, `warnings`, and `errors`. Each table has a `name`, a planned `rows` count, and a list of `dependencies`. Preserved tables are unselected tables in the inspected schema.
 
-SeedKit exits with status 1 for blockers such as a required reference without a parent, a cycle requiring a temporary NULL in a required column, or insufficient distinct keys. You still get the report for these findings. An input or connection error can stop planning before a report exists.
+SeedKit exits with status 1 for blockers such as a required reference without a parent, a cycle requiring a temporary NULL in a required column, or insufficient distinct keys. If preparation fails, for example because a scenario sets conflicting row counts or an existing parent pool is too small, JSON still includes `errors`, `warnings`, and empty table lists. Unresolved counts and settings are omitted. Invalid command-line syntax fails before reporting starts.
 
 For example, if three orders need distinct user IDs and only two users are planned, the plan fails. A partial index with `WHERE user_id IS NOT NULL` has the same effect when every order requires a user ID. If the index applies only to open orders, SeedKit warns because the number of open orders depends on the generated values.
 
-Warnings alone return status 0. The checks use schema information and counts. They cannot guarantee that particular values will pass every check, match existing data, or satisfy database triggers.
+For unique columns, SeedKit checks the number of available values in lists, enums, integer ranges and boolean generators. NULLs consume no distinct values. For a one-to-one foreign key, each child uses the parent at the same row position, even if an earlier child used NULL.
+
+The planner checks the first seeded NULL choice for up to 4,096 relevant positions per column. For larger sets or locks using the original sequential generator, it estimates demand from the NULL rate. `--from-lock` uses the saved generator rules. Older locks can generate values for excluded parents, so the plan warns you to check those keys before loading them.
+
+Warnings alone return status 0. Retries, partial indexes, existing data, and database triggers can still affect the result.

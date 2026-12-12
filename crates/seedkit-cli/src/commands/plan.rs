@@ -1,9 +1,9 @@
 //! Read-only summaries of the resolved generation plan. Never run the row engine.
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::io::{self, Write};
 
 use anyhow::{bail, Result};
-use seedkit_core::generate::plan::{GenerationStrategy, TableGenerationPlan};
+use seedkit_core::generate::plan::{GenerationPlan, GenerationStrategy, TableGenerationPlan};
 use seedkit_core::generate::predicate::RowFilter;
 use seedkit_core::output::direct::ResetInspection;
 use seedkit_core::schema::types::{DatabaseType, ForeignKey, Table};
@@ -13,8 +13,10 @@ use super::generate::{prepare_report, Prepared};
 use crate::args::{PlanArgs, ReportFormat};
 
 pub async fn run(args: &PlanArgs) -> Result<()> {
-    let prepared = prepare_report(&args.options).await?;
-    Report::new(&prepared).write(args.format)
+    let result = prepare_report(&args.options)
+        .await
+        .map(|p| Report::new(&p, None));
+    Report::write(result, args.format)
 }
 
 #[derive(Serialize)]
@@ -50,7 +52,7 @@ struct Dependency {
 }
 
 impl Report {
-    pub fn new(prepared: &Prepared) -> Self {
+    pub fn new(prepared: &Prepared, reset: Option<ResetInspection>) -> Self {
         let plan = &prepared.plan;
         let schema = prepared.introspected();
         let counts: HashMap<_, _> = plan
@@ -66,7 +68,11 @@ impl Report {
                 .to_rfc3339_opts(chrono::SecondsFormat::AutoSi, true),
             total_rows: plan.total_rows(),
             total_delete_rows: None,
-            reset_method: None,
+            reset_method: reset.as_ref().map(|_| match schema.database_type {
+                DatabaseType::PostgreSQL => "TRUNCATE selected tables and restart identities",
+                DatabaseType::SQLite => "DELETE children first and restart AUTOINCREMENT counters",
+                DatabaseType::MySQL => "DELETE children first and keep AUTO_INCREMENT counters",
+            }),
             tables: Vec::new(),
             preserved_tables: schema
                 .tables
@@ -92,7 +98,7 @@ impl Report {
                 report.errors.push(message);
             }
             if selected.row_count > 0 {
-                report.check_columns(table, selected);
+                report.check_columns(plan, table, selected);
             }
             let mut dependencies = Vec::new();
             for fk in &table.foreign_keys {
@@ -100,9 +106,6 @@ impl Report {
                     .foreign_keys
                     .iter()
                     .any(|kept| kept.source_columns == fk.source_columns);
-                let deferred = plan.deferred_edges.iter().any(|edge| {
-                    edge.source_table == *name && edge.source_columns == fk.source_columns
-                });
                 let parent_count = fk
                     .referenced_schema
                     .is_none()
@@ -111,7 +114,7 @@ impl Report {
                 let source = if existing {
                     "existing"
                 } else {
-                    report.check_reference(table, selected, fk, deferred, parent_count)
+                    report.check_reference(plan, table, selected, fk, parent_count)
                 };
                 dependencies.push(Dependency {
                     columns: fk.source_columns.clone(),
@@ -122,33 +125,58 @@ impl Report {
             }
             report.tables.push(PlannedTable {
                 name: name.clone(),
-                delete_rows: None,
+                delete_rows: reset.as_ref().and_then(|r| r.row_counts.get(name).copied()),
                 rows: selected.row_count,
                 dependencies,
             });
+        }
+        if let Some(reset) = reset {
+            report
+                .errors
+                .extend(reset.blockers.iter().map(ToString::to_string));
+            // A partial sum would understate the number of rows to be removed.
+            report.total_delete_rows = report
+                .tables
+                .iter()
+                .try_fold(0_i64, |sum, t| sum.checked_add(t.delete_rows?));
         }
         report
     }
 
     fn check_reference(
         &mut self,
+        plan: &GenerationPlan,
         table: &Table,
         selected: &TableGenerationPlan,
         fk: &ForeignKey,
-        deferred: bool,
         parent_count: Option<usize>,
     ) -> &'static str {
         let columns = &fk.source_columns;
+        let deferred = plan
+            .deferred_edges
+            .iter()
+            .any(|edge| edge.source_table == table.name && edge.source_columns == *columns);
         let required = columns.iter().any(|c| !table.columns[c].nullable);
+        let field = |name: &String| {
+            selected
+                .column_plans
+                .iter()
+                .find(|c| c.column_name == *name)
+        };
+        let single = match columns.as_slice() {
+            [name] => field(name),
+            _ => None,
+        };
+        let paired =
+            single.filter(|c| matches!(c.strategy, GenerationStrategy::SharedPrimaryKey { .. }));
         let configured = |name: &String| {
-            selected.column_plans.iter().any(|c| {
-                c.column_name == *name
-                    && matches!(
-                        c.strategy,
-                        GenerationStrategy::ValueList { .. }
-                            | GenerationStrategy::Pattern(_)
-                            | GenerationStrategy::Range { .. }
-                    )
+            field(name).is_some_and(|c| {
+                matches!(
+                    c.strategy,
+                    GenerationStrategy::ValueList { .. }
+                        | GenerationStrategy::Pattern(_)
+                        | GenerationStrategy::Range { .. }
+                )
             })
         };
         let source = if deferred {
@@ -174,18 +202,35 @@ impl Report {
             self.errors.push(format!(
                 "{key} must start as NULL. Remove its values, pattern or range override."
             ));
+        } else if source == "configured" && self.reset_method.is_some() && parent_count == Some(0) {
+            if columns
+                .iter()
+                .filter_map(field)
+                .all(|c| plan.non_null_demand(selected, c, 0) > 0)
+            {
+                self.errors.push(format!("{key} uses configured keys but reset leaves {parent} with 0 rows. Exclude {parent} or generate parent rows."));
+            }
         } else if source == "configured" {
             self.warnings.push(format!(
                 "Verify that configured keys for {key} exist in {parent}."
             ));
-        } else if parent_count.is_none_or(|n| n == 0) {
+        } else if parent_count.is_none()
+            || (parent_count == Some(0) && (required || paired.is_none()))
+        {
             let reason = if parent_count.is_some() {
                 "has 0 rows"
             } else {
                 "is outside the plan"
             };
             let message = format!("{key} references {parent}, which {reason}.");
-            if required {
+            if parent_count.is_none()
+                && fk.referenced_schema.is_none()
+                && !plan.generator_version.uses_constraints()
+            {
+                self.warnings.push(format!(
+                    "{message} This legacy lock generates values without checking parent keys."
+                ));
+            } else if required {
                 self.errors.push(format!(
                     "{message} Include parent rows or configure existing_parents."
                 ));
@@ -193,56 +238,51 @@ impl Report {
                 self.warnings
                     .push(format!("{message} A NULL reference may be needed."));
             }
-        } else if let Some(count) = parent_count {
-            if rows > count {
-                match uniqueness(table, columns) {
-                    Uniqueness::Full => {
-                        let message = format!("{key} needs distinct keys for {rows} rows, but {parent} has only {count} planned rows.");
-                        if columns.iter().all(|c| !table.columns[c].nullable) {
-                            self.errors.push(message);
-                        } else {
-                            self.warnings.push(message);
-                        }
+        } else if let Some(count) = parent_count.filter(|&n| n < rows) {
+            let nullable = single.is_some_and(|c| c.null_probability > 0.0);
+            match uniqueness(table, columns, nullable) {
+                Uniqueness::None => {}
+                Uniqueness::Partial if plan.generator_version.uses_constraints() => self.warnings.push(format!(
+                    "Only {count} distinct parent keys are available for rows matching the partial unique index on {key}."
+                )),
+                // Legacy generators pair partial unique keys by row index too.
+                _ => {
+                    if paired.is_some_and(|c| plan.non_null_demand(selected, c, count) == 0) {
+                        return source;
                     }
-                    Uniqueness::Partial => self.warnings.push(format!(
-                        "Only {count} distinct parent keys are available for rows matching the partial unique index on {key}."
-                    )),
-                    Uniqueness::None => {}
+                    let message = format!("{key} needs distinct parent keys, but {parent} has only {count} planned rows for {rows} children.");
+                    if required || paired.is_some() {
+                        self.errors.push(message);
+                    } else {
+                        self.warnings.push(message);
+                    }
                 }
             }
         }
         source
     }
 
-    fn check_columns(&mut self, table: &Table, selected: &TableGenerationPlan) {
+    fn check_columns(
+        &mut self,
+        plan: &GenerationPlan,
+        table: &Table,
+        selected: &TableGenerationPlan,
+    ) {
         let name = &table.name;
         for c in &selected.column_plans {
-            if c.null_probability > 0.0
-                || uniqueness(table, std::slice::from_ref(&c.column_name)) != Uniqueness::Full
+            if uniqueness(
+                table,
+                std::slice::from_ref(&c.column_name),
+                c.null_probability > 0.0,
+            ) != Uniqueness::Full
             {
                 continue;
             }
-            let capacity = match &c.strategy {
-                GenerationStrategy::ValueList { values, .. } => Some(
-                    values
-                        .iter()
-                        .map(|v| v.to_value().to_unique_key())
-                        .collect::<HashSet<_>>()
-                        .len(),
-                ),
-                GenerationStrategy::EnumValue { values } => Some(values.len()),
-                _ => c.allowed_values.as_ref().map(Vec::len),
-            };
-            if let Some(n) = capacity {
-                let needed = selected.row_count
-                    - selected
-                        .records
-                        .iter()
-                        .filter(|record| record.contains_key(&c.column_name))
-                        .count();
+            if let Some(n) = c.distinct_capacity().filter(|&n| n < selected.row_count) {
+                let needed = plan.non_null_demand(selected, c, 0);
                 if needed > n {
                     self.errors.push(format!(
-                        "{name}.{} needs {needed} distinct values but has at most {n}.",
+                        "{name}.{} expects {needed} distinct non-NULL values but has at most {n}.",
                         c.column_name
                     ));
                 }
@@ -264,45 +304,42 @@ impl Report {
         }
     }
 
-    pub fn add_reset(&mut self, inspection: ResetInspection, db: DatabaseType) {
-        if let Some(error) = inspection.blocker {
-            self.errors.push(error.to_string());
-        }
-        let mut total = 0_i64;
-        for table in &mut self.tables {
-            let count = inspection.row_counts[&table.name];
-            total = total.saturating_add(count);
-            table.delete_rows = Some(count);
-        }
-        self.total_delete_rows = Some(total);
-        self.reset_method = Some(match db {
-            DatabaseType::PostgreSQL => "TRUNCATE selected tables and restart identities",
-            DatabaseType::SQLite => "DELETE children first and restart AUTOINCREMENT counters",
-            DatabaseType::MySQL => "DELETE children first and keep AUTO_INCREMENT counters",
-        });
-    }
-
-    pub fn write(&self, format: ReportFormat) -> Result<()> {
+    pub fn write(result: Result<Self>, format: ReportFormat) -> Result<()> {
         let mut out = io::stdout().lock();
+        let report = match result {
+            Ok(report) => report,
+            Err(error) => {
+                if matches!(format, ReportFormat::Json) {
+                    let failure = serde_json::json!({
+                        "tables": [], "preserved_tables": [], "warnings": [],
+                        "errors": [format!("{error:#}")]
+                    });
+                    writeln!(out, "{failure}")?;
+                }
+                return Err(error);
+            }
+        };
         match format {
             ReportFormat::Json => {
-                serde_json::to_writer_pretty(&mut out, self)?;
+                serde_json::to_writer_pretty(&mut out, &report)?;
                 writeln!(out)?;
             }
-            ReportFormat::Text => self.write_text(&mut out)?,
+            ReportFormat::Text => report.write_text(&mut out)?,
         }
         out.flush()?;
-        if !self.errors.is_empty() {
+        if !report.errors.is_empty() {
             bail!(
                 "Plan has {} blocking issue(s). No changes made.",
-                self.errors.len()
+                report.errors.len()
             );
         }
         Ok(())
     }
 
     fn write_text(&self, out: &mut impl Write) -> Result<()> {
-        if let (Some(count), Some(method)) = (self.total_delete_rows, self.reset_method) {
+        let display_count = |n: Option<i64>| n.map_or_else(|| "unknown".into(), |n| n.to_string());
+        if let Some(method) = self.reset_method {
+            let count = display_count(self.total_delete_rows);
             writeln!(
                 out,
                 "Reset dry run · {} tables · delete {count} rows · insert {} rows",
@@ -320,7 +357,8 @@ impl Report {
         }
         writeln!(out, "Seed {} · as of {}", self.seed, self.as_of)?;
         for (i, table) in self.tables.iter().enumerate() {
-            if let Some(count) = table.delete_rows {
+            if self.reset_method.is_some() {
+                let count = display_count(table.delete_rows);
                 writeln!(
                     out,
                     "{}. {} — delete {count}, insert {}",
@@ -368,7 +406,7 @@ enum Uniqueness {
 
 /// Determine whether all non-null key tuples need to be distinct. A full
 /// constraint wins over a partial index on the same columns in either order.
-fn uniqueness(table: &Table, columns: &[String]) -> Uniqueness {
+fn uniqueness(table: &Table, columns: &[String], can_retry_null: bool) -> Uniqueness {
     let same =
         |key: &[String]| key.len() == columns.len() && key.iter().all(|c| columns.contains(c));
     if table
@@ -386,7 +424,13 @@ fn uniqueness(table: &Table, columns: &[String]) -> Uniqueness {
             Some(RowFilter::IsNull {
                 column,
                 negated: true,
-            }) if columns.contains(&column) => return Uniqueness::Full,
+            }) if !can_retry_null
+                && (columns.contains(&column)
+                    || (!table.columns.contains_key(&column)
+                        && columns.iter().any(|c| c.eq_ignore_ascii_case(&column)))) =>
+            {
+                return Uniqueness::Full
+            }
             Some(_) => result = Uniqueness::Partial,
         }
     }

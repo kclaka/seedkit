@@ -11,7 +11,9 @@ use seedkit_core::classify::rules::classify_schema;
 use seedkit_core::classify::semantic::SemanticType;
 use seedkit_core::config::ColumnConfig;
 use seedkit_core::generate::engine;
-use seedkit_core::generate::plan::{filter_insertion_order, GenerationPlan};
+use seedkit_core::generate::plan::{
+    filter_insertion_order, time_range_error, GenerationPlan, GenerationStrategy,
+};
 use seedkit_core::graph::cycle::break_cycles;
 use seedkit_core::graph::dag::DependencyGraph;
 use seedkit_core::graph::topo::topological_sort;
@@ -380,6 +382,31 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
+    if let Some(time) = args.as_of {
+        for table in plan.table_plans.iter().filter(|t| t.row_count > 0) {
+            let columns = &schema.tables[&table.table_name].columns;
+            for field in &table.column_plans {
+                if field.null_probability == 1.0
+                    || !matches!(
+                        field.strategy,
+                        GenerationStrategy::SemanticProvider
+                            | GenerationStrategy::Correlated { .. }
+                    )
+                {
+                    continue;
+                }
+                if let Some(reason) =
+                    time_range_error(schema.database_type, &columns[&field.column_name], time)
+                {
+                    bail!(
+                        "Invalid --as-of for {}.{}. {reason}.",
+                        table.table_name,
+                        field.column_name
+                    );
+                }
+            }
+        }
+    }
     if let Some(lf) = &restored_lock {
         if parent_locks != lf.existing_parents && !args.force {
             bail!("Existing parent keys have changed since seedkit.lock was written. Run with --force to use the current keys.");

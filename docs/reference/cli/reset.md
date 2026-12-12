@@ -32,6 +32,8 @@ seedkit reset --from-lock --yes
 
 A dry run adds `delete_rows` to each table in the [plan report](/reference/cli/plan.md), plus `total_delete_rows` and `reset_method` at the top level. The `rows` and `total_rows` fields describe the replacements. Check the exit status before applying the reset.
 
+If a table cannot be counted, JSON omits that table's `delete_rows` and the overall `total_delete_rows`. Read `errors` for the reason. A missing count is unknown and must never be treated as zero.
+
 You cannot use `--schema-file`, `--output`, or `--copy` with `reset`.
 
 ## Errors

@@ -45,6 +45,10 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 | `--ai` | Classify unrecognized columns with an LLM. See [AI classification](/guides/ai-classification.md). |
 | `--model NAME` | Model to use with `--ai`, such as `claude-sonnet-5-5`, `gpt-6-luna`, or `gemini-3.5-flash-lite`. |
 
+Use a four-digit year from 0001 through 9999 for `--as-of`. The date must also stay within that range after conversion to UTC.
+
+For MySQL, choose a reference time that fits the columns you generate. `TIMESTAMP` accepts 1970-01-01 00:00:01 through 2038-01-19 03:14:07 UTC. `DATE` and `DATETIME` accept years 1000 through 9999. Generated dates can fall before or after the reference time. If one crosses a limit, move the reference time farther from the boundary.
+
 ## Replay
 
 | Option | Meaning |

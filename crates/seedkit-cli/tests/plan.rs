@@ -127,7 +127,11 @@ fn plan_distinguishes_partial_and_unconditional_uniqueness() {
     let indexed = |predicate: &str| {
         format!("{SHOP} CREATE UNIQUE INDEX one ON orders(user_id) WHERE {predicate};")
     };
-    for predicate in ["user_id IS NOT NULL", "length(user_id) > 0"] {
+    for predicate in [
+        "user_id IS NOT NULL",
+        "USER_ID IS NOT NULL",
+        "length(user_id) > 0",
+    ] {
         let report = plan(&indexed(predicate), "", &args, false);
         assert!(report["errors"][0].as_str().unwrap().contains("distinct"));
     }
@@ -143,4 +147,136 @@ fn plan_distinguishes_partial_and_unconditional_uniqueness() {
         .as_str()
         .unwrap()
         .contains("codes.label"));
+}
+
+#[test]
+fn nullable_uniques_follow_seeded_nulls_and_parent_positions() {
+    let labels = "CREATE TABLE items(label TEXT UNIQUE);";
+    let values = "[columns.'items.label']\nvalues=['a','b']";
+    let profiles = "CREATE TABLE users(id INTEGER PRIMARY KEY);
+        CREATE TABLE profiles(user_id INT UNIQUE REFERENCES users(id));";
+    for (seed, ok) in [("1", true), ("2", false)] {
+        plan(
+            labels,
+            &format!("{values}\nnull_rate=0.5"),
+            &["--rows", "4", "--seed", seed],
+            ok,
+        );
+        plan(
+            profiles,
+            "[columns.'profiles.user_id']\nnull_rate=0.5",
+            &["--table-rows", "users=2,profiles=4", "--seed", seed],
+            ok,
+        );
+    }
+    // Seed 4 yields [NULL, 2, NULL, 4]. Two parents cannot supply position 4.
+    plan(
+        profiles,
+        "[columns.'profiles.user_id']\nnull_rate=0.5",
+        &["--table-rows", "users=2,profiles=4", "--seed", "4"],
+        false,
+    );
+    let rows = ["--table-rows", "users=2,profiles=50", "--seed", "42"];
+    plan(profiles, "", &rows, false);
+    plan(
+        profiles,
+        "",
+        &["--table-rows", "users=0,profiles=50", "--seed", "42"],
+        false,
+    );
+    let partial = profiles.replace("INT UNIQUE", "INT")
+        + " CREATE UNIQUE INDEX p ON profiles(user_id) WHERE USER_ID IS NOT NULL;";
+    let warning = plan(&partial, "", &rows, true);
+    assert!(warning["warnings"][0].as_str().unwrap().contains("partial"));
+    plan(
+        &partial,
+        "[columns.'profiles.user_id']\nnull_rate=0",
+        &rows,
+        false,
+    );
+    plan(
+        profiles,
+        "[columns.'profiles.user_id']\nnull_rate=1",
+        &rows,
+        true,
+    );
+    plan(labels, values, &["--rows", "900000000"], false);
+    plan(
+        labels,
+        &format!("{values}\nnull_rate=1"),
+        &["--rows", "100"],
+        true,
+    );
+}
+
+#[test]
+fn bounded_providers_respect_inclusive_integer_and_boolean_limits() {
+    for (col, config, capacity) in [
+        ("code INTEGER", "[columns.'items.code']\nrange=[-2,2]", 5),
+        ("is_active BOOLEAN", "", 2),
+        (
+            "code TEXT",
+            "[columns.'items.code']\nvalues=['a','b']\nweights=[0.0,1.0]",
+            1,
+        ),
+        (
+            "code TEXT",
+            "[columns.'items.code']\nvalues=['a','b']\nweights=[0.0,0.0]",
+            2,
+        ),
+    ] {
+        let ddl = format!("CREATE TABLE items({col} NOT NULL UNIQUE);");
+        plan(&ddl, config, &["--rows", &capacity.to_string()], true);
+        let report = plan(&ddl, config, &["--rows", "100"], false);
+        assert!(report["errors"][0]
+            .as_str()
+            .unwrap()
+            .contains(&format!("at most {capacity}")));
+    }
+}
+
+#[test]
+fn replay_uses_the_locked_rules_for_excluded_parents() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"), SHOP).unwrap();
+    let run = |cmd: &str, opts: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_seedkit"))
+            .current_dir(dir.path())
+            .arg(cmd)
+            .args([
+                "--schema-file",
+                "schema.sql",
+                "--dialect",
+                "sqlite",
+                "--format",
+                "json",
+            ])
+            .args(opts)
+            .output()
+            .unwrap()
+    };
+    assert!(run("generate", &["--rows", "3", "--seed", "42"])
+        .status
+        .success());
+    let path = dir.path().join("seedkit.lock");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    lock["config"]["exclude_tables"] = serde_json::json!(["users"]);
+    for version in ["fields-v2", "constraints-v4"] {
+        lock["generator_version"] = version.into();
+        fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+        let report = run("plan", &["--from-lock"]);
+        let replay = run("generate", &["--from-lock"]);
+        assert_eq!(report.status.success(), version == "fields-v2");
+        assert_eq!(report.status.success(), replay.status.success());
+        let json: Value = serde_json::from_slice(&report.stdout).unwrap();
+        let category = if report.status.success() {
+            "warnings"
+        } else {
+            "errors"
+        };
+        assert!(json[category][0]
+            .as_str()
+            .unwrap()
+            .contains("orders.user_id"));
+    }
 }
