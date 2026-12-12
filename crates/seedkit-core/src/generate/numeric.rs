@@ -46,22 +46,7 @@ impl NumericFallback {
     }
 
     pub fn sample(&self, rng: &mut impl Rng, checks: &[ParsedCheck]) -> Option<Value> {
-        let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
-        for check in checks {
-            match check {
-                ParsedCheck::GreaterThanOrEqual { value, .. } => low = low.max(*value),
-                ParsedCheck::GreaterThan { value, .. } => low = low.max(value.next_up()),
-                ParsedCheck::LessThanOrEqual { value, .. } => high = high.min(*value),
-                ParsedCheck::LessThan { value, .. } => high = high.min(value.next_down()),
-                ParsedCheck::Between {
-                    low: a, high: b, ..
-                } => {
-                    low = low.max(*a);
-                    high = high.min(*b);
-                }
-                _ => {}
-            }
-        }
+        let (low, high) = check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
         match *self {
             Self::Integer { min, max } => {
                 let (a, b) = window(low.ceil().max(min as f64), high.floor().min(max as f64))?;
@@ -111,6 +96,30 @@ impl NumericFallback {
 
 /// Prefer modest nonnegative values. When a CHECK requires another interval,
 /// sample near its closest endpoint without widening the legal range.
+/// The inclusive numeric range a column's CHECK constraints allow, or `None`
+/// when they don't bound it numerically.
+pub fn check_bounds(checks: &[ParsedCheck]) -> Option<(f64, f64)> {
+    let (mut low, mut high) = (f64::NEG_INFINITY, f64::INFINITY);
+    let mut bounded = false;
+    for check in checks {
+        match check {
+            ParsedCheck::GreaterThanOrEqual { value, .. } => low = low.max(*value),
+            ParsedCheck::GreaterThan { value, .. } => low = low.max(value.next_up()),
+            ParsedCheck::LessThanOrEqual { value, .. } => high = high.min(*value),
+            ParsedCheck::LessThan { value, .. } => high = high.min(value.next_down()),
+            ParsedCheck::Between {
+                low: a, high: b, ..
+            } => {
+                low = low.max(*a);
+                high = high.min(*b);
+            }
+            _ => continue,
+        }
+        bounded = true;
+    }
+    bounded.then_some((low, high))
+}
+
 fn window(low: f64, high: f64) -> Option<(f64, f64)> {
     if low > high {
         return None;

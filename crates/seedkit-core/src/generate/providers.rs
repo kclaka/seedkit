@@ -409,6 +409,10 @@ fn compute_numeric_bounds_f64(
             ParsedCheck::GreaterThan { value, .. } => min = min.max(*value + 0.01),
             ParsedCheck::LessThanOrEqual { value, .. } => max = max.min(*value),
             ParsedCheck::LessThan { value, .. } => max = max.min(*value - 0.01),
+            ParsedCheck::Between { low, high, .. } => {
+                min = min.max(*low);
+                max = max.min(*high);
+            }
             _ => {}
         }
     }
@@ -437,6 +441,10 @@ fn compute_numeric_bounds_i64(
             ParsedCheck::GreaterThan { value, .. } => min = min.max(*value as i64 + 1),
             ParsedCheck::LessThanOrEqual { value, .. } => max = max.min(*value as i64),
             ParsedCheck::LessThan { value, .. } => max = max.min(*value as i64 - 1),
+            ParsedCheck::Between { low, high, .. } => {
+                min = min.max(low.ceil() as i64);
+                max = max.min(high.floor() as i64);
+            }
             _ => {}
         }
     }
