@@ -78,13 +78,154 @@ fn parse_expression(dialect: &dyn Dialect, clause: &str) -> Option<Expr> {
     Some(expr)
 }
 
-pub(super) fn parse_list(dialect: &dyn Dialect, clause: &str) -> Option<ParsedCheck> {
-    membership(&parse_expression(dialect, clause)?)
+fn column_name(expr: &Expr) -> Option<String> {
+    match inner(expr) {
+        Expr::Identifier(name) => Some(name.value.clone()),
+        Expr::CompoundIdentifier(parts) => parts.last().map(|p| p.value.clone()),
+        _ => None,
+    }
 }
 
-pub(super) fn mysql_list(clause: &str) -> Option<ParsedCheck> {
+fn number(expr: &Expr) -> Option<f64> {
+    literal(expr)?.parse().ok()
+}
+
+/// One side of a numeric range: `(value, inclusive)`.
+enum Bound {
+    Low(f64, bool),
+    High(f64, bool),
+}
+
+/// `column <op> number` or `number <op> column`.
+fn comparison(expr: &Expr) -> Option<(String, Bound)> {
+    let Expr::BinaryOp { left, op, right } = inner(expr) else {
+        return None;
+    };
+    let (column, value, column_on_left) = match (column_name(left), number(right)) {
+        (Some(column), Some(value)) => (column, value, true),
+        _ => (column_name(right)?, number(left)?, false),
+    };
+    let bound = match (op, column_on_left) {
+        (BinaryOperator::Gt, true) | (BinaryOperator::Lt, false) => Bound::Low(value, false),
+        (BinaryOperator::GtEq, true) | (BinaryOperator::LtEq, false) => Bound::Low(value, true),
+        (BinaryOperator::Lt, true) | (BinaryOperator::Gt, false) => Bound::High(value, false),
+        (BinaryOperator::LtEq, true) | (BinaryOperator::GtEq, false) => Bound::High(value, true),
+        _ => return None,
+    };
+    Some((column, bound))
+}
+
+/// Numeric bounds: `BETWEEN`, a single comparison, or two comparisons on one
+/// column joined by `AND` (PostgreSQL stores `BETWEEN` that way). Exclusive
+/// bounds become the nearest inclusive value, so integer columns round
+/// inward.
+fn range(expr: &Expr) -> Option<ParsedCheck> {
+    match inner(expr) {
+        Expr::Between {
+            expr,
+            negated: false,
+            low,
+            high,
+        } => Some(ParsedCheck::Between {
+            column: column_name(expr)?,
+            low: number(low)?,
+            high: number(high)?,
+        }),
+        Expr::BinaryOp {
+            left,
+            op: BinaryOperator::And,
+            right,
+        } => {
+            let (column, first) = comparison(left)?;
+            let (other, second) = comparison(right)?;
+            if column != other {
+                return None;
+            }
+            let (low, high) = match (first, second) {
+                (Bound::Low(l, li), Bound::High(h, hi))
+                | (Bound::High(h, hi), Bound::Low(l, li)) => (
+                    if li { l } else { l.next_up() },
+                    if hi { h } else { h.next_down() },
+                ),
+                _ => return None,
+            };
+            Some(ParsedCheck::Between { column, low, high })
+        }
+        _ => {
+            let (column, bound) = comparison(expr)?;
+            Some(match bound {
+                Bound::Low(value, true) => ParsedCheck::GreaterThanOrEqual { column, value },
+                Bound::Low(value, false) => ParsedCheck::GreaterThan { column, value },
+                Bound::High(value, true) => ParsedCheck::LessThanOrEqual { column, value },
+                Bound::High(value, false) => ParsedCheck::LessThan { column, value },
+            })
+        }
+    }
+}
+
+/// `left < right` between two columns, such as `start_date < end_date`.
+fn column_order(expr: &Expr) -> Option<ParsedCheck> {
+    let Expr::BinaryOp { left, op, right } = inner(expr) else {
+        return None;
+    };
+    let (left, right) = (column_name(left)?, column_name(right)?);
+    match op {
+        BinaryOperator::Lt => Some(ParsedCheck::ColumnLessThan { left, right }),
+        BinaryOperator::Gt => Some(ParsedCheck::ColumnLessThan {
+            left: right,
+            right: left,
+        }),
+        _ => None,
+    }
+}
+
+/// `length(column) > N`, or `char_length` / `character_length`.
+fn min_length(expr: &Expr) -> Option<ParsedCheck> {
+    let Expr::BinaryOp {
+        left,
+        op: BinaryOperator::Gt,
+        right,
+    } = inner(expr)
+    else {
+        return None;
+    };
+    let Expr::Function(function) = inner(left) else {
+        return None;
+    };
+    let name = function.name.to_string().to_ascii_lowercase();
+    if !matches!(name.as_str(), "length" | "char_length" | "character_length") {
+        return None;
+    }
+    let sqlparser::ast::FunctionArguments::List(list) = &function.args else {
+        return None;
+    };
+    let [sqlparser::ast::FunctionArg::Unnamed(sqlparser::ast::FunctionArgExpr::Expr(arg))] =
+        list.args.as_slice()
+    else {
+        return None;
+    };
+    Some(ParsedCheck::MinLength {
+        column: column_name(arg)?,
+        min: literal(right)?.parse().ok()?,
+    })
+}
+
+/// Interpret a parsed CHECK expression, if generation can honor it.
+pub(super) fn parse_check_expr(expr: &Expr) -> Option<ParsedCheck> {
+    membership(expr)
+        .or_else(|| range(expr))
+        .or_else(|| column_order(expr))
+        .or_else(|| min_length(expr))
+}
+
+/// Parse a CHECK expression as a database renders it.
+pub(super) fn parse_check(dialect: &dyn Dialect, clause: &str) -> Option<ParsedCheck> {
+    parse_check_expr(&parse_expression(dialect, clause)?)
+}
+
+pub(super) fn mysql_check(clause: &str) -> Option<ParsedCheck> {
     let dialect = MySqlDialect {};
-    parse_list(&dialect, clause).or_else(|| {
+    parse_check(&dialect, clause).or_else(|| {
         // MySQL 8.4's information_schema escapes the entire CHECK_CLAUSE as a
         // string literal, including its delimiters. Decode one layer with the
         // MySQL tokenizer so apostrophes and backslashes in labels survive.
@@ -94,7 +235,7 @@ pub(super) fn mysql_list(clause: &str) -> Option<ParsedCheck> {
         let Value::SingleQuotedString(decoded) = value.value else {
             return None;
         };
-        parse_list(&dialect, &decoded)
+        parse_check(&dialect, &decoded)
     })
 }
 
@@ -129,7 +270,7 @@ pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
             Some(CheckConstraint {
                 name: name.map(|n| n.value.clone()),
                 expression: expr.to_string(),
-                parsed: Some(membership(expr)?),
+                parsed: Some(parse_check_expr(expr)?),
             })
         })
         .collect()
@@ -138,12 +279,61 @@ pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect};
+    use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+    #[test]
+    fn parses_between_and_how_each_database_renders_it() {
+        let pg = PostgreSqlDialect {};
+        for (dialect, sql) in [
+            (&pg as &dyn Dialect, "age BETWEEN 3 AND 6"),
+            // PostgreSQL stores BETWEEN as a conjunction.
+            (&pg, "((age >= 3) AND (age <= 6))"),
+            (&pg, "3 <= age AND age <= 6"),
+            (&MySqlDialect {}, "(`age` between 3 and 6)"),
+            (&SQLiteDialect {}, "age BETWEEN 3 AND 6"),
+        ] {
+            assert!(
+                matches!(parse_check(dialect, sql), Some(ParsedCheck::Between { ref column, low, high }) if column == "age" && low == 3.0 && high == 6.0),
+                "{sql}"
+            );
+        }
+        // Exclusive bounds become the nearest inclusive ones.
+        let Some(ParsedCheck::Between { low, high, .. }) =
+            parse_check(&pg, "(age > 3) AND (age < 6)")
+        else {
+            panic!("exclusive range not parsed");
+        };
+        assert!(low > 3.0 && low < 3.001 && high < 6.0 && high > 5.999);
+        // Not a single range on one column.
+        assert!(parse_check(&pg, "age NOT BETWEEN 3 AND 6").is_none());
+        assert!(parse_check(&pg, "age >= 3 AND height <= 6").is_none());
+    }
+
+    #[test]
+    fn parses_comparisons_through_casts_and_in_either_order() {
+        let pg = PostgreSqlDialect {};
+        // PostgreSQL casts the literal when the column is numeric.
+        assert!(
+            matches!(parse_check(&pg, "(price > (0)::numeric)"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "price" && value == 0.0)
+        );
+        assert!(
+            matches!(parse_check(&pg, "100 < age"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "age" && value == 100.0)
+        );
+        assert!(
+            matches!(parse_check(&pg, "(balance >= (- 5))"), Some(ParsedCheck::GreaterThanOrEqual { value, .. }) if value == -5.0)
+        );
+        assert!(
+            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right }) if left == "start_date" && right == "end_date")
+        );
+        assert!(
+            matches!(parse_check(&pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
+        );
+    }
+
     #[test]
     fn decodes_escaped_mysql_catalog_text() {
         let catalog = r"(`status` in (_utf8mb4\'trialing\',_utf8mb4\'it\\\'s paused\'))";
         assert!(
-            matches!(mysql_list(catalog), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
+            matches!(mysql_check(catalog), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
         );
     }
 
@@ -161,7 +351,7 @@ mod tests {
             ),
         ] {
             assert!(
-                matches!(parse_list(dialect, sql), Some(ParsedCheck::InValues { column, values }) if column == "Status" && values == ["a,b","it's ok"])
+                matches!(parse_check(dialect, sql), Some(ParsedCheck::InValues { column, values }) if column == "Status" && values == ["a,b","it's ok"])
             );
         }
         for expr in [
@@ -169,7 +359,7 @@ mod tests {
             "x IN (1, other_column)",
             "x IN (1,2) OR y = 3",
         ] {
-            assert!(parse_list(&pg, expr).is_none());
+            assert!(parse_check(&pg, expr).is_none());
         }
     }
 }
