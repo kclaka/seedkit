@@ -22,7 +22,7 @@ seedkit reset --from-lock --yes
 
 ## Options
 
-`reset` takes every option of [`generate`](/reference/cli/generate.md) except the output options (`--output`, `--format`, and `--copy`), plus:
+`reset` accepts the generation and replay options of [`generate`](/reference/cli/generate.md). It requires a live connection. The following options control inspection and confirmation.
 
 | Option | Meaning |
 | --- | --- |
@@ -32,7 +32,7 @@ seedkit reset --from-lock --yes
 
 A dry run adds `delete_rows` to each table in the [plan report](/reference/cli/plan.md), plus `total_delete_rows` and `reset_method` at the top level. The `rows` and `total_rows` fields describe the replacements. Check the exit status before applying the reset.
 
-`reset` needs a live database connection, so `--schema-file` isn't useful with it.
+You cannot use `--schema-file`, `--output`, or `--copy` with `reset`.
 
 ## Errors
 

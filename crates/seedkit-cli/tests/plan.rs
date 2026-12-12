@@ -120,3 +120,27 @@ fn plan_reports_deferred_keys_and_other_constraint_risks() {
         .contains("nodes.label"));
     assert!(!too_few.to_string().contains("secret"));
 }
+
+#[test]
+fn plan_distinguishes_partial_and_unconditional_uniqueness() {
+    let args = ["--table-rows", "users=1,orders=3"];
+    let indexed = |predicate: &str| {
+        format!("{SHOP} CREATE UNIQUE INDEX one ON orders(user_id) WHERE {predicate};")
+    };
+    for predicate in ["user_id IS NOT NULL", "length(user_id) > 0"] {
+        let report = plan(&indexed(predicate), "", &args, false);
+        assert!(report["errors"][0].as_str().unwrap().contains("distinct"));
+    }
+    let report = plan(&indexed("id = 1"), "", &args, true);
+    assert!(report["warnings"][0].as_str().unwrap().contains("partial"));
+    let nullable = plan(
+        "CREATE TABLE codes(label TEXT UNIQUE);",
+        "[columns.'codes.label']\nvalues=['only']\nnull_rate=0",
+        &["--rows", "2"],
+        false,
+    );
+    assert!(nullable["errors"][0]
+        .as_str()
+        .unwrap()
+        .contains("codes.label"));
+}

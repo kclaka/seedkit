@@ -194,12 +194,20 @@ impl Report {
                     .push(format!("{message} A NULL reference may be needed."));
             }
         } else if let Some(count) = parent_count {
-            if rows > count && unique(table, columns) {
-                let message = format!("{key} needs distinct keys for {rows} rows, but {parent} has only {count} planned rows.");
-                if columns.iter().all(|c| !table.columns[c].nullable) {
-                    self.errors.push(message);
-                } else {
-                    self.warnings.push(message);
+            if rows > count {
+                match uniqueness(table, columns) {
+                    Uniqueness::Full => {
+                        let message = format!("{key} needs distinct keys for {rows} rows, but {parent} has only {count} planned rows.");
+                        if columns.iter().all(|c| !table.columns[c].nullable) {
+                            self.errors.push(message);
+                        } else {
+                            self.warnings.push(message);
+                        }
+                    }
+                    Uniqueness::Partial => self.warnings.push(format!(
+                        "Only {count} distinct parent keys are available for rows matching the partial unique index on {key}."
+                    )),
+                    Uniqueness::None => {}
                 }
             }
         }
@@ -209,7 +217,9 @@ impl Report {
     fn check_columns(&mut self, table: &Table, selected: &TableGenerationPlan) {
         let name = &table.name;
         for c in &selected.column_plans {
-            if c.nullable || !unique(table, std::slice::from_ref(&c.column_name)) {
+            if c.null_probability > 0.0
+                || uniqueness(table, std::slice::from_ref(&c.column_name)) != Uniqueness::Full
+            {
                 continue;
             }
             let capacity = match &c.strategy {
@@ -349,14 +359,36 @@ impl Report {
     }
 }
 
-fn unique(table: &Table, columns: &[String]) -> bool {
+#[derive(PartialEq)]
+enum Uniqueness {
+    None,
+    Partial,
+    Full,
+}
+
+/// Determine whether all non-null key tuples need to be distinct. A full
+/// constraint wins over a partial index on the same columns in either order.
+fn uniqueness(table: &Table, columns: &[String]) -> Uniqueness {
     let same =
         |key: &[String]| key.len() == columns.len() && key.iter().all(|c| columns.contains(c));
-    table
+    if table
         .primary_key
         .as_ref()
         .is_some_and(|pk| same(&pk.columns))
-        || table.unique_constraints.iter().any(|u| {
-            same(&u.columns) && u.predicate.as_deref().and_then(RowFilter::parse).is_none()
-        })
+    {
+        return Uniqueness::Full;
+    }
+    let mut result = Uniqueness::None;
+    for index in table.unique_constraints.iter().filter(|u| same(&u.columns)) {
+        match index.predicate.as_deref().and_then(RowFilter::parse) {
+            // The engine enforces unreadable predicates on every row.
+            None => return Uniqueness::Full,
+            Some(RowFilter::IsNull {
+                column,
+                negated: true,
+            }) if columns.contains(&column) => return Uniqueness::Full,
+            Some(_) => result = Uniqueness::Partial,
+        }
+    }
+    result
 }

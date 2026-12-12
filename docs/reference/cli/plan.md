@@ -48,4 +48,6 @@ The JSON report contains `seed`, `as_of`, `total_rows`, `tables`, `preserved_tab
 
 SeedKit exits with status 1 for blockers such as a required reference without a parent, a cycle requiring a temporary NULL in a required column, or insufficient distinct keys. You still get the report for these findings. An input or connection error can stop planning before a report exists.
 
+For example, if three orders need distinct user IDs and only two users are planned, the plan fails. A partial index with `WHERE user_id IS NOT NULL` has the same effect when every order requires a user ID. If the index applies only to open orders, SeedKit warns because the number of open orders depends on the generated values.
+
 Warnings alone return status 0. The checks use schema information and counts. They cannot guarantee that particular values will pass every check, match existing data, or satisfy database triggers.
