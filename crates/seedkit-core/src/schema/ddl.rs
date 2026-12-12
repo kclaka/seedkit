@@ -40,6 +40,7 @@ pub fn parse_schema(
         schema: DatabaseSchema::new(database_type, database_name.to_owned()),
         namespace: namespace.to_owned(),
         deferred: Vec::new(),
+        without_rowid: Default::default(),
     };
     for statement in statements(&strip_client_commands(sql), dialect.as_ref())? {
         builder.apply(statement);
@@ -127,10 +128,34 @@ struct Builder {
     schema: DatabaseSchema,
     namespace: String,
     deferred: Vec<Deferred>,
+    without_rowid: std::collections::HashSet<String>,
 }
 
 impl Builder {
+    // Unqualified objects belong to the requested namespace. Filter the
+    // owner of each statement before reducing names to their final part.
+    fn qualifier(&self, name: &ObjectName) -> Option<String> {
+        let mut parts = name.0.iter().rev();
+        parts.next()?;
+        parts.next()?.as_ident().map(|id| self.ident(id))
+    }
+
     fn apply(&mut self, statement: Statement) {
+        if self.schema.database_type == DatabaseType::PostgreSQL {
+            let object = match &statement {
+                Statement::CreateType { name, .. } => name,
+                Statement::CreateTable(table) => &table.name,
+                Statement::CreateIndex(index) => &index.table_name,
+                Statement::AlterTable(alter) => &alter.name,
+                _ => return,
+            };
+            if self
+                .qualifier(object)
+                .is_some_and(|ns| ns != self.namespace)
+            {
+                return;
+            }
+        }
         match statement {
             Statement::CreateType {
                 name,
@@ -172,6 +197,13 @@ impl Builder {
             && super::sqlite::is_internal_table(&name)
         {
             return;
+        }
+        if create
+            .sqlite_table_options
+            .options
+            .contains(&sqlparser::ast::SqliteTableOption::WithoutRowid)
+        {
+            self.without_rowid.insert(name.clone());
         }
         let mut table = Table::new(name.clone());
         if self.schema.database_type == DatabaseType::PostgreSQL {
@@ -405,14 +437,9 @@ impl Builder {
         on_update: Option<ReferentialAction>,
         deferrable: Option<bool>,
     ) -> ForeignKey {
-        let parts: Vec<String> = target.0.iter().map(|p| p.to_string()).collect();
-        let referenced_schema = match parts.as_slice() {
-            [qualifier, _] if self.schema.database_type == DatabaseType::PostgreSQL => {
-                let qualifier = qualifier.trim_matches('"');
-                (qualifier != self.namespace).then(|| qualifier.to_owned())
-            }
-            _ => None,
-        };
+        let referenced_schema = self.qualifier(target).filter(|ns| {
+            self.schema.database_type == DatabaseType::PostgreSQL && *ns != self.namespace
+        });
         ForeignKey {
             name,
             source_columns,
@@ -490,7 +517,7 @@ impl Builder {
             .collect();
         for table in schema.tables.values_mut() {
             for fk in &mut table.foreign_keys {
-                if fk.referenced_columns.is_empty() {
+                if fk.referenced_columns.is_empty() && fk.referenced_schema.is_none() {
                     fk.referenced_columns = primary_keys
                         .get(&fk.referenced_table)
                         .cloned()
@@ -511,13 +538,22 @@ impl Builder {
                 let Some(pk) = table.primary_key.clone() else {
                     continue;
                 };
-                let rowid_alias = match pk.columns.as_slice() {
-                    [key] => table
-                        .columns
-                        .get(key)
-                        .is_some_and(|c| c.raw_type.eq_ignore_ascii_case("integer")),
-                    _ => false,
-                };
+                let without_rowid = self.without_rowid.contains(&table.name);
+                if without_rowid {
+                    for key in &pk.columns {
+                        if let Some(col) = table.columns.get_mut(key) {
+                            col.nullable = false;
+                        }
+                    }
+                }
+                let rowid_alias = !without_rowid
+                    && match pk.columns.as_slice() {
+                        [key] => table
+                            .columns
+                            .get(key)
+                            .is_some_and(|c| c.raw_type.eq_ignore_ascii_case("integer")),
+                        _ => false,
+                    };
                 if rowid_alias {
                     // An INTEGER PRIMARY KEY aliases the rowid, so SQLite assigns it.
                     if let Some(column) = table.columns.get_mut(&pk.columns[0]) {
@@ -698,6 +734,38 @@ mod tests {
 
     fn parse(sql: &str, db: DatabaseType) -> DatabaseSchema {
         parse_schema(sql, db, "app", "public").unwrap()
+    }
+
+    #[test]
+    fn postgres_namespace_filters_tables_types_indexes_and_alters() {
+        let local = "CREATE TYPE public.kind AS ENUM ('local');
+                     CREATE TABLE PUBLIC.users(id SERIAL PRIMARY KEY, email TEXT, kind public.kind);";
+        let other = "CREATE TYPE auth.kind AS ENUM ('other');
+                     CREATE TABLE auth.users(id UUID PRIMARY KEY, token TEXT);
+                     CREATE TABLE auth.audit(event TEXT);
+                     CREATE UNIQUE INDEX tokens ON auth.users(token);
+                     ALTER TABLE auth.users ADD CONSTRAINT remote UNIQUE (token);";
+        for sql in [format!("{local}{other}"), format!("{other}{local}")] {
+            let schema = parse(&sql, DatabaseType::PostgreSQL);
+            assert_eq!(schema.tables.len(), 1);
+            let users = &schema.tables["users"];
+            assert!(users.columns.contains_key("email"));
+            assert_eq!(schema.enums["kind"], ["local"]);
+            assert!(users.unique_constraints.is_empty());
+            let auth = parse_schema(&sql, DatabaseType::PostgreSQL, "app", "auth").unwrap();
+            assert_eq!(auth.tables.len(), 2);
+            assert!(auth.tables["users"].columns.contains_key("token"));
+        }
+    }
+
+    #[test]
+    fn sqlite_without_rowid_requires_an_explicit_key() {
+        let schema = parse(
+            "CREATE TABLE products(id INTEGER PRIMARY KEY, title TEXT) WITHOUT ROWID;",
+            DatabaseType::SQLite,
+        );
+        let id = &schema.tables["products"].columns["id"];
+        assert!(!id.is_auto_increment && !id.nullable);
     }
 
     #[test]
