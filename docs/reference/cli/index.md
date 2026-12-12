@@ -13,6 +13,7 @@ seedkit [OPTIONS] <COMMAND>
 | Command | What it does |
 | --- | --- |
 | [`generate`](/reference/cli/generate.md) | Generate seed data and write it to a file, stdout, or the database |
+| [`plan`](/reference/cli/plan.md) | Inspect dependencies, row counts, and constraint risks before generation |
 | [`preview`](/reference/cli/preview.md) | Show a few generated rows per table without writing anything |
 | [`reset`](/reference/cli/reset.md) | Empty the generated tables and reseed them in one transaction |
 | [`introspect`](/reference/cli/introspect.md) | Show the schema and how each column is classified |
@@ -40,7 +41,7 @@ Commands that read a database take `--db`. Without it, SeedKit uses the first UR
 | MySQL | `mysql://user:password@host:3306/dbname` |
 | SQLite | `sqlite://path/to/app.db` |
 
-`generate`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/schema-files.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`.
+`generate`, `plan`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/schema-files.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`.
 
 On PostgreSQL, `--schema` selects the schema to read. The default is `public`.
 
@@ -58,7 +59,7 @@ SeedKit loads `.env` from the current directory before reading these.
 
 ## Output streams
 
-Generated SQL, JSON, CSV, and graphs go to stdout. Progress, warnings, and errors go to stderr, so redirecting stdout to a file never mixes in log lines:
+Generated SQL, JSON, CSV, graphs, and plan reports go to stdout. Progress, warnings, and errors go to stderr, so redirecting stdout to a file never mixes in log lines:
 
 ```sh
 seedkit generate --rows 100 > seed.sql
@@ -69,12 +70,13 @@ seedkit generate --rows 100 > seed.sql
 | Code | Meaning |
 | --- | --- |
 | `0` | Success, or no drift for `check` |
-| `1` | An error, or drift found by `check` |
+| `1` | An error, drift found by `check`, or blockers reported by `plan` or `reset --dry-run` |
 
 ```{toctree}
 :hidden:
 
 generate
+plan
 preview
 reset
 introspect

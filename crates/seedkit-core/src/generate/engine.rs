@@ -425,31 +425,20 @@ fn generate_row_candidate(
             "column",
             &col_plan.column_name,
         );
-        // Check null probability
-        if col_plan.nullable
-            && col_plan.null_probability > 0.0
-            && (!version.uses_constraints()
-                || !matches!(col_plan.strategy, GenerationStrategy::Deferred))
-        {
-            let roll: f64 = rng.random();
-            if roll < col_plan.null_probability {
-                row.insert(col_plan.column_name.clone(), Value::Null);
-                continue;
-            }
+        if col_plan.draw_null(rng, version) {
+            row.insert(col_plan.column_name.clone(), Value::Null);
+            continue;
         }
 
-        let max_chars = schema
+        let column = schema
             .tables
             .get(&table_plan.table_name)
-            .and_then(|t| t.columns.get(&col_plan.column_name))
+            .and_then(|t| t.columns.get(&col_plan.column_name));
+        let max_chars = column
             .filter(|c| c.data_type.is_string())
             .and_then(|c| c.max_length)
             .map(|n| n as usize);
-        let integer = schema
-            .tables
-            .get(&table_plan.table_name)
-            .and_then(|t| t.columns.get(&col_plan.column_name))
-            .is_some_and(|c| c.data_type.is_integer());
+        let integer = column.is_some_and(|c| c.data_type.is_integer());
         let store_number = |value| match value {
             Value::Float(x)
                 if integer
@@ -624,7 +613,7 @@ fn generate_row_candidate(
         // Database constraints outrank realistic ranges: a semantic or
         // correlated number outside the column's CHECK bounds is regenerated,
         // and if that keeps missing, drawn from within the bounds.
-        let value = match crate::generate::numeric::check_bounds(&col_plan.check_constraints) {
+        let mut value = match crate::generate::numeric::check_bounds(&col_plan.check_constraints) {
             Some(bounds)
                 if outside(&value, bounds)
                     && matches!(
@@ -677,12 +666,11 @@ fn generate_row_candidate(
                 });
 
             if needs_unique && !value.is_null() {
-                let mut final_value = value;
                 let mut col_attempts = 0;
                 while unique_tracker.contains(
                     &table_plan.table_name,
                     std::slice::from_ref(&col_plan.column_name),
-                    &[&final_value],
+                    &[&value],
                 ) {
                     col_attempts += 1;
                     if matches!(col_plan.strategy, GenerationStrategy::ReferenceKeys(_))
@@ -695,7 +683,7 @@ fn generate_row_candidate(
                             max_retries: unique_tracker.max_retries,
                         });
                     }
-                    final_value = match &col_plan.strategy {
+                    value = match &col_plan.strategy {
                         GenerationStrategy::ValueList { values, weights } => {
                             pick_literal(values, weights.as_deref(), rng)
                         }
@@ -717,9 +705,23 @@ fn generate_row_candidate(
                         _ => provider_value(rng, row_index + col_attempts)?,
                     };
                 }
-                row.insert(col_plan.column_name.clone(), final_value);
-                continue;
             }
+        }
+
+        // Relative dates can cross a storage boundary even with a valid pin.
+        let time = match &value {
+            Value::Timestamp(t) => Some(*t),
+            Value::Date(d) => Some(d.and_time(chrono::NaiveTime::MIN)),
+            _ => None,
+        };
+        if let Some(reason) = time
+            .zip(column)
+            .and_then(|(t, c)| time_range_error(schema.database_type, c, t))
+        {
+            return Err(SeedKitError::Config { message: format!(
+                "Generated date outside the range for {}.{}. {reason}. Choose an --as-of farther from the boundary.",
+                table_plan.table_name, col_plan.column_name
+            ) });
         }
 
         row.insert(col_plan.column_name.clone(), value);
@@ -827,7 +829,7 @@ fn fit_length(value: Value, max_chars: Option<usize>) -> Value {
 fn sample_range(rng: &mut impl Rng, min: f64, max: f64, decimals: Option<u32>) -> Value {
     match decimals {
         None => {
-            let (low, high) = (min.ceil() as i64, max.floor() as i64);
+            let (low, high) = integer_bounds(min, max);
             Value::Int(if low <= high {
                 rng.random_range(low..=high)
             } else {

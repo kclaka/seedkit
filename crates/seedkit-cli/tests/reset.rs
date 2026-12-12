@@ -86,6 +86,21 @@ async fn reset_cannot_replace_an_existing_parent_pool() {
         "[[existing_parents]]\ntable='orders'\ncolumns=['user_id']\n",
     )
     .unwrap();
+    let blocked = reset(temp.path(), &["--dry-run"]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stdout).contains("uses its existing rows"));
+    let plan = reset(
+        temp.path(),
+        &["--dry-run", "--include", "orders", "--format", "json"],
+    );
+    assert!(
+        plan.status.success(),
+        "{}",
+        String::from_utf8_lossy(&plan.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&plan.stdout).unwrap();
+    assert_eq!(report["tables"][0]["dependencies"][0]["source"], "existing");
+    assert_eq!(report["total_delete_rows"], 1);
     let out = reset(temp.path(), &["--rows", "2", "--yes"]);
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("existing_parents"));
@@ -232,6 +247,11 @@ async fn postgres_refuses_to_truncate_excluded_partitions() {
     .execute(&pool)
     .await
     .unwrap();
+    let all = server_reset(&url, &["--schema", &ns, "--dry-run", "--format", "json"]);
+    let partial = server_reset(
+        &url,
+        &["--schema", &ns, "--dry-run", "--exclude", "events_default"],
+    );
     let out = server_reset(
         &url,
         &[
@@ -253,6 +273,19 @@ async fn postgres_refuses_to_truncate_excluded_partitions() {
         .execute(&pool)
         .await
         .unwrap();
+    assert!(
+        all.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&all.stdout),
+        String::from_utf8_lossy(&all.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&all.stdout).unwrap();
+    assert_eq!(
+        report["total_delete_rows"], 1,
+        "partitions must only be counted once"
+    );
+    assert!(!partial.status.success());
+    assert!(String::from_utf8_lossy(&partial.stdout).contains("events_default"));
     assert!(!out.status.success());
     assert!(
         String::from_utf8_lossy(&out.stderr).contains("events_default"),
@@ -295,6 +328,11 @@ async fn mysql_refuses_cross_database_cascades() {
     ] { sqlx::query(&sql).execute(&pool).await.unwrap(); }
     // Some MySQL versions restrict the global InnoDB catalog to PROCESS.
     // A restricted account must fail closed even when it cannot see audit.
+    let dry = server_reset(
+        &admin,
+        &["--include", &name, "--dry-run", "--format", "json"],
+    );
+    let limited = server_reset(&url, &["--include", &name, "--dry-run"]);
     let restricted = server_reset(&url, &["--include", &name]);
     let out = server_reset(&admin, &["--include", &name]);
     let remaining: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{name}`.audit"))
@@ -305,10 +343,30 @@ async fn mysql_refuses_cross_database_cascades() {
         .execute(&pool)
         .await
         .unwrap();
+    let unblocked = server_reset(
+        &admin,
+        &["--include", &name, "--dry-run", "--format", "json"],
+    );
     sqlx::query(&format!("DROP TABLE `{name}`"))
         .execute(&pool)
         .await
         .unwrap();
+    assert!(!dry.status.success());
+    assert!(!limited.status.success());
+    let reason = String::from_utf8_lossy(&limited.stdout);
+    assert!(
+        reason.contains("audit") || reason.contains("INNODB_FOREIGN"),
+        "{reason}"
+    );
+    assert!(String::from_utf8_lossy(&dry.stdout).contains("audit"));
+    assert!(
+        unblocked.status.success(),
+        "{} {}",
+        String::from_utf8_lossy(&unblocked.stdout),
+        String::from_utf8_lossy(&unblocked.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&unblocked.stdout).unwrap();
+    assert_eq!(report["total_delete_rows"], 1);
     let reason = String::from_utf8_lossy(&restricted.stderr);
     assert!(
         !restricted.status.success()
@@ -322,4 +380,260 @@ async fn mysql_refuses_cross_database_cascades() {
         String::from_utf8_lossy(&out.stderr)
     );
     assert_eq!(remaining, 1);
+}
+
+#[tokio::test]
+async fn dry_run_counts_deletions_and_preserves_data_sequences_and_locks() {
+    let (temp, pool) = shop().await;
+    sqlx::raw_sql(
+        r#"CREATE TABLE "other ""table" (id INTEGER PRIMARY KEY AUTOINCREMENT);
+        INSERT INTO "other ""table" VALUES (55);"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let lock = temp.path().join("seedkit.lock");
+    std::fs::write(&lock, b"keep").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(temp.path())
+        .args([
+            "reset",
+            "--dry-run",
+            "--db",
+            "sqlite://fixture.db?mode=ro",
+            "--exclude",
+            "notes",
+            "--table-rows",
+            "orders=0",
+            "--rows",
+            "3",
+            "--format",
+            "json",
+            "--as-of",
+            "2025-01-01",
+        ])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(report["preserved_tables"], serde_json::json!(["notes"]));
+    assert_eq!(report["total_rows"], 6);
+    assert_eq!(report["total_delete_rows"], 4);
+    let table = |name: &str| {
+        report["tables"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|t| t["name"] == name)
+            .unwrap()
+    };
+    assert_eq!(table("users")["delete_rows"], 2);
+    assert_eq!(table("orders")["delete_rows"], 1);
+    assert_eq!(table("orders")["rows"], 0);
+    assert_eq!(table("other \"table")["delete_rows"], 1);
+    assert_eq!(count(&pool, "SELECT seq FROM sqlite_sequence").await, 55);
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM users WHERE email LIKE 'old@%'").await,
+        2
+    );
+    assert_eq!(std::fs::read(lock).unwrap(), b"keep");
+}
+
+#[tokio::test]
+async fn dry_run_displays_scope_even_when_cascades_block_reset() {
+    let (temp, pool) = shop().await;
+    let out = reset(temp.path(), &["--dry-run", "--include", "users", "--yes"]);
+    assert!(!out.status.success());
+    let text = String::from_utf8(out.stdout).unwrap();
+    assert!(text.contains("orders.user_id references users"), "{text}");
+    assert!(text.contains("delete 2"), "{text}");
+    assert_eq!(count(&pool, "SELECT count(*) FROM orders").await, 1);
+    assert!(!temp.path().join("seedkit.lock").exists());
+}
+
+#[tokio::test]
+async fn dry_run_and_plan_restore_the_same_lock_without_replacing_it() {
+    let (temp, pool) = shop().await;
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_seedkit"))
+            .current_dir(temp.path())
+            .args(args)
+            .args(["--db", "sqlite://fixture.db"])
+            .output()
+            .unwrap()
+    };
+    let out = run(&[
+        "generate",
+        "--exclude",
+        "notes",
+        "--seed",
+        "9",
+        "--rows",
+        "3",
+        "--as-of",
+        "2025-01-01",
+    ]);
+    assert!(out.status.success());
+    let path = temp.path().join("seedkit.lock");
+    let lock = std::fs::read(&path).unwrap();
+    for args in [
+        &["plan", "--from-lock", "--format", "json"][..],
+        &["reset", "--from-lock", "--dry-run", "--format", "json"],
+    ] {
+        let out = run(args);
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["total_rows"], 6);
+        assert_eq!(report["seed"], 9);
+        assert_eq!(report["as_of"], "2025-01-01T00:00:00Z");
+        assert_eq!(report["preserved_tables"], serde_json::json!(["notes"]));
+        assert_eq!(std::fs::read(&path).unwrap(), lock);
+    }
+    assert_eq!(count(&pool, "SELECT count(*) FROM users").await, 2);
+    let invalid = reset(temp.path(), &["--format", "json", "--yes"]);
+    assert!(!invalid.status.success());
+    assert_eq!(count(&pool, "SELECT count(*) FROM users").await, 2);
+}
+
+#[tokio::test]
+async fn dry_run_blocks_configured_keys_into_a_table_reset_would_empty() {
+    let (temp, pool) = shop().await;
+    std::fs::write(
+        temp.path().join("seedkit.toml"),
+        "[columns.'orders.user_id']\nvalues=[41,42]",
+    )
+    .unwrap();
+    let out = reset(
+        temp.path(),
+        &[
+            "--dry-run",
+            "--format",
+            "json",
+            "--table-rows",
+            "users=0,orders=2",
+        ],
+    );
+    assert!(!out.status.success());
+    let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert!(report["errors"][0]
+        .as_str()
+        .unwrap()
+        .contains("users with 0 rows"));
+    assert_eq!(count(&pool, "SELECT count(*) FROM users").await, 2);
+}
+
+#[tokio::test]
+async fn json_reports_preparation_failures_for_plan_and_dry_run() {
+    let (temp, pool) = shop().await;
+    sqlx::query("CREATE UNIQUE INDEX one_per_user ON orders(user_id)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (config, options, reason) in [
+        (
+            "[[existing_parents]]\ntable='orders'\ncolumns=['user_id']",
+            ["--include", "orders"],
+            "Too few distinct",
+        ),
+        (
+            "[scenarios.bad.rows]\norders=3\n[scenarios.bad.per_parent]\n'orders.user_id'=2",
+            ["--scenario", "bad"],
+            "Multiple row counts",
+        ),
+    ] {
+        std::fs::write(temp.path().join("seedkit.toml"), config).unwrap();
+        for command in [&["plan"][..], &["reset", "--dry-run"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+                .current_dir(temp.path())
+                .args(command)
+                .args([
+                    "--db",
+                    "sqlite://fixture.db",
+                    "--format",
+                    "json",
+                    "--rows",
+                    "3",
+                ])
+                .args(options)
+                .output()
+                .unwrap();
+            assert_eq!(out.status.code(), Some(1));
+            let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+            assert!(
+                report["errors"][0].as_str().unwrap().contains(reason),
+                "{report}"
+            );
+            assert_eq!(report["tables"], serde_json::json!([]));
+        }
+    }
+}
+
+#[tokio::test]
+async fn postgres_dry_run_keeps_visible_counts_and_reports_each_blocker_once() {
+    let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    // The Docker test user can switch to a role that respects RLS.
+    if !sqlx::query_scalar::<_, bool>("SELECT pg_has_role('pg_read_all_data','MEMBER')")
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    {
+        return;
+    }
+    let ns = format!("sk_report_{}", std::process::id());
+    sqlx::raw_sql(&format!(
+        "CREATE SCHEMA {ns};
+        CREATE TABLE {ns}.users(id INT PRIMARY KEY);
+        CREATE TABLE {ns}.orders(user_id INT NOT NULL REFERENCES {ns}.users(id));
+        INSERT INTO {ns}.users VALUES (1);
+        INSERT INTO {ns}.orders VALUES (1);
+        ALTER TABLE {ns}.orders ENABLE ROW LEVEL SECURITY;"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let sep = if url.contains('?') { '&' } else { '?' };
+    let reader = format!("{url}{sep}options=-c%20role%3Dpg_read_all_data");
+    let restricted = server_reset(&reader, &["--schema", &ns, "--dry-run", "--format", "json"]);
+    let outside = server_reset(
+        &url,
+        &[
+            "--schema",
+            &ns,
+            "--include",
+            "users",
+            "--dry-run",
+            "--format",
+            "json",
+        ],
+    );
+    sqlx::query(&format!("DROP SCHEMA {ns} CASCADE"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    for (out, reason) in [(restricted, "row security"), (outside, "references users")] {
+        assert_eq!(out.status.code(), Some(1));
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(report["errors"].as_array().unwrap().len(), 1, "{report}");
+        assert!(
+            report["errors"][0].as_str().unwrap().contains(reason),
+            "{report}"
+        );
+        assert_eq!(report["tables"][0]["delete_rows"], 1);
+        if reason == "row security" {
+            assert_eq!(report["tables"][1]["name"], "orders");
+            assert!(report["tables"][1].get("delete_rows").is_none());
+            assert!(report.get("total_delete_rows").is_none());
+        }
+    }
 }

@@ -16,6 +16,18 @@ git add seedkit.lock
 seedkit generate --from-lock --output seed.sql    # identical seed.sql
 ```
 
+## Repeat a fresh run
+
+A fixed seed repeats the random choices. To repeat the dates and timestamps too, set a reference time.
+
+```sh
+seedkit generate --seed 42 --as-of 2025-01-01 --output seed.sql
+```
+
+SeedKit treats a date as midnight UTC. You can also supply a timestamp with an explicit offset. For example, `2024-12-31T19:00:00-05:00` gives the same reference time as `2025-01-01`. Generated dates can fall before or after that time. Database defaults and triggers still use the database clock.
+
+The lock records the UTC reference time in `base_time`. Replay restores it automatically, so omit `--as-of` with `--from-lock`. The lock's creation timestamp still reflects when you ran the command.
+
 ## What it records
 
 - the random seed and the generator version
@@ -51,7 +63,7 @@ seedkit generate --from-lock --output seed.sql    # identical seed.sql
 
 ## Replaying
 
-`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `preview`, and `reset`. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
+`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `plan`, `preview`, and `reset`. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
 
 If the schema has changed since the lock was written, replay stops:
 

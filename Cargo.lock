@@ -1917,6 +1917,7 @@ name = "seedkit"
 version = "2.1.2"
 dependencies = [
  "anyhow",
+ "chrono",
  "clap",
  "comfy-table",
  "dotenvy",

@@ -81,25 +81,37 @@ seedkit introspect
 
 If a column gets the wrong type, fix it in `seedkit.toml` with a [column generator](/guides/column-generators.md).
 
+## Check the plan
+
+Use [`plan`](/reference/cli/plan.md) to see the insertion order, row counts, dependencies, and potential constraint failures. With four selected tables, this plans 400 rows without generating them.
+
+```sh
+seedkit plan --rows 100 --seed 42 --as-of 2025-01-01
+```
+
 ## Preview a few rows
 
 [`preview`](/reference/cli/preview.md) shows the planned counts and prints up to five rows per table by default. It writes nothing.
 
 ```sh
-seedkit preview --seed 42
+seedkit preview --seed 42 --as-of 2025-01-01
 ```
 
 ```text
 ━━━ orders (100 rows) ━━━
-+---------+-----------+----------------------------+
-| user_id | status    | created_at                 |
-+==================================================+
-| 16      | shipped   | 2026-10-17 19:32:01.395087 |
-| 2       | paid      | 2026-11-15 04:45:01.395087 |
-| 74      | paid      | 2025-12-20 08:41:01.395087 |
-| 14      | shipped   | 2026-10-14 09:30:01.395087 |
-| 51      | cancelled | 2025-12-23 06:07:01.395087 |
-+---------+-----------+----------------------------+
++---------+-----------+---------------------+
+| user_id | status    | created_at          |
++===========================================+
+| 16      | shipped   | 2024-11-12 10:15:00 |
+|---------+-----------+---------------------|
+| 2       | paid      | 2024-12-10 19:28:00 |
+|---------+-----------+---------------------|
+| 74      | paid      | 2024-01-15 23:24:00 |
+|---------+-----------+---------------------|
+| 14      | shipped   | 2024-11-09 00:13:00 |
+|---------+-----------+---------------------|
+| 51      | cancelled | 2024-01-18 20:50:00 |
++---------+-----------+---------------------+
 ```
 
 Without `--rows`, SeedKit plans 100 rows per table. Every `user_id` points at one of the 100 generated users, and every `status` is one of the enum's labels. Generated keys such as `id` are left to the database, so they don't appear.
@@ -127,7 +139,7 @@ seedkit generate --rows 200 --table-rows orders=1000,order_items=4000 --output d
 
 ## Commit the lock file
 
-Each run writes `seedkit.lock` with the seed, the settings, and a snapshot of the schema. Commit it, and anyone on the team gets the same rows:
+Each successful `generate` run writes `seedkit.lock` with the seed, the settings, and a snapshot of the schema. Commit it, and anyone on the team gets the same rows:
 
 ```sh
 seedkit generate --from-lock --output seed.sql
@@ -137,5 +149,5 @@ seedkit generate --from-lock --output seed.sql
 ## Next steps
 
 - Shape values per column with [column generators](/guides/column-generators.md).
-- Start over during development with [`seedkit reset`](/guides/reset.md).
+- Inspect the deletion counts with [`seedkit reset --dry-run`](/guides/reset.md) before starting over.
 - Learn what the lock file guarantees in [Lock files](/guides/lock-files.md).

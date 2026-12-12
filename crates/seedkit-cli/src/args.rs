@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
     name = "seedkit",
     about = "Generate realistic, constraint-safe seed data for any database",
     version,
-    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
+    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit plan --rows 100 --format json\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -23,6 +23,9 @@ pub enum Command {
 
     /// Introspect a database schema and display analysis
     Introspect(IntrospectArgs),
+
+    /// Show insertion order, counts and constraint risks without generating rows
+    Plan(PlanArgs),
 
     /// Preview sample generated data without inserting
     Preview(PreviewArgs),
@@ -94,6 +97,10 @@ pub struct GenerationOptions {
     #[arg(long, conflicts_with = "from_lock")]
     pub seed: Option<u64>,
 
+    /// Reference date (YYYY-MM-DD at midnight UTC) or RFC 3339 timestamp
+    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = parse_as_of)]
+    pub as_of: Option<chrono::NaiveDateTime>,
+
     /// Named relational fixture from [scenarios] in seedkit.toml
     #[arg(long, conflicts_with = "from_lock")]
     pub scenario: Option<String>,
@@ -153,6 +160,14 @@ pub struct ResetArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
 
+    /// Count rows to delete and show the replacement plan without writing
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Report format for --dry-run (default: text)
+    #[arg(long, requires = "dry_run")]
+    pub format: Option<ReportFormat>,
+
     /// Skip the confirmation prompt
     #[arg(long, short = 'y')]
     pub yes: bool,
@@ -174,6 +189,16 @@ pub struct IntrospectArgs {
     /// Output format
     #[arg(long, default_value = "table")]
     pub format: IntrospectFormat,
+}
+
+#[derive(Parser, Debug)]
+pub struct PlanArgs {
+    #[command(flatten)]
+    pub options: GenerationOptions,
+
+    /// Output format for the plan
+    #[arg(long, default_value = "text")]
+    pub format: ReportFormat,
 }
 
 #[derive(Parser, Debug)]
@@ -201,7 +226,7 @@ pub struct CheckArgs {
 
     /// Output format for drift report
     #[arg(long, default_value = "text")]
-    pub format: CheckFormat,
+    pub format: ReportFormat,
 }
 
 #[derive(Parser, Debug)]
@@ -266,8 +291,8 @@ pub enum IntrospectFormat {
     Json,
 }
 
-#[derive(Debug, Clone, ValueEnum)]
-pub enum CheckFormat {
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
     Text,
     Json,
 }
@@ -276,6 +301,24 @@ pub enum CheckFormat {
 pub enum GraphFormat {
     Mermaid,
     Dot,
+}
+
+fn parse_as_of(value: &str) -> Result<chrono::NaiveDateTime, String> {
+    use chrono::Datelike;
+    // Chrono also accepts signed years and unpadded month/day fields.
+    let time = if value.len() == 10 {
+        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .ok()
+            .filter(|date| date.to_string() == value)
+            .map(|date| date.and_time(chrono::NaiveTime::MIN))
+    } else {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .filter(|time| (1..=9999).contains(&time.year()))
+            .map(|time| time.naive_utc())
+    };
+    time.filter(|time| (1..=9999).contains(&time.year()))
+        .ok_or_else(|| "expected YYYY-MM-DD or an RFC 3339 timestamp with a time zone, in years 0001–9999 before and after conversion to UTC".into())
 }
 
 fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {

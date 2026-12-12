@@ -11,7 +11,9 @@ use seedkit_core::classify::rules::classify_schema;
 use seedkit_core::classify::semantic::SemanticType;
 use seedkit_core::config::ColumnConfig;
 use seedkit_core::generate::engine;
-use seedkit_core::generate::plan::{filter_insertion_order, GenerationPlan};
+use seedkit_core::generate::plan::{
+    filter_insertion_order, time_range_error, GenerationPlan, GenerationStrategy,
+};
 use seedkit_core::graph::cycle::break_cycles;
 use seedkit_core::graph::dag::DependencyGraph;
 use seedkit_core::graph::topo::topological_sort;
@@ -26,6 +28,7 @@ use crate::args::{GenerateArgs, GenerationOptions, OutputFormat};
 
 pub(super) struct Prepared {
     pub plan: GenerationPlan,
+    pub skipped_ai: bool,
     pub schema: DatabaseSchema,
     db_url: String,
     original_schema: Option<DatabaseSchema>,
@@ -65,6 +68,15 @@ impl Prepared {
 }
 
 pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
+    prepare_inner(args, true).await
+}
+
+/// Planning reads the same inputs but never invokes a provider or writes an AI cache.
+pub(super) async fn prepare_report(args: &GenerationOptions) -> Result<Prepared> {
+    prepare_inner(args, false).await
+}
+
+async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepared> {
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
 
@@ -197,9 +209,10 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     let rule_classifications = classify_schema(introspected);
 
     // Optionally enhance with LLM classification (--ai flag)
-    let use_ai = args.ai
+    let requested_ai = args.ai
         || (restored_lock.is_none()
             && config.as_ref().and_then(|c| c.generate.ai).unwrap_or(false));
+    let use_ai = requested_ai && allow_ai;
     let (classifications, ai_cache) = if use_ai {
         enhance_with_llm(&rule_classifications, introspected, args.model.as_deref()).await?
     } else if let Some(ref lf) = restored_lock {
@@ -247,7 +260,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
             .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
             .unwrap_or(100);
 
-        (seed, rows, overrides, None)
+        (seed, rows, overrides, args.as_of)
     };
 
     // Apply --include / --exclude table filtering.
@@ -369,6 +382,31 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
+    if let Some(time) = args.as_of {
+        for table in plan.table_plans.iter().filter(|t| t.row_count > 0) {
+            let columns = &schema.tables[&table.table_name].columns;
+            for field in &table.column_plans {
+                if field.null_probability == 1.0
+                    || !matches!(
+                        field.strategy,
+                        GenerationStrategy::SemanticProvider
+                            | GenerationStrategy::Correlated { .. }
+                    )
+                {
+                    continue;
+                }
+                if let Some(reason) =
+                    time_range_error(schema.database_type, &columns[&field.column_name], time)
+                {
+                    bail!(
+                        "Invalid --as-of for {}.{}. {reason}.",
+                        table.table_name,
+                        field.column_name
+                    );
+                }
+            }
+        }
+    }
     if let Some(lf) = &restored_lock {
         if parent_locks != lf.existing_parents && !args.force {
             bail!("Existing parent keys have changed since seedkit.lock was written. Run with --force to use the current keys.");
@@ -404,6 +442,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     };
     Ok(Prepared {
         plan,
+        skipped_ai: requested_ai && !allow_ai,
         schema,
         db_url,
         original_schema,

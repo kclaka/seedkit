@@ -100,7 +100,7 @@ async fn write_direct(
         .await
         .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
     if !clear.is_empty() {
-        check_reset_scope(&mut tx, schema, clear).await?;
+        check_reset_scope(&mut tx, schema, clear, ResetMode::Apply).await?;
     }
     for sql in clear_statements(schema, clear) {
         sqlx::query(&sql)
@@ -262,13 +262,141 @@ async fn write_direct(
     Ok(())
 }
 
-/// Check the server's actual delete scope before changing rows. Keep locks
-/// until commit so a concurrent DDL change cannot invalidate the check.
-async fn check_reset_scope(
-    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+/// Physical rows currently in the tables selected for reset. A catalog check
+/// can block the reset even when all row counts are available.
+pub struct ResetInspection {
+    pub row_counts: HashMap<String, i64>,
+    pub blockers: Vec<SeedKitError>,
+}
+
+#[derive(PartialEq, Eq)]
+enum ResetMode {
+    Inspect,
+    Apply,
+}
+
+/// Inspect the proposed deletion with SELECTs only. A real reset must repeat
+/// the scope check under its write locks, since the schema can change.
+pub async fn inspect_reset(
+    schema: &DatabaseSchema,
+    db_url: &str,
+    tables: &[String],
+) -> Result<ResetInspection> {
+    sqlx::any::install_default_drivers();
+    let introspection = |source| SeedKitError::Introspection {
+        query: "inspect reset scope".into(),
+        source,
+    };
+    let mut conn = sqlx::AnyConnection::connect(db_url)
+        .await
+        .map_err(introspection)?;
+    // Autocommit releases each read / metadata lock before counting the next
+    // table. A preview describes a moving database, not a consistent snapshot.
+    let mut row_counts = HashMap::new();
+    let mut blockers = Vec::new();
+    for name in tables {
+        let quoted = schema.quoted_table(name);
+        let count = match schema.database_type {
+            DatabaseType::PostgreSQL => {
+                // Check RLS and count in one statement. TRUNCATE bypasses row
+                // policies. ONLY avoids counting partitions twice.
+                sqlx::query_scalar(&format!(
+                    "SELECT (SELECT COUNT(*) FROM ONLY {quoted})
+                     WHERE NOT pg_catalog.row_security_active($1::regclass)"
+                ))
+                .bind(&quoted)
+                .fetch_optional(&mut conn)
+                .await
+            }
+            DatabaseType::MySQL => {
+                sqlx::query_scalar(&format!("SELECT CAST(COUNT(*) AS SIGNED) FROM {quoted}"))
+                    .fetch_optional(&mut conn)
+                    .await
+            }
+            DatabaseType::SQLite => {
+                sqlx::query_scalar(&format!("SELECT COUNT(*) FROM {quoted}"))
+                    .fetch_optional(&mut conn)
+                    .await
+            }
+        };
+        match count {
+            Ok(Some(n)) => {
+                row_counts.insert(name.clone(), n);
+            }
+            Ok(None) => blockers.push(SeedKitError::Other(format!(
+                "Cannot count all rows in {quoted} with row security active"
+            ))),
+            Err(source) => blockers.push(SeedKitError::Introspection {
+                query: format!("count rows in {quoted}"),
+                source,
+            }),
+        }
+    }
+    if let Err(error) = check_reset_scope(&mut conn, schema, tables, ResetMode::Inspect).await {
+        blockers.push(error);
+    }
+    Ok(ResetInspection {
+        row_counts,
+        blockers,
+    })
+}
+
+/// Deleting rows that a table outside the reset references would fail, or
+/// worse, cascade into that table. Stop before touching anything.
+pub fn refuse_outside_references(schema: &DatabaseSchema, tables: &[String]) -> Result<()> {
+    let tables: HashSet<_> = tables.iter().collect();
+    let mut references = Vec::new();
+    for (name, table) in &schema.tables {
+        if tables.contains(name) {
+            continue;
+        }
+        for fk in table.local_foreign_keys() {
+            if tables.contains(&fk.referenced_table) {
+                references.push(format!(
+                    "{name}.{} references {}",
+                    fk.source_columns.join(", "),
+                    fk.referenced_table
+                ));
+            }
+        }
+    }
+    if !references.is_empty() {
+        return Err(SeedKitError::Other(format!(
+            "seedkit reset would delete rows that tables outside the reset reference:\n  {}\n\
+             Include those tables in the reset, or exclude the tables they reference.",
+            references.join("\n  ")
+        )));
+    }
+    Ok(())
+}
+
+fn selected_pg_table(
     schema: &DatabaseSchema,
     tables: &[String],
+    namespace: &str,
+    child: &str,
+) -> bool {
+    tables.iter().any(|name| name == child)
+        && schema
+            .tables
+            .get(child)
+            .and_then(|table| table.schema_name.as_deref())
+            .unwrap_or("public")
+            == namespace
+}
+
+/// The writer holds locks until commit so concurrent DDL cannot invalidate the check.
+async fn check_reset_scope(
+    conn: &mut sqlx::AnyConnection,
+    schema: &DatabaseSchema,
+    tables: &[String],
+    mode: ResetMode,
 ) -> Result<()> {
+    // Only consult the server for hidden or cross-schema references after
+    // the visible references pass, so a single FK is reported once.
+    if mode == ResetMode::Inspect {
+        refuse_outside_references(schema, tables)?;
+    }
     let catalog_error = |source| SeedKitError::Introspection {
         query: "verify tables affected by reset".into(),
         source,
@@ -280,12 +408,32 @@ async fn check_reset_scope(
             // will therefore undergo this same check for its own children.
             for name in tables {
                 let quoted = schema.quoted_table(name);
-                sqlx::query(&format!(
-                    "LOCK TABLE ONLY {quoted} IN ACCESS EXCLUSIVE MODE"
-                ))
-                .execute(&mut **tx)
-                .await
-                .map_err(catalog_error)?;
+                if mode == ResetMode::Apply {
+                    sqlx::query(&format!(
+                        "LOCK TABLE ONLY {quoted} IN ACCESS EXCLUSIVE MODE"
+                    ))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(catalog_error)?;
+                } else {
+                    // TRUNCATE without CASCADE checks these at execution time.
+                    // A preview must discover inbound references without trying it.
+                    let incoming: Vec<(String, String)> = sqlx::query_as(
+                        "SELECT n.nspname::text, c.relname::text FROM pg_constraint f
+                         JOIN pg_class c ON c.oid = f.conrelid
+                         JOIN pg_namespace n ON n.oid = c.relnamespace
+                         WHERE f.contype = 'f' AND f.confrelid = $1::regclass",
+                    )
+                    .bind(&quoted)
+                    .fetch_all(&mut *conn)
+                    .await
+                    .map_err(catalog_error)?;
+                    for (namespace, child) in incoming {
+                        if !selected_pg_table(schema, tables, &namespace, &child) {
+                            return Err(SeedKitError::Other(format!("Cannot reset {quoted}: {namespace}.{child} references it from outside the reset")));
+                        }
+                    }
+                }
                 let children: Vec<(String, String)> = sqlx::query_as(
                     "SELECT n.nspname::text, c.relname::text FROM pg_inherits i
                      JOIN pg_class c ON c.oid = i.inhrelid
@@ -293,18 +441,11 @@ async fn check_reset_scope(
                      WHERE i.inhparent = $1::regclass",
                 )
                 .bind(&quoted)
-                .fetch_all(&mut **tx)
+                .fetch_all(&mut *conn)
                 .await
                 .map_err(catalog_error)?;
                 for (namespace, child) in children {
-                    if !tables.contains(&child)
-                        || schema
-                            .tables
-                            .get(&child)
-                            .and_then(|table| table.schema_name.as_deref())
-                            .unwrap_or("public")
-                            != namespace
-                    {
+                    if !selected_pg_table(schema, tables, &namespace, &child) {
                         return Err(SeedKitError::Other(format!(
                             "Cannot reset {quoted}: descendant {namespace}.{child} is outside the reset"
                         )));
@@ -313,15 +454,17 @@ async fn check_reset_scope(
             }
         }
         DatabaseType::MySQL => {
-            for name in tables {
-                // A statement in this transaction holds a metadata lock.
-                sqlx::query(&format!(
-                    "SELECT 1 FROM {} LIMIT 0",
-                    schema.quoted_table(name)
-                ))
-                .execute(&mut **tx)
-                .await
-                .map_err(catalog_error)?;
+            if mode == ResetMode::Apply {
+                for name in tables {
+                    // A statement in this transaction holds a metadata lock.
+                    sqlx::query(&format!(
+                        "SELECT 1 FROM {} LIMIT 0",
+                        schema.quoted_table(name)
+                    ))
+                    .execute(&mut *conn)
+                    .await
+                    .map_err(catalog_error)?;
+                }
             }
             // KEY_COLUMN_USAGE can hide children in other databases.
             // InnoDB exposes both ends as database/table identifiers.
@@ -330,7 +473,7 @@ async fn check_reset_scope(
                  FROM information_schema.INNODB_FOREIGN
                  WHERE SUBSTRING_INDEX(REF_NAME, '/', 1) = DATABASE()",
             )
-            .fetch_all(&mut **tx)
+            .fetch_all(&mut *conn)
             .await
             .map_err(|source| SeedKitError::Introspection {
                 query: "cannot verify incoming references in INNODB_FOREIGN, reset stopped before deletion".into(),

@@ -16,7 +16,7 @@ pub enum GeneratorVersion {
 }
 
 impl GeneratorVersion {
-    pub(super) fn uses_constraints(self) -> bool {
+    pub fn uses_constraints(self) -> bool {
         self == Self::ConstraintsV4
     }
 
