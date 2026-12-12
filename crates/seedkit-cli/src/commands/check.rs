@@ -6,7 +6,7 @@ use anyhow::{bail, Context, Result};
 use seedkit_core::check;
 use seedkit_core::lock;
 
-use crate::args::{CheckArgs, CheckFormat};
+use crate::args::{CheckArgs, ReportFormat};
 
 /// Run schema drift detection against seedkit.lock.
 ///
@@ -35,12 +35,12 @@ pub async fn run(args: &CheckArgs) -> Result<()> {
     let report = check::check_lock(&lock_file, &schema);
 
     match args.format {
-        CheckFormat::Json => {
+        ReportFormat::Json => {
             let json = serde_json::to_string_pretty(&report)
                 .context("Failed to serialize drift report")?;
             println!("{}", json);
         }
-        CheckFormat::Text => {
+        ReportFormat::Text => {
             println!("{}", report.summary());
         }
     }

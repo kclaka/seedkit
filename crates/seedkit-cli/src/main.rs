@@ -27,6 +27,7 @@ async fn main() {
     let result = match &cli.command {
         Command::Generate(args) => commands::generate::run(args).await,
         Command::Introspect(args) => commands::introspect::run(args).await,
+        Command::Plan(args) => commands::plan::run(args).await,
         Command::Preview(args) => commands::preview::run(args).await,
         Command::Check(args) => commands::check::run(args).await,
         Command::Graph(args) => commands::graph::run(args).await,

@@ -52,6 +52,7 @@ The parsed schema matches what SeedKit reads from a database built from the same
 | Command | With `--schema-file` |
 | --- | --- |
 | [`generate`](/reference/cli/generate.md) | SQL, COPY, JSON, and CSV output |
+| [`plan`](/reference/cli/plan.md) | yes |
 | [`preview`](/reference/cli/preview.md) | yes |
 | [`introspect`](/reference/cli/introspect.md) | yes |
 | [`graph`](/reference/cli/graph.md) | yes |

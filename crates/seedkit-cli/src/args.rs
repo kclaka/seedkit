@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
     name = "seedkit",
     about = "Generate realistic, constraint-safe seed data for any database",
     version,
-    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
+    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit plan --rows 100 --format json\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -23,6 +23,9 @@ pub enum Command {
 
     /// Introspect a database schema and display analysis
     Introspect(IntrospectArgs),
+
+    /// Show insertion order, counts and constraint risks without generating rows
+    Plan(PlanArgs),
 
     /// Preview sample generated data without inserting
     Preview(PreviewArgs),
@@ -181,6 +184,16 @@ pub struct IntrospectArgs {
 }
 
 #[derive(Parser, Debug)]
+pub struct PlanArgs {
+    #[command(flatten)]
+    pub options: GenerationOptions,
+
+    /// Output format for the plan
+    #[arg(long, default_value = "text")]
+    pub format: ReportFormat,
+}
+
+#[derive(Parser, Debug)]
 pub struct PreviewArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
@@ -205,7 +218,7 @@ pub struct CheckArgs {
 
     /// Output format for drift report
     #[arg(long, default_value = "text")]
-    pub format: CheckFormat,
+    pub format: ReportFormat,
 }
 
 #[derive(Parser, Debug)]
@@ -270,8 +283,8 @@ pub enum IntrospectFormat {
     Json,
 }
 
-#[derive(Debug, Clone, ValueEnum)]
-pub enum CheckFormat {
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum ReportFormat {
     Text,
     Json,
 }

@@ -26,6 +26,7 @@ use crate::args::{GenerateArgs, GenerationOptions, OutputFormat};
 
 pub(super) struct Prepared {
     pub plan: GenerationPlan,
+    pub skipped_ai: bool,
     pub schema: DatabaseSchema,
     db_url: String,
     original_schema: Option<DatabaseSchema>,
@@ -65,6 +66,15 @@ impl Prepared {
 }
 
 pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
+    prepare_inner(args, true).await
+}
+
+/// Planning reads the same inputs but never invokes a provider or writes an AI cache.
+pub(super) async fn prepare_report(args: &GenerationOptions) -> Result<Prepared> {
+    prepare_inner(args, false).await
+}
+
+async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepared> {
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
 
@@ -197,9 +207,10 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     let rule_classifications = classify_schema(introspected);
 
     // Optionally enhance with LLM classification (--ai flag)
-    let use_ai = args.ai
+    let requested_ai = args.ai
         || (restored_lock.is_none()
             && config.as_ref().and_then(|c| c.generate.ai).unwrap_or(false));
+    let use_ai = requested_ai && allow_ai;
     let (classifications, ai_cache) = if use_ai {
         enhance_with_llm(&rule_classifications, introspected, args.model.as_deref()).await?
     } else if let Some(ref lf) = restored_lock {
@@ -404,6 +415,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
     };
     Ok(Prepared {
         plan,
+        skipped_ai: requested_ai && !allow_ai,
         schema,
         db_url,
         original_schema,

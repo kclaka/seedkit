@@ -63,7 +63,7 @@ The lock records the UTC reference time in `base_time`. Replay restores it autom
 
 ## Replaying
 
-`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `preview`, and `reset`. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
+`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `plan`, `preview`, and `reset`. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
 
 If the schema has changed since the lock was written, replay stops:
 

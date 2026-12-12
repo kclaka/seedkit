@@ -47,6 +47,9 @@ Prebuilt binaries for Linux, macOS, and Windows are on the [releases page](https
 # See how SeedKit reads your schema
 seedkit introspect --db postgres://localhost/myapp
 
+# Inspect the insertion order and row counts without generating data
+seedkit plan --db postgres://localhost/myapp --rows 1000
+
 # Preview a few generated rows per table
 seedkit preview --db postgres://localhost/myapp
 
