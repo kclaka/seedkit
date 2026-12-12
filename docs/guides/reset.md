@@ -47,6 +47,10 @@ Error: seedkit reset would delete rows that tables outside the reset reference:
 Include those tables in the reset, or exclude the tables they reference.
 ```
 
+On PostgreSQL, a parent reset also clears its partitions and inherited tables. SeedKit stops if any descendant is outside the reset. On MySQL, it checks incoming InnoDB references from other databases, including tables the usual schema listing omits. If the server cannot provide the catalog information, the reset stops.
+
+When using `[[existing_parents]]`, keep the source table outside the reset. Resetting it could assign a previously sampled key to a different row.
+
 ## What happens to keys
 
 | Database | How rows are removed | Auto-increment counters |

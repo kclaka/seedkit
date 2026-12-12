@@ -79,6 +79,36 @@ async fn reset_replaces_the_generated_tables_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn reset_cannot_replace_an_existing_parent_pool() {
+    let (temp, db) = shop().await;
+    std::fs::write(
+        temp.path().join("seedkit.toml"),
+        "[[existing_parents]]\ntable='orders'\ncolumns=['user_id']\n",
+    )
+    .unwrap();
+    let out = reset(temp.path(), &["--rows", "2", "--yes"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("existing_parents"));
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM users WHERE id IN (41,42)").await,
+        2
+    );
+    let out = reset(
+        temp.path(),
+        &["--include", "orders", "--rows", "2", "--yes"],
+    );
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(
+        count(&db, "SELECT COUNT(*) FROM orders WHERE user_id IN (41,42)").await,
+        2
+    );
+}
+
+#[tokio::test]
 async fn reset_needs_confirmation_when_not_interactive() {
     let (temp, pool) = shop().await;
     let out = reset(temp.path(), &["--rows", "4"]);
@@ -166,4 +196,121 @@ async fn reset_refuses_when_an_outside_table_references_the_rows() {
         count(&pool, "SELECT COUNT(*) FROM users WHERE email LIKE 'old@%'").await,
         2
     );
+}
+
+fn server_reset(url: &str, args: &[&str]) -> Output {
+    let dir = tempfile::tempdir().unwrap();
+    Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir.path())
+        .args(["reset", "--db", url, "--yes", "--rows", "1", "--seed", "42"])
+        .args(args)
+        .output()
+        .unwrap()
+}
+
+#[tokio::test]
+async fn postgres_refuses_to_truncate_excluded_partitions() {
+    let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ns = format!(
+        "sk_{}",
+        dir.path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    sqlx::raw_sql(&format!(
+        r#"CREATE SCHEMA "{ns}";
+        CREATE TABLE "{ns}".events(id INT NOT NULL) PARTITION BY RANGE(id);
+        CREATE TABLE "{ns}".events_default PARTITION OF "{ns}".events DEFAULT;
+        INSERT INTO "{ns}".events VALUES (654321);"#
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let out = server_reset(
+        &url,
+        &[
+            "--schema",
+            &ns,
+            "--include",
+            "events",
+            "--exclude",
+            "events_default",
+        ],
+    );
+    let remaining: i64 = sqlx::query_scalar(&format!(
+        r#"SELECT COUNT(*) FROM "{ns}".events_default WHERE id=654321"#
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query(&format!(r#"DROP SCHEMA "{ns}" CASCADE"#))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("events_default"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(remaining, 1);
+}
+
+#[tokio::test]
+async fn mysql_refuses_cross_database_cascades() {
+    // Optional second connection with permission to create a sibling database.
+    let (Ok(url), Ok(admin)) = (
+        std::env::var("TEST_MYSQL_URL"),
+        std::env::var("TEST_MYSQL_ADMIN_URL"),
+    ) else {
+        return;
+    };
+    let pool = sqlx::MySqlPool::connect(&admin).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!(
+        "sk_{}",
+        dir.path()
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .trim_start_matches('.')
+    );
+    let app: String = sqlx::query_scalar("SELECT CAST(DATABASE() AS CHAR)")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let app = app.replace('`', "``");
+    for sql in [
+        format!("CREATE DATABASE `{name}`"),
+        format!("CREATE TABLE `{name}`(id INT AUTO_INCREMENT PRIMARY KEY)"),
+        format!("INSERT INTO `{name}` VALUES (41)"),
+        format!("CREATE TABLE `{name}`.audit(user_id INT, FOREIGN KEY(user_id) REFERENCES `{app}`.`{name}`(id) ON DELETE CASCADE)"),
+        format!("INSERT INTO `{name}`.audit VALUES (41)"),
+    ] { sqlx::query(&sql).execute(&pool).await.unwrap(); }
+    let out = server_reset(&url, &["--include", &name]);
+    let remaining: i64 = sqlx::query_scalar(&format!("SELECT COUNT(*) FROM `{name}`.audit"))
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query(&format!("DROP DATABASE `{name}`"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(&format!("DROP TABLE `{name}`"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(!out.status.success());
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains("audit"),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert_eq!(remaining, 1);
 }
