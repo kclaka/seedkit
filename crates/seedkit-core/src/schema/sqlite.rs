@@ -214,9 +214,15 @@ impl SqliteIntrospector {
                                 }
                             }
                         }
+                        let predicate = if idx_row.get::<i32, _>("partial") == 1 {
+                            Some(self.index_predicate(&idx_name).await?)
+                        } else {
+                            None
+                        };
                         table.unique_constraints.push(UniqueConstraint {
                             name: Some(idx_name),
                             columns,
+                            predicate,
                         });
                     }
                 }
@@ -224,6 +230,32 @@ impl SqliteIntrospector {
         }
 
         Ok(())
+    }
+}
+
+impl SqliteIntrospector {
+    /// The WHERE clause of a partial index, from its CREATE INDEX statement.
+    /// If the statement can't be parsed, the whole statement is returned, and
+    /// generation enforces the index on every row.
+    async fn index_predicate(&self, index: &str) -> Result<String> {
+        let sql: String =
+            sqlx::query_scalar("SELECT sql FROM sqlite_master WHERE type = 'index' AND name = ?")
+                .bind(index)
+                .fetch_one(&self.pool)
+                .await
+                .map_err(|e| SeedKitError::Introspection {
+                    query: format!("fetch the definition of index {index}"),
+                    source: e,
+                })?;
+        let parsed =
+            sqlparser::parser::Parser::parse_sql(&sqlparser::dialect::SQLiteDialect {}, &sql);
+        Ok(match parsed.as_deref() {
+            Ok([sqlparser::ast::Statement::CreateIndex(index)]) => index
+                .predicate
+                .as_ref()
+                .map_or_else(|| sql.clone(), ToString::to_string),
+            _ => sql,
+        })
     }
 }
 

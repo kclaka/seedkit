@@ -436,6 +436,10 @@ impl fmt::Display for ForeignKeyAction {
 pub struct UniqueConstraint {
     pub name: Option<String>,
     pub columns: Vec<String>,
+    /// The WHERE clause of a partial unique index: the columns are unique
+    /// only among rows that match it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub predicate: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

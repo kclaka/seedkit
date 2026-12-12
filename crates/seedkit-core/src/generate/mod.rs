@@ -6,6 +6,7 @@ pub mod locale;
 pub mod numeric;
 pub mod pattern;
 pub mod plan;
+pub mod predicate;
 pub mod providers;
 pub mod random;
 pub mod scenario;

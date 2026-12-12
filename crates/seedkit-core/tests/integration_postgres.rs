@@ -965,15 +965,35 @@ async fn standalone_unique_indexes_constrain_generated_rows() {
     let mut unique: Vec<_> = schema.tables["staff"]
         .unique_constraints
         .iter()
-        .map(|u| (u.name.clone().unwrap(), u.columns.join(",")))
+        .map(|u| {
+            (
+                u.name.clone().unwrap(),
+                u.columns.join(","),
+                u.predicate.clone(),
+            )
+        })
         .collect();
     unique.sort();
+    // Expression indexes are skipped; a partial index keeps its WHERE clause.
     assert_eq!(
         unique,
         [
-            ("Staff_department_key".to_owned(), "department".to_owned()),
-            ("staff_badge_key".to_owned(), "badge".to_owned()),
-            ("staff_region_badge".to_owned(), "region,badge".to_owned()),
+            (
+                "Staff_department_key".to_owned(),
+                "department".to_owned(),
+                None
+            ),
+            ("staff_badge_key".to_owned(), "badge".to_owned(), None),
+            (
+                "staff_live_region".to_owned(),
+                "region".to_owned(),
+                Some("(ended_at IS NULL)".to_owned())
+            ),
+            (
+                "staff_region_badge".to_owned(),
+                "region,badge".to_owned(),
+                None
+            ),
         ]
     );
 
@@ -1279,4 +1299,40 @@ async fn schema_files_match_live_postgres_introspection() {
         .unwrap();
         assert_eq!(schema_shape(&parsed), schema_shape(&live), "{name}");
     }
+}
+
+#[tokio::test]
+async fn partial_unique_indexes_constrain_only_matching_rows() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE tasks (
+            id SERIAL PRIMARY KEY,
+            status TEXT NOT NULL CHECK (status IN ('open', 'closed'))
+        );
+        CREATE UNIQUE INDEX one_open_task ON tasks (status) WHERE status = 'open';",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 3, 30).await;
+    let unique = &schema.tables["tasks"].unique_constraints;
+    assert!(
+        unique
+            .iter()
+            .any(|u| u.columns == ["status"] && u.predicate.is_some()),
+        "partial index read with its predicate: {unique:?}"
+    );
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .expect("PostgreSQL accepts the generated rows");
+    let open: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks WHERE status = 'open'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let total: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM tasks")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(open <= 1, "{open} open tasks");
+    assert_eq!(total, 30);
 }

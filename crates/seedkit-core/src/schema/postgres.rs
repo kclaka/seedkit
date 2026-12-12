@@ -250,14 +250,16 @@ impl PostgresIntrospector {
     ) -> Result<()> {
         // UNIQUE constraints are backed by an index of the same name, and ORMs
         // such as Prisma declare uniqueness with CREATE UNIQUE INDEX alone, so
-        // read pg_index. Expression and partial indexes are skipped: generation
-        // cannot evaluate expressions, and enforcing a partial index on every
-        // row would over-constrain the data. INCLUDE columns are not keys.
+        // read pg_index. Expression indexes are skipped because generation
+        // cannot evaluate them. Partial indexes keep their WHERE clause, so
+        // uniqueness applies only to rows that match it. INCLUDE columns are
+        // not keys.
         let query = r#"
             SELECT
                 tbl.relname::text AS table_name,
                 idx.relname::text AS constraint_name,
-                att.attname::text AS column_name
+                att.attname::text AS column_name,
+                pg_get_expr(i.indpred, i.indrelid) AS predicate
             FROM pg_index i
             JOIN pg_class tbl ON tbl.oid = i.indrelid
             JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
@@ -268,7 +270,6 @@ impl PostgresIntrospector {
                 AND i.indisunique
                 AND NOT i.indisprimary
                 AND i.indexprs IS NULL
-                AND i.indpred IS NULL
                 AND keys.pos <= i.indnkeyatts
             ORDER BY tbl.relname, idx.relname, keys.pos
         "#;
@@ -282,23 +283,25 @@ impl PostgresIntrospector {
                 source: e,
             })?;
 
-        let mut uc_map: IndexMap<(String, String), Vec<String>> = IndexMap::new();
+        let mut uc_map: IndexMap<(String, String), (Vec<String>, Option<String>)> = IndexMap::new();
         for row in rows {
             let table_name: String = row.get("table_name");
             let constraint_name: String = row.get("constraint_name");
             let column_name: String = row.get("column_name");
+            let predicate: Option<String> = row.get("predicate");
 
-            uc_map
+            let entry = uc_map
                 .entry((table_name, constraint_name))
-                .or_default()
-                .push(column_name);
+                .or_insert_with(|| (Vec::new(), predicate));
+            entry.0.push(column_name);
         }
 
-        for ((table_name, constraint_name), columns) in uc_map {
+        for ((table_name, constraint_name), (columns, predicate)) in uc_map {
             if let Some(table) = tables.get_mut(&table_name) {
                 table.unique_constraints.push(UniqueConstraint {
                     name: Some(constraint_name),
                     columns,
+                    predicate,
                 });
             }
         }

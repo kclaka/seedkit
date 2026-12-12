@@ -118,7 +118,8 @@ fn config_error(message: String) -> SeedKitError {
 /// Changes that name a table, applied once every table is known.
 enum Deferred {
     Constraint(String, Box<TableConstraint>),
-    UniqueIndex(String, Vec<String>, Option<String>),
+    /// Table, columns, index name, and the WHERE clause of a partial index.
+    UniqueIndex(String, Vec<String>, Option<String>, Option<String>),
     NextvalDefault(String, String),
 }
 
@@ -187,6 +188,7 @@ impl Builder {
                 }
                 match &option.option {
                     ColumnOption::Unique(_) => table.unique_constraints.push(UniqueConstraint {
+                        predicate: None,
                         name: option.name.as_ref().map(|n| n.value.clone()),
                         columns: vec![self.ident(&def.name)],
                     }),
@@ -372,6 +374,7 @@ impl Builder {
                 });
             }
             TableConstraint::Unique(unique) => table.unique_constraints.push(UniqueConstraint {
+                predicate: None,
                 name: unique.name.map(|n| n.value),
                 columns: self.index_columns(&unique.columns),
             }),
@@ -423,7 +426,7 @@ impl Builder {
     }
 
     fn create_index(&mut self, index: CreateIndex) {
-        if !index.unique || index.predicate.is_some() {
+        if !index.unique {
             return;
         }
         let columns: Option<Vec<String>> = index
@@ -440,6 +443,7 @@ impl Builder {
                 self.object_name(&index.table_name),
                 columns,
                 index.name.as_ref().map(|n| self.object_name(n)),
+                index.predicate.as_ref().map(ToString::to_string),
             ));
         }
     }
@@ -453,11 +457,13 @@ impl Builder {
                         self.schema.tables.insert(table_name, table);
                     }
                 }
-                Deferred::UniqueIndex(table_name, columns, name) => {
+                Deferred::UniqueIndex(table_name, columns, name, predicate) => {
                     if let Some(table) = self.schema.tables.get_mut(&table_name) {
-                        table
-                            .unique_constraints
-                            .push(UniqueConstraint { name, columns });
+                        table.unique_constraints.push(UniqueConstraint {
+                            name,
+                            columns,
+                            predicate,
+                        });
                     }
                 }
                 Deferred::NextvalDefault(table_name, column_name) => {
@@ -521,6 +527,7 @@ impl Builder {
                     // Any other key is backed by a unique index, which
                     // introspection reports as a unique constraint.
                     table.unique_constraints.push(UniqueConstraint {
+                        predicate: None,
                         name: None,
                         columns: pk.columns,
                     });
@@ -769,12 +776,17 @@ mod tests {
         let unique: Vec<_> = players
             .unique_constraints
             .iter()
-            .map(|u| u.columns.join(","))
+            .map(|u| (u.columns.join(","), u.predicate.as_deref()))
             .collect();
         assert_eq!(
             unique,
-            ["team_id,email", "email"],
-            "expression and partial indexes skipped"
+            [
+                ("team_id,email".to_string(), None),
+                ("email".to_string(), None),
+                // A partial index keeps its WHERE clause.
+                ("team_id".to_string(), Some("captain_of IS NULL")),
+            ],
+            "expression indexes skipped"
         );
     }
 

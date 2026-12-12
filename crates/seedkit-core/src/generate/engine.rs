@@ -3,13 +3,14 @@ use indexmap::IndexMap;
 use rand::rngs::StdRng;
 use rand::Rng;
 use std::borrow::Cow;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use crate::config::FixtureValue;
 use crate::error::{Result, SeedKitError};
 use crate::generate::foreign_key::ForeignKeyPool;
 use crate::generate::locale::Locale;
 use crate::generate::plan::*;
+use crate::generate::predicate::RowFilter;
 use crate::generate::providers::generate_localized;
 use crate::generate::unique::UniqueTracker;
 use crate::generate::value::Value;
@@ -62,7 +63,28 @@ pub fn execute_plan(
     for table_plan in &plan.table_plans {
         if let Some(table) = schema.tables.get(&table_plan.table_name) {
             for uc in &table.unique_constraints {
-                unique_tracker.register_constraint(&table_plan.table_name, &uc.columns);
+                let Some(predicate) = &uc.predicate else {
+                    unique_tracker.register_constraint(&table_plan.table_name, &uc.columns);
+                    continue;
+                };
+                match RowFilter::parse(predicate) {
+                    Some(filter) => unique_tracker.register_partial(
+                        &table_plan.table_name,
+                        &uc.columns,
+                        predicate,
+                        filter,
+                    ),
+                    None => {
+                        // Uniqueness on every row satisfies the partial index too.
+                        warn!(
+                            "Partial unique index {} on {}({}) has a WHERE clause SeedKit can't evaluate ({predicate}); enforcing it on every row",
+                            uc.name.as_deref().unwrap_or("(unnamed)"),
+                            table_plan.table_name,
+                            uc.columns.join(", ")
+                        );
+                        unique_tracker.register_constraint(&table_plan.table_name, &uc.columns);
+                    }
+                }
             }
             // Also register PK as unique
             if let Some(pk) = &table.primary_key {
@@ -232,6 +254,7 @@ fn generate_row(
         for columns in table
             .unique_constraints
             .iter()
+            .filter(|u| !unique_tracker.is_partial(&table_plan.table_name, u))
             .map(|u| &u.columns)
             .chain(table.primary_key.iter().map(|pk| &pk.columns))
         {
@@ -272,14 +295,20 @@ fn generate_row(
             }
         }
 
+        // Partial unique indexes apply only to the rows they match.
+        collision = collision || unique_tracker.partial_collision(&table_plan.table_name, &row);
+
         if !collision {
+            unique_tracker.insert_partial(&table_plan.table_name, &row);
             if let Some(table) = schema.tables.get(&table_plan.table_name) {
-                for columns in table
+                let keys: Vec<&Vec<String>> = table
                     .unique_constraints
                     .iter()
+                    .filter(|u| !unique_tracker.is_partial(&table.name, u))
                     .map(|u| &u.columns)
                     .chain(table.primary_key.iter().map(|p| &p.columns))
-                {
+                    .collect();
+                for columns in keys {
                     let values: Option<Vec<_>> = columns
                         .iter()
                         .map(|c| row.get(c).filter(|v| !v.is_null()))
@@ -597,6 +626,7 @@ fn generate_row_candidate(
             let needs_unique = table
                 .unique_constraints
                 .iter()
+                .filter(|uc| !unique_tracker.is_partial(&table_plan.table_name, uc))
                 .any(|uc| uc.columns.len() == 1 && uc.columns[0] == col_plan.column_name)
                 || table.primary_key.as_ref().is_some_and(|pk| {
                     pk.columns.len() == 1 && pk.columns[0] == col_plan.column_name

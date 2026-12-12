@@ -32,6 +32,7 @@ fn bounded_users() -> DatabaseSchema {
         name: None,
     });
     users.unique_constraints.push(UniqueConstraint {
+        predicate: None,
         name: Some("users_username_key".into()),
         columns: vec!["username".into()],
     });

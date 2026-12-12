@@ -120,6 +120,15 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
     normalized
 }
 
+/// How a unique constraint appears in a drift report.
+fn unique_label(unique: &crate::schema::types::UniqueConstraint) -> String {
+    let columns = format!("({})", unique.columns.join(","));
+    match &unique.predicate {
+        Some(predicate) => format!("{columns} WHERE {predicate}"),
+        None => columns,
+    }
+}
+
 /// Compare the lock file's stored schema snapshot against the current live schema.
 ///
 /// Uses a fast-path hash comparison first: if the hashes match, returns
@@ -376,12 +385,12 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
         let old_uqs: std::collections::BTreeSet<String> = old_table
             .unique_constraints
             .iter()
-            .map(|uq| format!("({})", uq.columns.join(",")))
+            .map(unique_label)
             .collect();
         let cur_uqs: std::collections::BTreeSet<String> = current_table
             .unique_constraints
             .iter()
-            .map(|uq| format!("({})", uq.columns.join(",")))
+            .map(unique_label)
             .collect();
         for added in cur_uqs.difference(&old_uqs) {
             changed_columns.push(ColumnChange {
@@ -727,10 +736,12 @@ mod tests {
         )]);
         schema_a.tables.get_mut("users").unwrap().unique_constraints = vec![
             UniqueConstraint {
+                predicate: None,
                 name: Some("uq_email".to_string()),
                 columns: vec!["email".to_string()],
             },
             UniqueConstraint {
+                predicate: None,
                 name: Some("uq_username".to_string()),
                 columns: vec!["username".to_string()],
             },
@@ -849,6 +860,7 @@ mod tests {
             .unwrap()
             .unique_constraints
             .push(UniqueConstraint {
+                predicate: None,
                 name: Some("uq_email".to_string()),
                 columns: vec!["email".to_string()],
             });
@@ -936,6 +948,7 @@ mod tests {
             .unwrap()
             .unique_constraints
             .push(UniqueConstraint {
+                predicate: None,
                 name: Some("uq_user".to_string()),
                 columns: vec!["user_id".to_string()],
             });
@@ -1046,6 +1059,7 @@ mod tests {
         old.tables["users"]
             .unique_constraints
             .push(UniqueConstraint {
+                predicate: None,
                 name: Some("users_email_key".into()),
                 columns: vec!["email".into()],
             });
