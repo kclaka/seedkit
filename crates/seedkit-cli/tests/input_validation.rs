@@ -103,6 +103,23 @@ async fn replay_rejects_settings_it_would_ignore() {
 }
 
 #[tokio::test]
+async fn replay_cannot_add_sampling_or_request_new_ai_classifications() {
+    let temp = fixture().await;
+    let dir = temp.path();
+    assert!(seedkit(dir, &["generate", "--rows", "2"]).status.success());
+    let before = fs::read(dir.join("seedkit.lock")).unwrap();
+    fs::write(dir.join("sample.json"), "[]").unwrap();
+    for flags in [&["--subset", "sample.json"][..], &["--ai"]] {
+        let mut args = vec!["generate", "--from-lock"];
+        args.extend_from_slice(flags);
+        let out = seedkit(dir, &args);
+        assert!(!out.status.success() && out.stdout.is_empty());
+        assert!(stderr(&out).contains(flags[0]));
+        assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), before);
+    }
+}
+
+#[tokio::test]
 async fn copy_flag_without_postgres_warns() {
     let temp = fixture().await;
     let out = seedkit(temp.path(), &["generate", "--rows", "1", "--copy"]);

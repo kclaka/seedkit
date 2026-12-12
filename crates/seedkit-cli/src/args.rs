@@ -124,7 +124,7 @@ pub struct GenerationOptions {
     pub schema_file: SchemaFile,
 
     /// Use LLM for enhanced semantic classification
-    #[arg(long)]
+    #[arg(long, conflicts_with = "from_lock")]
     pub ai: bool,
 
     /// LLM model to use with --ai

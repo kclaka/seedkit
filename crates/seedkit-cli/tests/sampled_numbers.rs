@@ -80,3 +80,47 @@ async fn sampled_numeric_profiles_keep_integer_types_and_spread() {
     let weights: BTreeSet<String> = rows.iter().map(|row| row["weight"].to_string()).collect();
     assert!(weights.len() > 3, "{weights:?}");
 }
+
+#[tokio::test]
+async fn ratios_chain_through_the_actual_parent_count() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let pool = SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.join("source.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE orgs(id INTEGER PRIMARY KEY);
+         CREATE TABLE teams(id INTEGER PRIMARY KEY, org_id INTEGER NOT NULL REFERENCES orgs(id));
+         CREATE TABLE members(id INTEGER PRIMARY KEY, team_id INTEGER NOT NULL REFERENCES teams(id));
+         INSERT INTO orgs VALUES (1);
+         INSERT INTO teams(org_id) VALUES (1),(1);
+         INSERT INTO members(team_id) VALUES (1),(1),(1),(2),(2),(2);",
+    ).execute(&pool).await.unwrap();
+    pool.close().await;
+    run(dir, &["sample", "--min-rows", "1", "-o", "profile.json"]);
+    for (overrides, teams) in [("orgs=10", 20), ("teams=4", 4)] {
+        let out = run(
+            dir,
+            &[
+                "generate",
+                "--rows",
+                "10",
+                "--seed",
+                "42",
+                "--table-rows",
+                overrides,
+                "--subset",
+                "profile.json",
+                "--format",
+                "json",
+            ],
+        );
+        let data: Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(data["teams"].as_array().unwrap().len(), teams);
+        assert_eq!(data["members"].as_array().unwrap().len(), teams * 3);
+    }
+}

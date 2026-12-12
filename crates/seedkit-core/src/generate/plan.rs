@@ -188,6 +188,9 @@ impl GenerationPlan {
             .collect();
 
         let mut table_plans = Vec::new();
+        // Parents earlier in the insertion order may themselves have been
+        // scaled by a sampled ratio. Keep those resolved counts for children.
+        let mut resolved_counts = HashMap::new();
 
         for table_name in insertion_order {
             let table = match schema.tables.get(table_name) {
@@ -204,8 +207,9 @@ impl GenerationPlan {
                     ratio_lookup
                         .get(&(table_name.as_str(), fk.referenced_table.as_str()))
                         .map(|ratio| {
-                            let parent_count = table_row_overrides
-                                .get(&fk.referenced_table)
+                            let parent_count = resolved_counts
+                                .get(fk.referenced_table.as_str())
+                                .or_else(|| table_row_overrides.get(&fk.referenced_table))
                                 .copied()
                                 .unwrap_or(default_row_count);
                             (parent_count as f64 * ratio).round() as usize
@@ -213,6 +217,8 @@ impl GenerationPlan {
                 });
                 ratio_adjusted.unwrap_or(default_row_count)
             };
+
+            resolved_counts.insert(table_name.as_str(), row_count);
 
             // Detect correlation groups for this table
             let mut correlation_groups = Vec::new();
