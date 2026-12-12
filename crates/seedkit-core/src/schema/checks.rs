@@ -239,7 +239,10 @@ pub(super) fn mysql_check(clause: &str) -> Option<ParsedCheck> {
     })
 }
 
-pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
+/// Every CHECK constraint in a SQLite `CREATE TABLE`. Ones generation can't
+/// interpret are kept with `parsed: None`, so a change to them still counts
+/// as schema drift.
+pub(super) fn sqlite_checks(ddl: &str) -> Vec<CheckConstraint> {
     let Ok(statements) = Parser::parse_sql(&SQLiteDialect {}, ddl) else {
         return Vec::new();
     };
@@ -266,12 +269,10 @@ pub(super) fn sqlite_lists(ddl: &str) -> Vec<CheckConstraint> {
     });
     column_checks
         .chain(table_checks)
-        .filter_map(|(name, expr)| {
-            Some(CheckConstraint {
-                name: name.map(|n| n.value.clone()),
-                expression: expr.to_string(),
-                parsed: Some(parse_check_expr(expr)?),
-            })
+        .map(|(name, expr)| CheckConstraint {
+            name: name.map(|n| n.value.clone()),
+            expression: expr.to_string(),
+            parsed: parse_check_expr(expr),
         })
         .collect()
 }
@@ -327,6 +328,32 @@ mod tests {
         assert!(
             matches!(parse_check(&pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
         );
+    }
+
+    #[test]
+    fn sqlite_keeps_every_check_constraint() {
+        let checks = sqlite_checks(
+            "CREATE TABLE t (
+                age INT CHECK (age BETWEEN 3 AND 6),
+                code TEXT CHECK (lower(code) = code),
+                status TEXT,
+                CONSTRAINT known_status CHECK (status IN ('a', 'b'))
+            )",
+        );
+        let summary: Vec<(String, bool)> = checks
+            .iter()
+            .map(|c| (c.expression.clone(), c.parsed.is_some()))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("age BETWEEN 3 AND 6".to_string(), true),
+                // Kept for drift detection even though generation can't use it.
+                ("lower(code) = code".to_string(), false),
+                ("status IN ('a', 'b')".to_string(), true),
+            ]
+        );
+        assert_eq!(checks[2].name.as_deref(), Some("known_status"));
     }
 
     #[test]
