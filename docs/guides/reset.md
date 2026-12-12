@@ -8,6 +8,15 @@ myst:
 
 During development a database drifts away from its seed data as you click around and run migrations. `seedkit reset` puts it back: it deletes the rows in the tables SeedKit generates and inserts fresh ones, all in one transaction.
 
+(mysql-reset-permissions)=
+:::{admonition} MySQL permissions
+:class: warning
+
+`seedkit reset` reads `INFORMATION_SCHEMA.INNODB_FOREIGN` to check for foreign keys from other databases. If your MySQL server requires `PROCESS` to read this table, the account running `reset` needs that privilege **even when no other database references the selected tables**.
+
+If SeedKit can't read the table, it stops before deleting any rows. `--yes` skips only the confirmation prompt. `seedkit generate` doesn't perform this check.
+:::
+
 ```sh
 seedkit reset --rows 50
 ```
@@ -47,7 +56,9 @@ Error: seedkit reset would delete rows that tables outside the reset reference:
 Include those tables in the reset, or exclude the tables they reference.
 ```
 
-On PostgreSQL, a parent reset also clears its partitions and inherited tables. SeedKit stops if any descendant is outside the reset. On MySQL, it checks incoming InnoDB references from other databases, including tables the usual schema listing omits. Some MySQL versions require the `PROCESS` privilege to read `INNODB_FOREIGN`. If the account cannot read that catalog, the reset stops before deleting anything.
+On PostgreSQL, a parent reset also clears its partitions and inherited tables. SeedKit stops if any descendant is outside the reset.
+
+On MySQL, SeedKit checks for references from other databases because the usual schema listing can hide tables the account can't access.
 
 When using `[[existing_parents]]`, keep the source table outside the reset. Resetting it could assign a previously sampled key to a different row.
 
