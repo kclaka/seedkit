@@ -635,3 +635,43 @@ async fn schema_files_match_live_mysql_introspection() {
         assert_eq!(shape(&parsed), shape(&live), "{name}");
     }
 }
+
+#[tokio::test]
+async fn introspection_keeps_every_check_constraint() {
+    let Some(url) = get_mysql_url() else {
+        eprintln!("Skipping: TEST_MYSQL_URL not set");
+        return;
+    };
+    let db_name = extract_db_name(&url);
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE students (
+            id INT PRIMARY KEY,
+            age INT NOT NULL CHECK (age BETWEEN 3 AND 6),
+            code VARCHAR(10) NOT NULL CHECK (lower(code) = code)
+        )",
+    )
+    .await;
+    let schema = MySqlIntrospector::new(pool, db_name)
+        .introspect()
+        .await
+        .unwrap();
+    let checks = &schema.tables["students"].check_constraints;
+    assert_eq!(checks.len(), 2, "{checks:?}");
+    assert!(
+        checks.iter().any(|c| matches!(
+            c.parsed,
+            Some(seedkit_core::schema::types::ParsedCheck::Between { ref column, low, high })
+                if column == "age" && low == 3.0 && high == 6.0
+        )),
+        "{checks:?}"
+    );
+    // Kept for drift detection even though generation can't use it.
+    assert!(
+        checks
+            .iter()
+            .any(|c| c.parsed.is_none() && c.expression.contains("lower")),
+        "{checks:?}"
+    );
+}

@@ -112,7 +112,7 @@ impl MySqlIntrospector {
         Ok(())
     }
 
-    async fn introspect_check_lists(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
+    async fn introspect_checks(&self, tables: &mut IndexMap<String, Table>) -> Result<()> {
         let sql = "SELECT CAST(tc.table_name AS CHAR) AS tbl, CAST(tc.constraint_name AS CHAR) AS name, CAST(cc.check_clause AS CHAR) AS clause
             FROM information_schema.table_constraints tc
             JOIN information_schema.check_constraints cc USING (constraint_schema, constraint_name)
@@ -132,21 +132,20 @@ impl MySqlIntrospector {
             }
             Err(source) => {
                 return Err(SeedKitError::Introspection {
-                    query: "fetch CHECK lists".into(),
+                    query: "fetch CHECK constraints".into(),
                     source,
                 })
             }
         };
+        // Keep every CHECK, including ones generation can't interpret, so a
+        // change to any of them counts as schema drift.
         for row in rows {
             let clause: String = row.get("clause");
-            if let (Some(table), Some(parsed)) = (
-                tables.get_mut(&row.get::<String, _>("tbl")),
-                super::checks::mysql_check(&clause),
-            ) {
+            if let Some(table) = tables.get_mut(&row.get::<String, _>("tbl")) {
                 table.check_constraints.push(CheckConstraint {
                     name: row.get("name"),
+                    parsed: super::checks::mysql_check(&clause),
                     expression: clause,
-                    parsed: Some(parsed),
                 });
             }
         }
@@ -331,7 +330,7 @@ impl SchemaIntrospector for MySqlIntrospector {
         self.introspect_unique_constraints(&mut schema.tables)
             .await?;
 
-        self.introspect_check_lists(&mut schema.tables).await?;
+        self.introspect_checks(&mut schema.tables).await?;
         Ok(schema)
     }
 }

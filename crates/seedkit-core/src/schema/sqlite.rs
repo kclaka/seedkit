@@ -40,7 +40,7 @@ impl SqliteIntrospector {
             let name: String = row.get("name");
             let mut table = Table::new(name.clone());
             if let Some(ddl) = row.get::<Option<String>, _>("sql") {
-                table.check_constraints = super::checks::sqlite_lists(&ddl);
+                table.check_constraints = super::checks::sqlite_checks(&ddl);
             }
             tables.insert(name, table);
         }

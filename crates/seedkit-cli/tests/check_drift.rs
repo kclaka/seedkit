@@ -58,3 +58,40 @@ async fn check_fails_whenever_lock_replay_would_refuse() {
         "{report}"
     );
 }
+
+#[tokio::test]
+async fn check_reports_changed_check_constraints_even_ones_it_cannot_interpret() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let table = |age: &str, code: &str| {
+        format!(
+            "CREATE TABLE students (id INTEGER PRIMARY KEY, \
+             age INT NOT NULL CHECK ({age}), code TEXT NOT NULL CHECK ({code}));"
+        )
+    };
+    recreate(dir, &table("age BETWEEN 3 AND 6", "lower(code) = code")).await;
+    assert!(seedkit(dir, &["generate", "--rows", "2", "--seed", "1"])
+        .status
+        .success());
+    assert!(seedkit(dir, &["check"]).status.success());
+
+    for (age, code, expected) in [
+        (
+            "age BETWEEN 3 AND 5",
+            "lower(code) = code",
+            "CHECK (age BETWEEN 3 AND 5)",
+        ),
+        // SeedKit can't generate for this one, but it still counts as drift.
+        (
+            "age BETWEEN 3 AND 6",
+            "upper(code) = code",
+            "CHECK (upper(code) = code)",
+        ),
+    ] {
+        recreate(dir, &format!("DROP TABLE students; {}", table(age, code))).await;
+        let check = seedkit(dir, &["check"]);
+        let report = String::from_utf8_lossy(&check.stdout);
+        assert_eq!(check.status.code(), Some(1), "{report}");
+        assert!(report.contains(expected), "{report}");
+    }
+}
