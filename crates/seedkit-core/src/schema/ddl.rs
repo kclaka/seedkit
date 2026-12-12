@@ -136,12 +136,13 @@ impl Builder {
                 representation: Some(UserDefinedTypeRepresentation::Enum { labels }),
             } => {
                 let labels = labels.into_iter().map(|l| l.value).collect();
-                self.schema.enums.insert(last_part(&name), labels);
+                let name = self.object_name(&name);
+                self.schema.enums.insert(name, labels);
             }
             Statement::CreateTable(table) => self.create_table(table),
             Statement::CreateIndex(index) => self.create_index(index),
             Statement::AlterTable(alter) => {
-                let table = last_part(&alter.name);
+                let table = self.object_name(&alter.name);
                 for operation in alter.operations {
                     match operation {
                         AlterTableOperation::AddConstraint { constraint, .. } => self
@@ -150,9 +151,12 @@ impl Builder {
                         AlterTableOperation::AlterColumn {
                             column_name,
                             op: AlterColumnOperation::SetDefault { value },
-                        } if value.to_string().to_ascii_lowercase().contains("nextval(") => self
-                            .deferred
-                            .push(Deferred::NextvalDefault(table.clone(), column_name.value)),
+                        } if value.to_string().to_ascii_lowercase().contains("nextval(") => {
+                            self.deferred.push(Deferred::NextvalDefault(
+                                table.clone(),
+                                self.ident(&column_name),
+                            ))
+                        }
                         _ => {}
                     }
                 }
@@ -162,7 +166,7 @@ impl Builder {
     }
 
     fn create_table(&mut self, create: CreateTable) {
-        let name = last_part(&create.name);
+        let name = self.object_name(&create.name);
         if self.schema.database_type == DatabaseType::SQLite
             && super::sqlite::is_internal_table(&name)
         {
@@ -177,14 +181,14 @@ impl Builder {
             for option in &def.options {
                 if matches!(option.option, ColumnOption::PrimaryKey(_)) {
                     table.primary_key = Some(PrimaryKey {
-                        columns: vec![def.name.value.clone()],
+                        columns: vec![self.ident(&def.name)],
                         name: None,
                     });
                 }
                 match &option.option {
                     ColumnOption::Unique(_) => table.unique_constraints.push(UniqueConstraint {
                         name: option.name.as_ref().map(|n| n.value.clone()),
-                        columns: vec![def.name.value.clone()],
+                        columns: vec![self.ident(&def.name)],
                     }),
                     ColumnOption::ForeignKey(fk) => table.foreign_keys.push(
                         self.foreign_key(
@@ -193,12 +197,9 @@ impl Builder {
                                 .as_ref()
                                 .or(fk.name.as_ref())
                                 .map(|n| n.value.clone()),
-                            vec![def.name.value.clone()],
+                            vec![self.ident(&def.name)],
                             &fk.foreign_table,
-                            fk.referred_columns
-                                .iter()
-                                .map(|c| c.value.clone())
-                                .collect(),
+                            fk.referred_columns.iter().map(|c| self.ident(c)).collect(),
                             fk.on_delete,
                             fk.on_update,
                             fk.characteristics.as_ref().and_then(|c| c.deferrable),
@@ -253,7 +254,7 @@ impl Builder {
                     SqlType::Set(labels) => Some(labels.clone()),
                     _ => None,
                 };
-                DataType::Enum(def.name.value.clone())
+                DataType::Enum(self.ident(&def.name))
             }
             (_, name) => match self.enum_type(name) {
                 Some((type_name, labels)) if !is_array => {
@@ -270,7 +271,7 @@ impl Builder {
             DatabaseType::MySQL => mysql_type_name(&base),
             DatabaseType::SQLite => declared.clone(),
         };
-        let mut column = Column::new(def.name.value.clone(), data_type.clone(), raw_type);
+        let mut column = Column::new(self.ident(&def.name), data_type.clone(), raw_type);
         column.enum_values = enum_values;
         column.ordinal_position = match db {
             DatabaseType::SQLite => index as u32,
@@ -357,7 +358,7 @@ impl Builder {
     fn table_constraint(&self, table: &mut Table, constraint: TableConstraint) {
         match constraint {
             TableConstraint::PrimaryKey(pk) => {
-                let columns = index_columns(&pk.columns);
+                let columns = self.index_columns(&pk.columns);
                 if self.schema.database_type != DatabaseType::SQLite {
                     for name in &columns {
                         if let Some(column) = table.columns.get_mut(name) {
@@ -372,22 +373,17 @@ impl Builder {
             }
             TableConstraint::Unique(unique) => table.unique_constraints.push(UniqueConstraint {
                 name: unique.name.map(|n| n.value),
-                columns: index_columns(&unique.columns),
+                columns: self.index_columns(&unique.columns),
             }),
-            TableConstraint::ForeignKey(fk) => table.foreign_keys.push(
-                self.foreign_key(
-                    fk.name.map(|n| n.value),
-                    fk.columns.iter().map(|c| c.value.clone()).collect(),
-                    &fk.foreign_table,
-                    fk.referred_columns
-                        .iter()
-                        .map(|c| c.value.clone())
-                        .collect(),
-                    fk.on_delete,
-                    fk.on_update,
-                    fk.characteristics.as_ref().and_then(|c| c.deferrable),
-                ),
-            ),
+            TableConstraint::ForeignKey(fk) => table.foreign_keys.push(self.foreign_key(
+                fk.name.map(|n| n.value),
+                fk.columns.iter().map(|c| self.ident(c)).collect(),
+                &fk.foreign_table,
+                fk.referred_columns.iter().map(|c| self.ident(c)).collect(),
+                fk.on_delete,
+                fk.on_update,
+                fk.characteristics.as_ref().and_then(|c| c.deferrable),
+            )),
             TableConstraint::Check(check) => table
                 .check_constraints
                 .push(check_constraint(check.name.map(|n| n.value), &check.expr)),
@@ -418,7 +414,7 @@ impl Builder {
             name,
             source_columns,
             referenced_schema,
-            referenced_table: last_part(target),
+            referenced_table: self.object_name(target),
             referenced_columns,
             on_delete: action(on_delete),
             on_update: action(on_update),
@@ -434,16 +430,16 @@ impl Builder {
             .columns
             .iter()
             .map(|c| match &c.column.expr {
-                Expr::Identifier(ident) => Some(ident.value.clone()),
+                Expr::Identifier(ident) => Some(self.ident(ident)),
                 _ => None,
             })
             .collect();
         // Expression indexes are skipped, as with live introspection.
         if let Some(columns) = columns {
             self.deferred.push(Deferred::UniqueIndex(
-                last_part(&index.table_name),
+                self.object_name(&index.table_name),
                 columns,
-                index.name.as_ref().map(last_part),
+                index.name.as_ref().map(|n| self.object_name(n)),
             ));
         }
     }
@@ -479,6 +475,7 @@ impl Builder {
         }
         self.restore_table_order();
         let schema = &mut self.schema;
+        super::resolve_names_ignoring_case(schema);
         // REFERENCES parent without a column list targets the parent's key.
         let primary_keys: IndexMap<String, Vec<String>> = schema
             .tables
@@ -538,31 +535,43 @@ impl Builder {
         Ok(self.schema)
     }
 
+    /// A name as the database stores it: PostgreSQL folds unquoted names to
+    /// lowercase, while quoted names, and other databases, keep their case.
+    fn ident(&self, ident: &sqlparser::ast::Ident) -> String {
+        if self.schema.database_type == DatabaseType::PostgreSQL && ident.quote_style.is_none() {
+            ident.value.to_lowercase()
+        } else {
+            ident.value.clone()
+        }
+    }
+
+    /// The last part of a possibly qualified name, such as `users` in
+    /// `public.users`.
+    fn object_name(&self, name: &ObjectName) -> String {
+        name.0
+            .last()
+            .map(|part| {
+                part.as_ident()
+                    .map(|ident| self.ident(ident))
+                    .unwrap_or_else(|| part.to_string())
+            })
+            .unwrap_or_default()
+    }
+
+    fn index_columns(&self, columns: &[sqlparser::ast::IndexColumn]) -> Vec<String> {
+        columns
+            .iter()
+            .map(|c| match &c.column.expr {
+                Expr::Identifier(ident) => self.ident(ident),
+                other => other.to_string(),
+            })
+            .collect()
+    }
+
     /// Live introspection lists tables alphabetically.
     fn restore_table_order(&mut self) {
         self.schema.tables.sort_keys();
     }
-}
-
-fn last_part(name: &ObjectName) -> String {
-    name.0
-        .last()
-        .map(|part| {
-            part.as_ident()
-                .map(|ident| ident.value.clone())
-                .unwrap_or_else(|| part.to_string())
-        })
-        .unwrap_or_default()
-}
-
-fn index_columns(columns: &[sqlparser::ast::IndexColumn]) -> Vec<String> {
-    columns
-        .iter()
-        .map(|c| match &c.column.expr {
-            Expr::Identifier(ident) => ident.value.clone(),
-            other => other.to_string(),
-        })
-        .collect()
 }
 
 fn enum_labels(members: &[EnumMember]) -> Vec<String> {

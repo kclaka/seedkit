@@ -466,3 +466,19 @@ pub enum ParsedCheck {
     /// column1 < column2 (e.g., start_date < end_date)
     ColumnLessThan { left: String, right: String },
 }
+
+impl ParsedCheck {
+    /// The column names the check refers to.
+    pub(crate) fn columns_mut(&mut self) -> Vec<&mut String> {
+        match self {
+            Self::GreaterThanOrEqual { column, .. }
+            | Self::GreaterThan { column, .. }
+            | Self::LessThanOrEqual { column, .. }
+            | Self::LessThan { column, .. }
+            | Self::Between { column, .. }
+            | Self::MinLength { column, .. }
+            | Self::InValues { column, .. } => vec![column],
+            Self::ColumnLessThan { left, right } => vec![left, right],
+        }
+    }
+}
