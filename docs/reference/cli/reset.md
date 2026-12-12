@@ -39,6 +39,7 @@ You cannot use `--schema-file`, `--output`, or `--copy` with `reset`.
 | Message | Cause |
 | --- | --- |
 | `Pass --yes to confirm.` | No terminal to ask, and `--yes` wasn't given. |
+| `Cannot count all rows ... with row security active` | PostgreSQL applies row-level security to the current account. A dry run needs visibility into all rows of each selected table. |
 | `cannot verify incoming references in INNODB_FOREIGN` | SeedKit couldn't read the MySQL foreign key catalog and stopped before deleting any rows. If MySQL requires `PROCESS`, run `reset` with an account that has [the required privilege](mysql-reset-permissions). |
 | `would delete rows that tables outside the reset reference` | A table you're not resetting has a foreign key into one you are. Include it, or exclude the table it references. |
 | `Reset cancelled.` | You answered no at the prompt. Nothing was changed. |

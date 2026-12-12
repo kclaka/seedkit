@@ -52,7 +52,10 @@ Preserved tables — audit
 
 **A selected table with zero planned rows would still be emptied.** Use `--exclude` to preserve its contents.
 
-A dry run never prompts, generates rows, calls an AI model, or writes a lock file. It reads the catalogs and counts selected tables, which can take time on large databases. PostgreSQL counts each partition separately to avoid double counting. MySQL requires the same catalog access as a real reset.
+A dry run never prompts, generates rows, calls an AI model, or writes a lock file. It needs `SELECT` access to the selected tables. Counting rows can take time on large databases.
+
+- PostgreSQL counts each partition separately to avoid double counting. If row-level security applies to your account on a selected table, the dry run stops. A filtered count could understate how many rows `TRUNCATE` would remove.
+- MySQL requires the same [catalog access](mysql-reset-permissions) as a real reset.
 
 A blocker such as an incoming foreign key from an excluded table gives a nonzero exit status. A dry run does not execute triggers or verify every generated value. Counts can change before you run the reset, so SeedKit repeats its scope checks when you apply it.
 
