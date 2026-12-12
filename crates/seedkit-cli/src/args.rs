@@ -181,7 +181,7 @@ pub struct PreviewArgs {
     #[command(flatten)]
     pub options: GenerationOptions,
 
-    /// Maximum rows displayed per table (defaults to --rows or 5)
+    /// Rows to display per table (defaults to --rows or 5, at most 1000)
     #[arg(long)]
     pub limit: Option<usize>,
 }

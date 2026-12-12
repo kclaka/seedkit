@@ -19,7 +19,7 @@ seedkit generate --from-lock --output seed.sql    # identical seed.sql
 ## What it records
 
 - the random seed and the generator version
-- row counts, included and excluded tables, the locale, and cycle break points
+- the default row count, table overrides, included and excluded tables, the locale, and cycle break points
 - the column generators from `seedkit.toml`
 - the selected [scenario](/guides/scenarios.md), in full
 - the classifications returned by [`--ai`](/guides/ai-classification.md), so replay doesn't call the API
@@ -73,6 +73,14 @@ seedkit generate --from-lock --force --output seed.sql
 Each table, row, and column draws from its own random stream. Adding an unrelated column doesn't change the values already generated for the other columns, so fixtures that tests depend on stay put. Columns generated as a group, such as a person's name and email, share a stream.
 
 Locks written before SeedKit introduced per-column streams replay with the original sequential generator, so their output doesn't change either.
+
+## Replaying sampled row counts
+
+The lock records the inputs to [sampled ratios](/guides/sampling.md#row-counts), so the generator version determines how SeedKit calculates each table's size.
+
+Locks from SeedKit 2.1.2 and earlier (`fields-v2`, `sequential-v1`, or no generator version) keep the original calculation. Each ratio uses the parent's configured count or the default. With a default of 10, two teams per organization and three members per team, replay still creates 20 teams and 30 members.
+
+Fresh runs with sampled ratios use `ratios-v3`. The same example creates 20 teams and 60 members. To adopt these rules, generate a new lock with `--subset` and omit `--from-lock`.
 
 ## Merge conflicts
 

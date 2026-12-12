@@ -3,6 +3,7 @@ use std::collections::{BTreeMap, HashMap};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::random::GeneratorVersion;
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
@@ -19,7 +20,7 @@ pub struct GenerationPlan {
     pub deferred_edges: Vec<DeferredEdge>,
     /// Global seed for deterministic generation.
     pub seed: u64,
-    pub generator_version: crate::generate::random::GeneratorVersion,
+    pub generator_version: GeneratorVersion,
     /// Default row count per table (can be overridden per-table).
     pub default_row_count: usize,
     /// Pinned base timestamp for deterministic temporal generation.
@@ -47,8 +48,37 @@ pub struct TableGenerationPlan {
     pub records: Vec<BTreeMap<String, crate::generate::value::Value>>,
     pub table_name: String,
     pub row_count: usize,
+    /// Retained so a scenario can resize the parent before the child is finalized.
+    pub sampled_ratio: Option<SampledRatio>,
     pub column_plans: Vec<ColumnGenerationPlan>,
     pub correlation_groups: Vec<CorrelationGroupPlan>,
+}
+
+#[derive(Debug, Clone)]
+pub struct SampledRatio {
+    pub parent: String,
+    pub ratio: f64,
+}
+
+impl SampledRatio {
+    pub(super) fn scale(&self, count: usize) -> usize {
+        (count as f64 * self.ratio).round() as usize
+    }
+}
+
+impl TableGenerationPlan {
+    /// Preview can show the full estimate without allocating it. Writes
+    /// require an explicit count above the limit.
+    pub fn sampled_count_warning(&self) -> Option<String> {
+        const MAX_SAMPLED_ROWS: usize = 1_000_000;
+        self.sampled_ratio.as_ref()?;
+        (self.row_count > MAX_SAMPLED_ROWS).then(|| {
+            format!(
+                "Sampled ratios would generate {} rows for {}, above the limit of {MAX_SAMPLED_ROWS}. Reduce the parent count or set --table-rows {}=COUNT explicitly.",
+                self.row_count, self.table_name, self.table_name
+            )
+        })
+    }
 }
 
 /// Generation plan for a single column.
@@ -128,6 +158,13 @@ pub struct CorrelationGroupPlan {
 }
 
 impl GenerationPlan {
+    /// Progress reporting must not wrap on very large plans.
+    pub fn total_rows(&self) -> usize {
+        self.table_plans
+            .iter()
+            .fold(0, |total, t| total.saturating_add(t.row_count))
+    }
+
     /// Build a generation plan from a schema and classification results.
     ///
     /// `base_time` is pinned at plan creation so temporal values are deterministic.
@@ -145,6 +182,37 @@ impl GenerationPlan {
         base_time: Option<chrono::NaiveDateTime>,
         column_overrides: &BTreeMap<String, ColumnConfig>,
         distribution_profiles: Option<&[DistributionProfile]>,
+    ) -> Self {
+        Self::build_with_version(
+            schema,
+            classifications,
+            insertion_order,
+            deferred_edges,
+            default_row_count,
+            table_row_overrides,
+            seed,
+            base_time,
+            column_overrides,
+            distribution_profiles,
+            None,
+        )
+    }
+
+    /// Select the lock's generator before planning, including its row-count rules.
+    /// Fresh plans only require a V3 reader when the profile contains ratios.
+    #[allow(clippy::too_many_arguments)]
+    pub fn build_with_version(
+        schema: &DatabaseSchema,
+        classifications: &BTreeMap<(String, String), SemanticType>,
+        insertion_order: &[String],
+        deferred_edges: Vec<DeferredEdge>,
+        default_row_count: usize,
+        table_row_overrides: &BTreeMap<String, usize>,
+        seed: u64,
+        base_time: Option<chrono::NaiveDateTime>,
+        column_overrides: &BTreeMap<String, ColumnConfig>,
+        distribution_profiles: Option<&[DistributionProfile]>,
+        locked_version: Option<GeneratorVersion>,
     ) -> Self {
         let deferred_columns: HashMap<(&str, &str), bool> = deferred_edges
             .iter()
@@ -187,6 +255,11 @@ impl GenerationPlan {
             })
             .collect();
 
+        let generator_version = locked_version.unwrap_or(if ratio_lookup.is_empty() {
+            GeneratorVersion::FieldsV2
+        } else {
+            GeneratorVersion::RatiosV3
+        });
         let mut table_plans = Vec::new();
         // Parents earlier in the insertion order may themselves have been
         // scaled by a sampled ratio. Keep those resolved counts for children.
@@ -198,24 +271,38 @@ impl GenerationPlan {
                 None => continue,
             };
 
-            // Row count: explicit override > ratio-adjusted > default
-            let row_count = if let Some(&explicit) = table_row_overrides.get(table_name) {
-                explicit
+            let (row_count, sampled_ratio) = if let Some(&explicit) =
+                table_row_overrides.get(table_name)
+            {
+                (explicit, None)
             } else {
-                // Check if any FK has a ratio profile that adjusts row count
-                let ratio_adjusted = table.local_foreign_keys().find_map(|fk| {
-                    ratio_lookup
-                        .get(&(table_name.as_str(), fk.referenced_table.as_str()))
-                        .map(|ratio| {
-                            let parent_count = resolved_counts
-                                .get(fk.referenced_table.as_str())
-                                .or_else(|| table_row_overrides.get(&fk.referenced_table))
-                                .copied()
-                                .unwrap_or(default_row_count);
-                            (parent_count as f64 * ratio).round() as usize
-                        })
-                });
-                ratio_adjusted.unwrap_or(default_row_count)
+                table
+                    .local_foreign_keys()
+                    .find_map(|fk| {
+                        let parent = &fk.referenced_table;
+                        let &ratio = ratio_lookup.get(&(table_name.as_str(), parent.as_str()))?;
+                        let sampled = SampledRatio {
+                            parent: parent.clone(),
+                            ratio,
+                        };
+                        match generator_version {
+                            GeneratorVersion::SequentialV1 | GeneratorVersion::FieldsV2 => {
+                                // Older locks used the first matching FK and the parent's
+                                // configured count, even for self or deferred references.
+                                let count = table_row_overrides
+                                    .get(parent)
+                                    .copied()
+                                    .unwrap_or(default_row_count);
+                                Some((sampled.scale(count), None))
+                            }
+                            GeneratorVersion::RatiosV3 => {
+                                // Self, excluded and not-yet-planned parents have no entry.
+                                let &count = resolved_counts.get(parent.as_str())?;
+                                Some((sampled.scale(count), Some(sampled)))
+                            }
+                        }
+                    })
+                    .unwrap_or((default_row_count, None))
             };
 
             resolved_counts.insert(table_name.as_str(), row_count);
@@ -445,6 +532,7 @@ impl GenerationPlan {
                 records: Vec::new(),
                 table_name: table_name.clone(),
                 row_count,
+                sampled_ratio,
                 column_plans,
                 correlation_groups,
             });
@@ -457,7 +545,7 @@ impl GenerationPlan {
             seed,
             default_row_count,
             base_time: base_time.unwrap_or_else(|| chrono::Utc::now().naive_utc()),
-            generator_version: Default::default(),
+            generator_version,
             sequence_offset: 0,
             locale: Default::default(),
         }
@@ -1003,6 +1091,77 @@ mod tests {
     }
 
     // --- Distribution profile tests ---
+
+    #[test]
+    fn ratios_skip_self_and_unplanned_parents_even_if_configured() {
+        let mut schema = build_chain_schema();
+        let fks = &mut schema.tables.get_mut("orders").unwrap().foreign_keys;
+        for parent in ["products", "orders"] {
+            let mut fk = fks[0].clone();
+            fk.referenced_table = parent.into();
+            fks.insert(0, fk);
+        }
+        let profile = DistributionProfile {
+            table_name: "orders".into(),
+            row_count: 300,
+            column_distributions: [("orders", 1.0), ("products", 2.0), ("users", 3.0)]
+                .into_iter()
+                .map(|(name, ratio)| {
+                    (
+                        name.into(),
+                        ColumnDistribution::Ratio {
+                            related_table: name.into(),
+                            ratio,
+                        },
+                    )
+                })
+                .collect(),
+        };
+        let plan = GenerationPlan::build(
+            &schema,
+            &BTreeMap::new(),
+            &["users".into(), "orders".into(), "products".into()],
+            vec![],
+            100,
+            &BTreeMap::from([("products".into(), 7)]),
+            42,
+            None,
+            &BTreeMap::new(),
+            Some(&[profile]),
+        );
+        assert_eq!(plan.table_plans[1].row_count, 300);
+    }
+
+    #[test]
+    fn oversized_ratios_saturate_progress_and_fail_before_allocation() {
+        let schema = build_chain_schema();
+        let profile = DistributionProfile {
+            table_name: "orders".into(),
+            row_count: 1,
+            column_distributions: HashMap::from([(
+                "user_id".into(),
+                ColumnDistribution::Ratio {
+                    related_table: "users".into(),
+                    ratio: f64::MAX,
+                },
+            )]),
+        };
+        let plan = GenerationPlan::build(
+            &schema,
+            &BTreeMap::new(),
+            &["users".into(), "orders".into()],
+            vec![],
+            100,
+            &BTreeMap::new(),
+            42,
+            None,
+            &BTreeMap::new(),
+            Some(&[profile]),
+        );
+        assert_eq!(plan.total_rows(), usize::MAX);
+        let err = crate::generate::engine::execute_plan(&plan, &schema, None).unwrap_err();
+        assert!(err.to_string().contains("--table-rows orders="));
+    }
 
     #[test]
     fn test_ratio_adjusts_row_counts() {

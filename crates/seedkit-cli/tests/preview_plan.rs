@@ -33,6 +33,9 @@ async fn preview_uses_the_configured_or_locked_generation_plan_without_writes() 
     let preview = run(&["preview", "--limit", "2"]);
     assert_eq!(preview.matches("déjà livré").count(), 2);
     assert!(preview.contains("orders (3 rows)") && !preview.contains("logs"));
+    let capped = run(&["preview", "--rows", "1001"]);
+    assert!(capped.contains("orders (1001 rows)"));
+    assert_eq!(capped.matches("déjà livré").count(), 1000);
     let lock = dir.path().join("seedkit.lock");
     assert!(!lock.exists());
     let generated = run(&["generate", "--format", "json"]);

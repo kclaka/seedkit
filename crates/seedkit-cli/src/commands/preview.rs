@@ -4,8 +4,23 @@ use comfy_table::Table as ComfyTable;
 use crate::args::PreviewArgs;
 use seedkit_core::generate::engine;
 
+// Keep ordinary previews identical to generation, including their parent key
+// pools. Larger plans only materialize a bounded sample of each table.
+const MAX_PREVIEW_ROWS: usize = 1_000;
+
 pub async fn run(args: &PreviewArgs) -> Result<()> {
-    let prepared = super::generate::prepare(&args.options).await?;
+    let mut prepared = super::generate::prepare(&args.options).await?;
+    let mut counts = std::collections::HashMap::new();
+    for table in &mut prepared.plan.table_plans {
+        if let Some(message) = table.sampled_count_warning() {
+            eprintln!("Warning: {message}");
+        }
+        counts.insert(table.table_name.clone(), table.row_count);
+        table.row_count = table.row_count.min(MAX_PREVIEW_ROWS);
+    }
+    if counts.values().any(|&count| count > MAX_PREVIEW_ROWS) {
+        eprintln!("Preview samples at most {MAX_PREVIEW_ROWS} rows per table. Headings show the full planned counts.");
+    }
     let data = engine::execute_plan(&prepared.plan, &prepared.schema, None)?;
     let limit = args.limit.or(args.options.rows).unwrap_or(5);
 
@@ -14,7 +29,7 @@ pub async fn run(args: &PreviewArgs) -> Result<()> {
             continue;
         }
 
-        println!("━━━ {} ({} rows) ━━━", table_name, rows.len());
+        println!("━━━ {} ({} rows) ━━━", table_name, counts[table_name]);
 
         let columns: Vec<&String> = rows[0].keys().collect();
 

@@ -83,7 +83,7 @@ If a column gets the wrong type, fix it in `seedkit.toml` with a [column generat
 
 ## Preview a few rows
 
-`preview` runs the full generation plan and prints up to five rows per table. It writes nothing.
+[`preview`](/reference/cli/preview.md) shows the planned counts and prints up to five rows per table by default. It writes nothing.
 
 ```sh
 seedkit preview --seed 42

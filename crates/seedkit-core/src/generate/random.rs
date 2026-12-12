@@ -2,13 +2,15 @@ use rand::{rngs::StdRng, SeedableRng};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The random-stream layout is part of the lock-file format.
+/// Locks pin both the random streams and the sampled row-count rules.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum GeneratorVersion {
     SequentialV1,
     #[default]
     FieldsV2,
+    /// Use the final counts of already planned parents for sampled ratios.
+    RatiosV3,
 }
 
 impl GeneratorVersion {
@@ -32,7 +34,7 @@ impl RandomStreams {
         }
     }
 
-    /// V1 consumes a single stream in plan order. V2 starts an independent
+    /// V1 consumes a single stream in plan order. V2 and V3 start an independent
     /// stream for each field or correlation group and each candidate retry.
     pub fn stream(
         &mut self,
@@ -42,7 +44,7 @@ impl RandomStreams {
         domain: &str,
         name: &str,
     ) -> &mut StdRng {
-        if self.version == GeneratorVersion::FieldsV2 {
+        if self.version != GeneratorVersion::SequentialV1 {
             let mut hash = Sha256::new();
             hash.update(b"seedkit/fields-v2");
             hash.update(self.seed.to_le_bytes());

@@ -147,6 +147,16 @@ impl Scenario {
         for table in &mut plan.table_plans {
             if let Some(&count) = self.rows.get(&table.table_name) {
                 table.row_count = count;
+                table.sampled_ratio = None;
+            } else if let Some(sampled) = &table.sampled_ratio {
+                // The parent may itself have a scenario count or a sampled ratio.
+                let count = counts.get(&sampled.parent).with_context(|| {
+                    format!(
+                        "Scenario requires {} before {}",
+                        sampled.parent, table.table_name
+                    )
+                })?;
+                table.row_count = sampled.scale(*count);
             }
             if let Some(rule) = rules.get(&table.table_name) {
                 for relation in rule
@@ -191,6 +201,7 @@ impl Scenario {
                     );
                 }
                 if let Some((relation, each)) = &rule.per_parent {
+                    table.sampled_ratio = None;
                     let count: usize = counts[&relation.target];
                     table.row_count = count
                         .checked_mul(*each)
@@ -342,13 +353,20 @@ impl TableRules {
             let parents = Parents::get(&relation.target, data, schema, offset)?;
             let mut values = Vec::with_capacity(table.row_count);
             for i in 0..parents.rows.len() {
+                // Preview can stop partway through a parent's children.
+                if values.len() == table.row_count {
+                    break;
+                }
                 let key = parents.value(i, &relation.key).with_context(|| {
                     format!(
                         "Missing key {}.{} at parent row {i}",
                         relation.target, relation.key
                     )
                 })?;
-                values.extend(std::iter::repeat_n(key, *each));
+                values.extend(std::iter::repeat_n(
+                    key,
+                    (*each).min(table.row_count - values.len()),
+                ));
             }
             assigned.insert(relation.column.clone(), values);
         }

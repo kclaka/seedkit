@@ -253,6 +253,7 @@ fn bench_value_list_strategy(c: &mut Criterion) {
             records: Vec::new(),
             table_name: "items".to_string(),
             row_count: 10_000,
+            sampled_ratio: None,
             column_plans: vec![ColumnGenerationPlan {
                 column_name: "color".to_string(),
                 semantic_type: SemanticType::Unknown,
@@ -310,6 +311,7 @@ fn bench_distribution_strategy(c: &mut Criterion) {
             records: Vec::new(),
             table_name: "items".to_string(),
             row_count: 10_000,
+            sampled_ratio: None,
             column_plans: vec![ColumnGenerationPlan {
                 column_name: "price".to_string(),
                 semantic_type: SemanticType::Unknown,

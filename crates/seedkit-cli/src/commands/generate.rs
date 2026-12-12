@@ -342,7 +342,7 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         (None, None)
     };
 
-    let mut plan = GenerationPlan::build(
+    let mut plan = GenerationPlan::build_with_version(
         &schema,
         &classifications,
         &filtered_order,
@@ -353,10 +353,8 @@ pub(super) async fn prepare(args: &GenerationOptions) -> Result<Prepared> {
         base_time,
         &column_overrides,
         dist_profiles.as_deref(),
+        restored_lock.as_ref().map(|lf| lf.generator_version),
     );
-    if let Some(lf) = &restored_lock {
-        plan.generator_version = lf.generator_version;
-    }
     plan.locale = match &restored_lock {
         Some(lf) => lf.config.locale.unwrap_or_default(),
         None => args
@@ -489,7 +487,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
     // Phase 3: Generate data
-    let total_rows: usize = plan.table_plans.iter().map(|t| t.row_count).sum();
+    let total_rows = plan.total_rows();
     let pb3 = ProgressBar::new(total_rows as u64);
     pb3.set_style(
         ProgressStyle::default_bar()
