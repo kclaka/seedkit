@@ -3,7 +3,7 @@ use sqlparser::ast::{
 };
 use sqlparser::dialect::{Dialect, MySqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
-use sqlparser::tokenizer::Token;
+use sqlparser::tokenizer::{Token, Tokenizer};
 
 use super::types::{CheckConstraint, ParsedCheck};
 
@@ -239,16 +239,102 @@ pub(super) fn mysql_check(clause: &str) -> Option<ParsedCheck> {
     })
 }
 
+/// Find the closing parenthesis in the tokens after an opening one.
+/// Parentheses in quoted names, literals and comments are not tokens.
+pub(super) fn closing_paren(tokens: &[Token]) -> Option<usize> {
+    let mut depth = 0;
+    for (i, t) in tokens.iter().enumerate() {
+        match t {
+            Token::LParen => depth += 1,
+            Token::RParen if depth == 0 => return Some(i),
+            Token::RParen => depth -= 1,
+            _ => {}
+        }
+    }
+    None
+}
+
+// SQLite accepts table options (e.g. UNIQUE ON CONFLICT REPLACE) that
+// sqlparser cannot parse. Isolate each AS (...) using top-level commas
+// and table_xinfo's column order, then parse just its expression.
+fn sqlite_generated_expressions(
+    ddl: &str,
+    columns: &mut indexmap::IndexMap<String, super::types::Column>,
+) {
+    let Ok(mut tokens) = Tokenizer::new(&SQLiteDialect {}, ddl).tokenize() else {
+        return;
+    };
+    tokens.retain(|t| !matches!(t, Token::Whitespace(_)));
+    let Some(open) = tokens.iter().position(|t| *t == Token::LParen) else {
+        return;
+    };
+    let mut column = 0;
+    let mut i = open + 1;
+    while i < tokens.len() {
+        match &tokens[i] {
+            Token::RParen => break,
+            Token::Comma => column += 1,
+            Token::LParen => {
+                let remaining = &tokens[i + 1..];
+                let Some(end) = closing_paren(remaining) else {
+                    break;
+                };
+                if matches!(&tokens[i - 1], Token::Word(w) if w.keyword == sqlparser::keywords::Keyword::AS)
+                {
+                    if let Some((_, col)) = columns
+                        .get_index_mut(column)
+                        .filter(|(_, c)| c.is_generated)
+                    {
+                        let raw = remaining[..end]
+                            .iter()
+                            .map(ToString::to_string)
+                            .collect::<Vec<_>>()
+                            .join(" ");
+                        // A partial parse must not hide a change in the suffix.
+                        let text = parse_expression(&SQLiteDialect {}, &raw)
+                            .map(|expr| expr.to_string())
+                            .unwrap_or(raw);
+                        col.record_expression(&text);
+                    }
+                }
+                i += end + 1;
+            }
+            _ => {}
+        }
+        i += 1;
+    }
+}
+
 /// Every CHECK constraint in a SQLite `CREATE TABLE`. Ones generation can't
 /// interpret are kept with `parsed: None`, so a change to them still counts
 /// as schema drift.
-pub(super) fn sqlite_checks(ddl: &str) -> Vec<CheckConstraint> {
+pub(super) fn sqlite_checks(
+    ddl: &str,
+    columns: &mut indexmap::IndexMap<String, super::types::Column>,
+) -> Vec<CheckConstraint> {
     let Ok(statements) = Parser::parse_sql(&SQLiteDialect {}, ddl) else {
+        if columns.values().any(|c| c.is_generated) {
+            sqlite_generated_expressions(ddl, columns);
+        }
         return Vec::new();
     };
     let [Statement::CreateTable(table)] = statements.as_slice() else {
         return Vec::new();
     };
+    // PRAGMA table_xinfo exposes the generated flag but not the expression.
+    for def in &table.columns {
+        if let Some(col) = columns.get_mut(&def.name.value) {
+            for option in &def.options {
+                if let ColumnOption::Generated {
+                    generation_expr: Some(expr),
+                    ..
+                } = &option.option
+                {
+                    col.record_expression(&expr.to_string());
+                }
+            }
+        }
+    }
     let column_checks = table
         .columns
         .iter()
@@ -339,6 +425,7 @@ mod tests {
                 status TEXT,
                 CONSTRAINT known_status CHECK (status IN ('a', 'b'))
             )",
+            &mut Default::default(),
         );
         let summary: Vec<(String, bool)> = checks
             .iter()

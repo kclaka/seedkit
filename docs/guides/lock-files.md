@@ -26,12 +26,13 @@ seedkit generate --from-lock --output seed.sql    # identical seed.sql
 - the path and SHA-256 digest of a [`--subset`](/guides/sampling.md) profile
 - a fingerprint of [existing parent keys](/guides/existing-rows.md)
 - a reference time, so timestamps like `created_at` come out the same
-- a snapshot of the schema and its hash
+- a schema snapshot, its structural hash and fingerprints of column defaults and generated expressions
 
 ```{code-block} json
 :caption: seedkit.lock
 
 {
+  "lock_version": 1,
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
@@ -56,8 +57,8 @@ If the schema has changed since the lock was written, replay stops:
 
 ```text
 Error: Schema has changed since seedkit.lock was created.
-Lock hash: 969d15a52c514272
-Current:   1758f64fb83e6db4
+Schema drift detected:
+  ~ items.price: default_changed (default expression changed)
 
 Run with --force to regenerate, or delete seedkit.lock and run fresh.
 ```
@@ -67,6 +68,10 @@ Run [`seedkit check`](/reference/cli/check.md) to see what changed. `--force` re
 ```sh
 seedkit generate --from-lock --force --output seed.sql
 ```
+
+Locks with `lock_version: 1` compare default and generated expressions separately from the structural schema hash. This keeps existing AI classification cache keys stable. SeedKit stores fingerprints of the expressions so the lock doesn't contain literal defaults.
+
+Locks without `lock_version` can only check the properties they originally recorded. A successful replay upgrades the lock. Older versions of SeedKit ignore the fingerprints and drop them if they rewrite the lock.
 
 ## Stable values as the schema grows
 

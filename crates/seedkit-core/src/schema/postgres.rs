@@ -51,10 +51,22 @@ impl PostgresIntrospector {
                 c.column_name,
                 c.data_type,
                 c.udt_name,
+                c.udt_schema,
+                CASE WHEN c.data_type = 'USER-DEFINED' AND c.udt_schema <> c.table_schema
+                    THEN ARRAY(
+                        SELECT e.enumlabel::text
+                        FROM pg_catalog.pg_enum e
+                        JOIN pg_catalog.pg_type t ON t.oid = e.enumtypid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+                        WHERE n.nspname = c.udt_schema AND t.typname = c.udt_name
+                        ORDER BY e.enumsortorder
+                    )
+                END AS external_labels,
                 c.is_nullable,
                 c.column_default,
                 c.is_identity,
                 c.is_generated,
+                c.generation_expression,
                 c.character_maximum_length,
                 c.numeric_precision,
                 c.numeric_scale,
@@ -64,14 +76,23 @@ impl PostgresIntrospector {
             ORDER BY c.table_name, c.ordinal_position
         "#;
 
+        // PostgreSQL deparses regclass references, casts and functions using
+        // the session search path. Keep it fixed only for this catalog read.
+        let catalog_error = |source| SeedKitError::Introspection {
+            query: "fetch columns".into(),
+            source,
+        };
+        let mut tx = self.pool.begin().await.map_err(catalog_error)?;
+        sqlx::query("SET LOCAL search_path = pg_catalog")
+            .execute(&mut *tx)
+            .await
+            .map_err(catalog_error)?;
         let rows = sqlx::query(query)
             .bind(&self.schema_name)
-            .fetch_all(&self.pool)
+            .fetch_all(&mut *tx)
             .await
-            .map_err(|e| SeedKitError::Introspection {
-                query: "fetch columns".to_string(),
-                source: e,
-            })?;
+            .map_err(catalog_error)?;
+        tx.commit().await.map_err(catalog_error)?;
 
         for row in rows {
             let table_name: String = row.get("table_name");
@@ -85,7 +106,12 @@ impl PostgresIntrospector {
             let numeric_scale: Option<i32> = row.get("numeric_scale");
             let ordinal_position: i32 = row.get("ordinal_position");
 
-            let data_type = if data_type_str == "USER-DEFINED" {
+            let external_labels = row
+                .get::<Option<Vec<String>>, _>("external_labels")
+                .filter(|labels| !labels.is_empty());
+            let data_type = if external_labels.is_some() {
+                DataType::Enum(format!("{}.{udt_name}", row.get::<String, _>("udt_schema")))
+            } else if data_type_str == "USER-DEFINED" {
                 DataType::Enum(udt_name.clone())
             } else if data_type_str == "ARRAY" {
                 // PostgreSQL arrays: udt_name starts with underscore
@@ -109,8 +135,15 @@ impl PostgresIntrospector {
             let has_default = identity || column_default.is_some();
 
             let mut column = Column::new(column_name.clone(), data_type, data_type_str.clone());
+            column.enum_values = external_labels;
             column.nullable = is_nullable == "YES";
             column.has_default = has_default;
+            if let Some(expr) = row
+                .get::<Option<String>, _>("generation_expression")
+                .or(column_default)
+            {
+                column.record_expression(&expr);
+            }
             column.is_generated = row.get::<String, _>("is_generated") == "ALWAYS";
             column.is_auto_increment = is_auto;
             column.max_length = max_length.map(|v| v as u32);
@@ -423,8 +456,8 @@ impl SchemaIntrospector for PostgresIntrospector {
         for table in schema.tables.values_mut() {
             for column in table.columns.values_mut() {
                 if let DataType::Enum(ref enum_name) = column.data_type {
-                    if let Some(values) = schema.enums.get(enum_name) {
-                        column.enum_values = Some(values.clone());
+                    if column.enum_values.is_none() {
+                        column.enum_values = schema.enums.get(enum_name).cloned();
                     }
                 }
             }

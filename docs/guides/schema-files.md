@@ -20,7 +20,8 @@ seedkit generate --schema-file schema.sql --dialect postgres --rows 100 --output
 - `CREATE TYPE ... AS ENUM` (PostgreSQL)
 - `CREATE UNIQUE INDEX` on plain columns
 - `ALTER TABLE ... ADD CONSTRAINT` for keys and checks added after the table
-- `ALTER TABLE ... SET DEFAULT nextval(...)`, as `pg_dump` writes for serial columns
+- `ALTER TABLE ... ALTER COLUMN ... SET DEFAULT` for any default expression. PostgreSQL `nextval(...)` defaults mark a database-assigned column, whether declared inline or added later.
+- `ALTER TABLE ... ALTER COLUMN ... ADD GENERATED ALWAYS AS IDENTITY` and `BY DEFAULT AS IDENTITY`, including sequence options from `pg_dump`
 
 Anything else, such as views, functions, grants, and comments, is skipped. A complete `pg_dump --schema-only` file works as is, including its `\connect` lines and `COPY` blocks:
 
@@ -30,6 +31,17 @@ seedkit preview --schema-file schema.sql --dialect postgres
 ```
 
 For MySQL, `mysqldump --no-data` produces a file SeedKit can read. For SQLite, use `sqlite3 app.db .schema`.
+
+## Selecting a PostgreSQL schema
+
+SeedKit reads tables in `public` by default. For a dump of another schema, pass the same name to both commands.
+
+```sh
+pg_dump --schema-only -n app myapp > schema.sql
+seedkit preview --schema-file schema.sql --dialect postgres --schema app
+```
+
+SeedKit treats unqualified table names as part of the selected schema. An explicit enum reference such as `public.kind` uses that type even if `app.kind` exists. For an unqualified `kind`, SeedKit looks in the selected schema first, then `public`. Include the referenced `CREATE TYPE` statements in the file if your dump omits them.
 
 ## Same result as a live database
 

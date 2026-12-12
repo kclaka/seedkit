@@ -79,6 +79,43 @@ fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }
 
+#[tokio::test]
+async fn sequence_fingerprints_ignore_search_path_without_changing_the_pooled_session() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .max_connections(1)
+        .connect(&url)
+        .await
+        .unwrap();
+    setup_schema(&pool, "CREATE TABLE users(id SERIAL PRIMARY KEY);").await;
+    let reader = PostgresIntrospector::new(pool.clone());
+    sqlx::query("SET search_path = public")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let visible = reader.introspect().await.unwrap();
+    let path: String = sqlx::query_scalar("SHOW search_path")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(path, "public");
+    sqlx::query("SET search_path = pg_catalog")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let qualified = reader.introspect().await.unwrap();
+    let hash = compute_schema_hash(&visible);
+    assert!(!check_drift(&visible, &hash, &qualified).has_drift);
+    sqlx::query("ALTER SEQUENCE public.users_id_seq RENAME TO renamed_seq")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let changed = reader.introspect().await.unwrap();
+    assert!(check_drift(&visible, &hash, &changed)
+        .summary()
+        .contains("users.id: default_changed"));
+}
+
 /// Fixed base time for deterministic tests.
 fn fixed_base_time() -> chrono::NaiveDateTime {
     chrono::NaiveDateTime::new(

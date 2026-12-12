@@ -25,6 +25,20 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
         bail!("No tables to reset.");
     }
     refuse_outside_references(prepared.introspected(), &tables)?;
+    // Existing parent keys were read before the reset. Reusing their numeric
+    // IDs after deletion could link children to unrelated replacement rows.
+    for name in &tables {
+        for fk in prepared.introspected().tables[name].local_foreign_keys() {
+            if tables.contains(&fk.referenced_table)
+                && !prepared.schema.tables[name]
+                    .local_foreign_keys()
+                    .any(|kept| kept.source_columns == fk.source_columns)
+            {
+                bail!("Cannot reset {} because {name}.{} uses its existing rows. Exclude {} from the reset or remove the existing_parents entry.",
+                    fk.referenced_table, fk.source_columns.join(", "), fk.referenced_table);
+            }
+        }
+    }
     confirm(&tables, args.yes)?;
 
     let data = engine::execute_plan(&prepared.plan, &prepared.schema, None)?;

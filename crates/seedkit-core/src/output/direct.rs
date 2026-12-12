@@ -99,6 +99,9 @@ async fn write_direct(
         .begin()
         .await
         .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
+    if !clear.is_empty() {
+        check_reset_scope(&mut tx, schema, clear).await?;
+    }
     for sql in clear_statements(schema, clear) {
         sqlx::query(&sql)
             .execute(&mut *tx)
@@ -256,6 +259,98 @@ async fn write_direct(
     tx.commit()
         .await
         .map_err(|e| insert_error("(session)", rows_inserted, "COMMIT", e))?;
+    Ok(())
+}
+
+/// Check the server's actual delete scope before changing rows. Keep locks
+/// until commit so a concurrent DDL change cannot invalidate the check.
+async fn check_reset_scope(
+    tx: &mut sqlx::Transaction<'_, sqlx::Any>,
+    schema: &DatabaseSchema,
+    tables: &[String],
+) -> Result<()> {
+    let catalog_error = |source| SeedKitError::Introspection {
+        query: "verify tables affected by reset".into(),
+        source,
+    };
+    match schema.database_type {
+        DatabaseType::PostgreSQL => {
+            // TRUNCATE descends through inheritance and partitions even
+            // without CASCADE. Every direct child must be in the plan, and
+            // will therefore undergo this same check for its own children.
+            for name in tables {
+                let quoted = schema.quoted_table(name);
+                sqlx::query(&format!(
+                    "LOCK TABLE ONLY {quoted} IN ACCESS EXCLUSIVE MODE"
+                ))
+                .execute(&mut **tx)
+                .await
+                .map_err(catalog_error)?;
+                let children: Vec<(String, String)> = sqlx::query_as(
+                    "SELECT n.nspname::text, c.relname::text FROM pg_inherits i
+                     JOIN pg_class c ON c.oid = i.inhrelid
+                     JOIN pg_namespace n ON n.oid = c.relnamespace
+                     WHERE i.inhparent = $1::regclass",
+                )
+                .bind(&quoted)
+                .fetch_all(&mut **tx)
+                .await
+                .map_err(catalog_error)?;
+                for (namespace, child) in children {
+                    if !tables.contains(&child)
+                        || schema
+                            .tables
+                            .get(&child)
+                            .and_then(|table| table.schema_name.as_deref())
+                            .unwrap_or("public")
+                            != namespace
+                    {
+                        return Err(SeedKitError::Other(format!(
+                            "Cannot reset {quoted}: descendant {namespace}.{child} is outside the reset"
+                        )));
+                    }
+                }
+            }
+        }
+        DatabaseType::MySQL => {
+            for name in tables {
+                // A statement in this transaction holds a metadata lock.
+                sqlx::query(&format!(
+                    "SELECT 1 FROM {} LIMIT 0",
+                    schema.quoted_table(name)
+                ))
+                .execute(&mut **tx)
+                .await
+                .map_err(catalog_error)?;
+            }
+            // KEY_COLUMN_USAGE can hide children in other databases.
+            // InnoDB exposes both ends as database/table identifiers.
+            let inbound: Vec<(String, String, String)> = sqlx::query_as(
+                "SELECT CAST(DATABASE() AS CHAR), CAST(REF_NAME AS CHAR), CAST(FOR_NAME AS CHAR)
+                 FROM information_schema.INNODB_FOREIGN
+                 WHERE SUBSTRING_INDEX(REF_NAME, '/', 1) = DATABASE()",
+            )
+            .fetch_all(&mut **tx)
+            .await
+            .map_err(|source| SeedKitError::Introspection {
+                query: "cannot verify incoming references in INNODB_FOREIGN, reset stopped before deletion".into(),
+                source,
+            })?;
+            for (db, parent, child) in inbound {
+                let in_scope = |path: &str| {
+                    path.split_once('/').is_some_and(|(database, table)| {
+                        database == db && tables.iter().any(|name| name == table)
+                    })
+                };
+                if in_scope(&parent) && !in_scope(&child) {
+                    return Err(SeedKitError::Other(format!(
+                        "Cannot reset {parent}: {child} references it from outside the reset"
+                    )));
+                }
+            }
+        }
+        DatabaseType::SQLite => {}
+    }
     Ok(())
 }
 

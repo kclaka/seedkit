@@ -26,6 +26,9 @@ use crate::schema::types::DatabaseSchema;
 /// This regenerates a clean lock file from the current schema.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct LockFile {
+    /// Unversioned locks (0) predate default and generated expression checks.
+    #[serde(default)]
+    pub lock_version: u32,
     /// SHA256 hash of the introspected schema (serialized JSON).
     pub schema_hash: String,
     /// Random seed used for generation.
@@ -168,6 +171,7 @@ impl LockFile {
         schema: DatabaseSchema,
     ) -> Self {
         Self {
+            lock_version: 1,
             schema_hash,
             seed,
             generator_version: Default::default(),
