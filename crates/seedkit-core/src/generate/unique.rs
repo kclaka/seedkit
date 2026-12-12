@@ -36,6 +36,13 @@ impl UniqueTracker {
         }
     }
 
+    /// Recheck final rows after replacing temporary NULLs in cyclic references.
+    pub(super) fn clear_values(&mut self) {
+        for seen in self.constraints.values_mut() {
+            seen.clear();
+        }
+    }
+
     /// Register a unique constraint to track.
     pub fn register_constraint(&mut self, table_name: &str, columns: &[String]) {
         let key = constraint_key(table_name, columns);

@@ -18,9 +18,8 @@ Foreign keys form a dependency graph: `order_items` depends on `orders`, which d
 
 Real schemas often have cycles. An employee has a department, and a department has a head who is an employee. SeedKit finds cycles with Tarjan's algorithm and breaks each one at a single foreign key, choosing in this order:
 
-1. a column you listed under [`break_cycle_at`](/reference/configuration.md#graph)
-2. a nullable foreign key
-3. a deferrable foreign key
+1. a nullable column you listed under [`break_cycle_at`](/reference/configuration.md#graph)
+2. another nullable foreign key
 
 The broken column is inserted as `NULL`, and once both rows exist, an `UPDATE` sets it:
 
@@ -36,7 +35,7 @@ UPDATE "public"."employees" SET "department_id" = 2 WHERE "id" = 1;
 UPDATE "public"."employees" SET "manager_id" = 2 WHERE "id" = 1;
 ```
 
-If every foreign key in a cycle is `NOT NULL` and not deferrable, no insert order can work. SeedKit stops and names the tables.
+SeedKit needs a nullable edge to break the cycle. A deferrable foreign key still enforces `NOT NULL` at insertion time. When no nullable edge exists, generation stops before writing any rows.
 
 ## 3. Classify the columns
 

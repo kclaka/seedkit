@@ -93,7 +93,7 @@ fn find_best_edge_to_break(
     for (edge_idx, info, source_table, _target_table) in &candidate_edges {
         for col in &info.source_columns {
             let qualified = format!("{}.{}", source_table, col);
-            if break_at.contains(&qualified) {
+            if info.is_nullable && break_at.contains(&qualified) {
                 return Ok(Some((
                     *edge_idx,
                     DeferredEdge {

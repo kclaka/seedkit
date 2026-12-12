@@ -125,13 +125,16 @@ impl RowFilter {
     fn eval(&self, row: &IndexMap<String, Value>) -> Option<bool> {
         match self {
             Self::All(parts) => {
-                parts
-                    .iter()
-                    .try_fold(true, |acc, part| match (acc, part.eval(row)) {
-                        (_, Some(false)) => Some(false),
-                        (acc, Some(true)) => Some(acc),
-                        _ => None,
-                    })
+                // FALSE dominates UNKNOWN in either operand order.
+                let mut result = Some(true);
+                for part in parts {
+                    match part.eval(row) {
+                        Some(false) => return Some(false),
+                        None => result = None,
+                        Some(true) => {}
+                    }
+                }
+                result
             }
             Self::Any(parts) => {
                 let results: Vec<_> = parts.iter().map(|p| p.eval(row)).collect();

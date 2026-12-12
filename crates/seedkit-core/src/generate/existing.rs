@@ -129,6 +129,7 @@ pub async fn load(
             let projections: Vec<Vec<usize>> = table
                 .unique_constraints
                 .iter()
+                .filter(|u| u.predicate.is_none())
                 .map(|u| &u.columns)
                 .chain(table.primary_key.iter().map(|p| &p.columns))
                 .filter_map(|cols| {

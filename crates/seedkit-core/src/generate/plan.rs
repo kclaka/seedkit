@@ -290,7 +290,9 @@ impl GenerationPlan {
                 });
 
                 let external_key = table.foreign_keys.iter().find(|fk| {
-                    fk.referenced_schema.is_some() && fk.source_columns.contains(col_name)
+                    fk.source_columns.contains(col_name)
+                        && (fk.referenced_schema.is_some()
+                            || !insertion_order.contains(&fk.referenced_table))
                 });
                 let foreign_key = table.local_foreign_keys().find(|fk| {
                     fk.source_columns.len() == 1
@@ -299,10 +301,9 @@ impl GenerationPlan {
                 });
                 let shared_key = foreign_key.filter(|fk| {
                     (pk_columns.as_slice() == [col_name.as_str()]
-                        || table
-                            .unique_constraints
-                            .iter()
-                            .any(|u| u.columns.as_slice() == [col_name.as_str()]))
+                        || table.unique_constraints.iter().any(|u| {
+                            u.predicate.is_none() && u.columns.as_slice() == [col_name.as_str()]
+                        }))
                         && fk.referenced_table != *table_name
                         && insertion_order.contains(&fk.referenced_table)
                 });
@@ -333,18 +334,9 @@ impl GenerationPlan {
                         GenerationStrategy::SemanticProvider
                     }
                 } else if let Some(fk) = foreign_key {
-                    // GUARD: Only use ForeignKeyReference if the referenced table
-                    // is actually in this generation plan's insertion order.
-                    // If the parent was excluded (via --exclude or --include that
-                    // didn't capture it), fall back to semantic generation so the
-                    // engine doesn't crash looking for an empty FK pool.
-                    if insertion_order.contains(&fk.referenced_table) {
-                        GenerationStrategy::ForeignKeyReference {
-                            referenced_table: fk.referenced_table.clone(),
-                            referenced_column: fk.referenced_columns[0].clone(),
-                        }
-                    } else {
-                        GenerationStrategy::SemanticProvider
+                    GenerationStrategy::ForeignKeyReference {
+                        referenced_table: fk.referenced_table.clone(),
+                        referenced_column: fk.referenced_columns[0].clone(),
                     }
                 } else if let Some(dist) =
                     dist_lookup.get(&(table_name.as_str(), col_name.as_str()))
@@ -362,9 +354,13 @@ impl GenerationPlan {
                     GenerationStrategy::SemanticProvider
                 };
 
-                let strategy = if semantic_type == SemanticType::Unknown
-                    && matches!(strategy, GenerationStrategy::SemanticProvider)
-                {
+                let strategy = if column.data_type.is_numeric()
+                    && !numeric_provider(semantic_type)
+                    && matches!(
+                        strategy,
+                        GenerationStrategy::SemanticProvider
+                            | GenerationStrategy::Correlated { .. }
+                    ) {
                     NumericFallback::for_column(column)
                         .map(GenerationStrategy::NumericFallback)
                         .unwrap_or(strategy)
@@ -510,6 +506,30 @@ pub fn filter_insertion_order(
         .filter(|t| wanted.contains(t.as_str()))
         .cloned()
         .collect()
+}
+
+/// Semantic names are hints. A numeric storage type still needs numbers
+/// when a column name or an AI classification suggests a text provider.
+fn numeric_provider(semantic: SemanticType) -> bool {
+    use SemanticType::*;
+    matches!(
+        semantic,
+        Price
+            | Amount
+            | Percentage
+            | Quantity
+            | Rating
+            | Score
+            | Weight
+            | Height
+            | Age
+            | Duration
+            | SortOrder
+            | Latitude
+            | Longitude
+            | FileSize
+            | BooleanFlag
+    )
 }
 
 fn allowed_values(column: &Column, checks: &[ParsedCheck]) -> Option<Vec<Value>> {
@@ -735,7 +755,7 @@ mod tests {
     }
 
     #[test]
-    fn test_unclassified_integer_fk_to_excluded_parent_uses_numeric_fallback() {
+    fn excluded_foreign_keys_never_fabricate_parent_values() {
         let mut schema = build_chain_schema();
 
         // Give orders a user_id column so it can be classified
@@ -782,7 +802,7 @@ mod tests {
 
         assert!(matches!(
             user_id_plan.strategy,
-            GenerationStrategy::NumericFallback(NumericFallback::Integer { .. })
+            GenerationStrategy::ExternalReference { .. }
         ));
     }
 
