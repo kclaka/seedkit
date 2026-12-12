@@ -83,7 +83,7 @@ cargo install --path crates/seedkit-cli
 
 ```console
 $ seedkit --version
-seedkit 2.1.2
+seedkit 2.2.0
 ```
 
 ## Supported databases
