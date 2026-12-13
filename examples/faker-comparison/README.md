@@ -1,8 +1,8 @@
 # Faker script vs SeedKit
 
-Both approaches fill the same five SQLite tables: 50 users, 5 workspaces, 50 memberships, 50 projects, and 200 tasks. [The schema](schema.sql) has a unique email and slug, one membership per user and workspace, and two `CHECK` lists. [The Faker script](seed.py) is 57 lines of Python. With SeedKit 2.2.0, use the [settings below](#seedkit-220) before running the command. A build from this revision recognizes the text dates and project names automatically.
+Both approaches fill the same five SQLite tables: 50 users, 5 workspaces, 50 memberships, 50 projects, and 200 tasks. [The schema](schema.sql) has a unique email and slug, one membership per user and workspace, and two `CHECK` lists. [The Faker script](seed.py) is 57 lines of Python. SeedKit 2.3.0 recognizes the text dates and project names automatically. For 2.2.0, use the [settings below](#seedkit-220).
 
-With Python, [Faker](https://faker.readthedocs.io/) (tested with 40.69.0), [SeedKit](https://seedkit.org/start/installation/) built from this revision, and the SQLite CLI installed, run this from the repository root. The subshell keeps the databases and lock file out of your project.
+With Python, [Faker](https://faker.readthedocs.io/) (tested with 40.69.0), [SeedKit](https://seedkit.org/start/installation/) 2.3.0 or later, and the SQLite CLI installed, run this from the repository root. The subshell keeps the databases and lock file out of your project.
 
 ```sh
 (

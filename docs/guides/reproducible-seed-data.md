@@ -49,7 +49,7 @@ The lock records the UTC reference time in `base_time`. Replay restores it autom
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
-  "seedkit_version": "2.2.0",
+  "seedkit_version": "2.3.0",
   "config": {
     "default_row_count": 100,
     "table_row_overrides": {},
@@ -96,7 +96,7 @@ Locks written before SeedKit introduced per-column streams replay with the origi
 
 `lock_version` describes the file format. `generator_version` selects the rules for planning and generating rows. Replaying a lock keeps its generator even when SeedKit updates the file format.
 
-The `semantics-v5` generator respects native SQL types when inferring values and gives unrecognized unique text columns distinct keys. It also recognizes more text dates and contact fields, separates billing and shipping addresses, orders start and end times, and generates project names and task titles. Replaying older locks keeps their original column classifications, including any incorrect matches. Generate a fresh lock to pick up the fixes.
+SeedKit 2.3.0 introduces the `semantics-v5` generator. It respects native SQL types when inferring values and gives unrecognized unique text columns distinct keys. It also recognizes more text dates and contact fields, separates billing and shipping addresses, orders start and end times, and generates project names and task titles. In PostgreSQL, it leaves nullable sequence columns out of inserts so `nextval()` can run. Older locks retain their original classifications and can still write an explicit `NULL` into those columns. Generate a fresh lock to pick up the fixes.
 
 The `constraints-v4` generator applies null rates to deferred foreign keys, retries supported checks, and uses whole numbers for integer columns. Earlier generators keep their original random draws, numeric providers, rounding, and deferred update order. To adopt the new rules, generate a fresh lock without `--from-lock`.
 
