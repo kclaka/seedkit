@@ -7,6 +7,7 @@ use std::fmt;
 pub enum SemanticType {
     // === Identity ===
     FirstName,
+    MiddleName,
     LastName,
     FullName,
     Username,
@@ -19,6 +20,7 @@ pub enum SemanticType {
 
     // === Address ===
     StreetAddress,
+    AddressLine2,
     City,
     State,
     ZipCode,
@@ -166,11 +168,13 @@ impl SemanticType {
         matches!(
             self,
             SemanticType::FirstName
+                | SemanticType::MiddleName
                 | SemanticType::LastName
                 | SemanticType::FullName
                 | SemanticType::Email
                 | SemanticType::Phone
                 | SemanticType::StreetAddress
+                | SemanticType::AddressLine2
                 | SemanticType::BirthDate
                 | SemanticType::PasswordHash
                 | SemanticType::Token

@@ -22,6 +22,7 @@ The examples illustrate the default generators.
 | Type | Column names | Example |
 | --- | --- | --- |
 | `FirstName` | `first_name`, `given_name`, `fname` | Chaya |
+| `MiddleName` | `middle_name`, drawn independently of `first_name` | Alex |
 | `LastName` | `last_name`, `family_name`, `surname`, `lname` | Gislason |
 | `FullName` | `full_name`, `display_name`, `real_name`, `author_name`, `customer_name` or `name` in a people table | Chaya Gislason |
 | `Username` | `username`, `login`, `handle`, `screen_name`, `nickname` | chaya.gislason0 |
@@ -40,6 +41,7 @@ The examples illustrate the default generators.
 | Type | Column names | Example |
 | --- | --- | --- |
 | `StreetAddress` | `street`, `street_address`, `address`, `address_line_1`, `addr` | 8329 Hill St |
+| `AddressLine2` | `address_line_2`, `street_address_2`, `line2` in address or contact tables | Suite 214 |
 | `City` | `city`, `town`, `municipality` | Miami |
 | `State` | `state`, `province`, `region`, `prefecture` | Florida |
 | `ZipCode` | `zip`, `zip_code`, `postal_code`, `post_code` | 33101 |
@@ -64,7 +66,7 @@ SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and
 
 ## Projects and teams
 
-SeedKit recognizes `name`, `display_name` and `title` in these tables. It also recognizes the corresponding column names in other tables. Labels use English templates. Unique labels include a row number when space allows.
+SeedKit recognizes `name`, `display_name` and `title` in these tables. It also recognizes the corresponding column names in other tables. Labels use English templates. Unique labels include a numeric suffix derived from the seed and row number when space allows.
 
 | Type | Column names | Example |
 | --- | --- | --- |

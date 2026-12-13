@@ -241,6 +241,9 @@ fn scoped_field(name: &str) -> Option<(&str, SemanticType)> {
     let (prefix, field) = name.split_once('_')?;
     match prefix {
         "billing" | "shipping" | "home" | "work" => {
+            if let Some(role) = address_line(field) {
+                return Some((prefix, role));
+            }
             let role = legacy_rule(field, &DataType::Text, "");
             if role.correlation_group() == Some(CorrelationGroup::Address) {
                 return Some((prefix, role));
@@ -324,6 +327,17 @@ fn entity_rule(table: &str, name: &str) -> Option<SemanticType> {
     (role != legacy_rule(name, &DataType::Text, table)).then_some(role)
 }
 
+fn address_line(field: &str) -> Option<SemanticType> {
+    match field {
+        "line1" | "line_1" | "street_address_1" | "street_address1" => {
+            Some(SemanticType::StreetAddress)
+        }
+        "line2" | "line_2" | "street_address_2" | "street_address2" | "address2" | "address_2"
+        | "address_line2" | "address_line_2" => Some(SemanticType::AddressLine2),
+        _ => None,
+    }
+}
+
 fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
     use SemanticType::*;
     if let Some((_, semantic)) = scoped_field(name) {
@@ -351,9 +365,15 @@ fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
         "timestamp" | "datetime" | "last_login" | "scheduled_for" => Timestamp,
         "uuid" => Uuid,
         "mobile_number" => Phone,
-        "middle_name" => FirstName,
-        "street_address_2" | "line1" | "line2" if matches!(table, "contacts" | "addresses") => {
-            StreetAddress
+        "middle_name" => MiddleName,
+        "line1" | "line_1" | "line2" | "line_2" => {
+            if !matches!(
+                normalize_column_name(table).rsplit('_').next(),
+                Some("contact" | "contacts" | "address" | "addresses")
+            ) {
+                return None;
+            }
+            return address_line(name);
         }
         "signed_up_at" | "signed_in_at" | "logged_in_at" => Timestamp,
         "logo_url" | "banner_url" | "cover_url" | "cover_image_url" => ImageUrl,
@@ -376,7 +396,7 @@ fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
         _ if name.ends_with("_url") => {
             return (legacy_rule(name, &DataType::Text, table) == Unknown).then_some(Url)
         }
-        _ => return None,
+        _ => return address_line(name),
     })
 }
 
@@ -1285,6 +1305,11 @@ mod tests {
             ("orders", "shipping_state", State),
             ("addresses", "state", State),
             ("users", "look_at", Unknown),
+            ("users", "middleName", MiddleName),
+            ("Addresses", "line1", StreetAddress),
+            ("user_addresses", "line2", AddressLine2),
+            ("invoices", "line2", Unknown),
+            ("orders", "billing_address_line_2", AddressLine2),
             ("users", "enabled", Unknown),
         ] {
             assert_eq!(

@@ -582,3 +582,39 @@ async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
         100
     );
 }
+
+#[tokio::test]
+async fn middle_names_and_secondary_address_lines_are_independent() {
+    let fixture = Fixture::new(
+        "CREATE TABLE contacts(first_name TEXT NOT NULL, middle_name TEXT NOT NULL,
+         last_name TEXT NOT NULL, line1 TEXT NOT NULL, line2 TEXT NOT NULL, street_address_2 TEXT NOT NULL);
+         CREATE TABLE Addresses(line1 TEXT NOT NULL, line2 TEXT NOT NULL);
+         CREATE TABLE user_addresses(line1 TEXT NOT NULL, line2 TEXT NOT NULL);
+         CREATE TABLE orders(shipping_address_line_1 TEXT NOT NULL, shipping_address_line_2 TEXT NOT NULL);", ""
+    ).await;
+    fixture.insert(&["--rows", "200"]);
+    assert!(
+        fixture
+            .count("SELECT count(*) FROM contacts WHERE middle_name <> first_name")
+            .await
+            > 180
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM contacts WHERE street_address_2 = line1")
+            .await,
+        0
+    );
+    for table in ["Addresses", "user_addresses", "contacts"] {
+        assert_eq!(
+            fixture
+                .count(&format!(
+                    "SELECT count(*) FROM {table} WHERE line2 <> line1
+            AND (line2 LIKE 'Suite %' OR line2 LIKE 'Unit %' OR line2 LIKE 'Apt %')"
+                ))
+                .await,
+            200
+        );
+    }
+    assert_eq!(fixture.count("SELECT count(*) FROM orders WHERE shipping_address_line_1 = shipping_address_line_2").await,0);
+}

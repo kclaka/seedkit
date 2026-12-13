@@ -79,7 +79,7 @@ pub fn generate_value(
 ) -> Value {
     let value = match semantic_type {
         // === Identity ===
-        SemanticType::FirstName => owned(FirstName().fake_with_rng(rng)),
+        SemanticType::FirstName | SemanticType::MiddleName => owned(FirstName().fake_with_rng(rng)),
         SemanticType::LastName => owned(LastName().fake_with_rng(rng)),
         SemanticType::FullName => owned(Name().fake_with_rng(rng)),
         SemanticType::Username => {
@@ -106,6 +106,10 @@ pub fn generate_value(
 
         // === Address ===
         SemanticType::StreetAddress => owned(StreetName().fake_with_rng(rng)),
+        SemanticType::AddressLine2 => {
+            let kind = ["Apt", "Suite", "Unit"][rng.random_range(0..3)];
+            owned(format!("{kind} {}", rng.random_range(1..1000)))
+        }
         SemanticType::City => owned(CityName().fake_with_rng(rng)),
         SemanticType::State => owned(StateName().fake_with_rng(rng)),
         SemanticType::ZipCode => owned(ZipCode().fake_with_rng(rng)),
