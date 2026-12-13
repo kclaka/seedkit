@@ -80,6 +80,28 @@ fn get_pg_url() -> Option<String> {
 }
 
 #[tokio::test]
+async fn nullable_sequence_defaults_are_left_to_postgres() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE t(seq bigint, label text NOT NULL);
+        CREATE SEQUENCE t_seq OWNED BY t.seq;
+        ALTER TABLE t ALTER COLUMN seq SET DEFAULT nextval('t_seq');",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, 38, 100).await;
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT count(DISTINCT seq) FROM t")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 100);
+}
+
+#[tokio::test]
 async fn sequence_fingerprints_ignore_search_path_without_changing_the_pooled_session() {
     let Some(url) = get_pg_url() else { return };
     let pool = sqlx::postgres::PgPoolOptions::new()

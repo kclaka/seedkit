@@ -711,17 +711,25 @@ impl GenerationPlan {
                     strategy
                 };
 
-                let null_probability =
-                    if column.nullable && !pk_columns.contains(&col_name.as_str()) {
-                        column_config
-                            .and_then(|cfg| cfg.null_rate)
-                            .unwrap_or(match semantic_type {
-                                SemanticType::DeletedAt => 0.8, // Most rows aren't soft-deleted
-                                _ => 0.05, // Small chance of NULL for nullable columns
-                            })
-                    } else {
-                        0.0
-                    };
+                // Explicit NULL suppresses a database default. Preserve the old
+                // draw only when replaying a pre-v5 lock.
+                let omitted = matches!(
+                    strategy,
+                    GenerationStrategy::AutoIncrement | GenerationStrategy::Skip
+                );
+                let null_probability = if column.nullable
+                    && !pk_columns.contains(&col_name.as_str())
+                    && !(generator_version.uses_semantics_v5() && omitted)
+                {
+                    column_config
+                        .and_then(|cfg| cfg.null_rate)
+                        .unwrap_or(match semantic_type {
+                            SemanticType::DeletedAt => 0.8, // Most rows aren't soft-deleted
+                            _ => 0.05, // Small chance of NULL for nullable columns
+                        })
+                } else {
+                    0.0
+                };
 
                 column_plans.push(ColumnGenerationPlan {
                     column_name: col_name.clone(),
@@ -845,11 +853,14 @@ fn fresh_version(
 ) -> GeneratorVersion {
     let mut constraints = !deferred.is_empty();
     for table in order.iter().filter_map(|name| schema.tables.get(name)) {
-        for col in table
-            .columns
-            .values()
-            .filter(|col| !col.is_generated && !col.is_auto_increment)
-        {
+        for col in table.columns.values().filter(|col| !col.is_generated) {
+            if col.is_auto_increment {
+                // PostgreSQL permits nullable columns with a nextval() default.
+                if schema.database_type == DatabaseType::PostgreSQL && col.nullable {
+                    return GeneratorVersion::SemanticsV5;
+                }
+                continue;
+            }
             let semantic = semantic_of(&table.name, &col.name).unwrap_or(SemanticType::Unknown);
             if unique_text(table, col, semantic)
                 || sqlite_unix_time(schema, col, semantic)

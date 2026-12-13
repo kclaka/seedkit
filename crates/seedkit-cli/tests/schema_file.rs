@@ -2,6 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::{Command, Output};
 
+use seedkit_core::{generate::random::GeneratorVersion, lock};
 use sqlx::SqlitePool;
 
 const SCHEMA: &str = "CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT NOT NULL UNIQUE);
@@ -97,13 +98,32 @@ fn pg_dump_selects_the_schema_resolves_external_enums_and_omits_sequence_columns
         error.contains("app, logs") && error.contains("--schema app"),
         "{error}"
     );
-    let args = [&file[..], &["--schema", "app", "--rows", "1"]].concat();
+    // Seed 38 used to draw NULL for seq, suppressing its PostgreSQL default.
+    let args = [
+        &file[..],
+        &["--schema", "app", "--rows", "1", "--seed", "38"],
+    ]
+    .concat();
     let sql = ok(seedkit(dir, &args));
     assert!(
         sql.contains(r#"INSERT INTO "app"."t" ("local_kind", "public_kind", "quoted", "label")"#),
         "{sql}"
     );
     assert!(sql.contains("'local', 'external', 'quoted'"), "{sql}");
+
+    let path = dir.join("seedkit.lock");
+    let mut lock = lock::read_lock_file(&path).unwrap();
+    assert_eq!(lock.generator_version, GeneratorVersion::SemanticsV5);
+    lock.generator_version = GeneratorVersion::FieldsV2;
+    lock::write_lock_file(&lock, &path).unwrap();
+    let replay = ok(seedkit(
+        dir,
+        &[&file[..], &["--schema", "app", "--from-lock"]].concat(),
+    ));
+    assert!(
+        replay.contains("(NULL, 'local', 'external', 'quoted', 'adipisci')"),
+        "{replay}"
+    );
 }
 
 #[tokio::test]
