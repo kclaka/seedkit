@@ -566,6 +566,7 @@ async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
     let fixture = Fixture::new(
         "CREATE TABLE contacts(
         work_email TEXT NOT NULL, author_email TEXT NOT NULL, first_name TEXT NOT NULL,
+        primary_email TEXT NOT NULL, email TEXT NOT NULL,
         last_name TEXT NOT NULL, author_name TEXT NOT NULL);",
         "",
     )
@@ -575,6 +576,8 @@ async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
         fixture
             .count(
                 "SELECT count(*) FROM contacts WHERE
+        work_email <> primary_email AND email NOT IN (work_email, primary_email) AND
+        instr(primary_email, lower(first_name || '.' || last_name))=1 AND
         instr(work_email, lower(first_name || '.' || last_name))=1 AND
         instr(author_email, lower(replace(author_name, ' ', '.')))=1"
             )
