@@ -13,7 +13,7 @@ A semantic type is SeedKit's name for the kind of data a column holds. SeedKit u
 semantic = "CompanyName"
 ```
 
-Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For primary or unique keys, SeedKit generates compact row identifiers using digits and lowercase letters. A one-character key can hold 36 such identifiers.
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
 
 The examples below are real SeedKit output.
 
@@ -138,7 +138,7 @@ These never contain real secrets.
 | --- | --- | --- |
 | `Uuid` | any `uuid` column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
 | `AutoIncrement` | serial and identity keys | left to the database |
-| `ExternalId` | `external_id`, `ref`, `reference_id`, or any other `*_id` | ext_SL73wCUzIPoW |
+| `ExternalId` | `external_id`, `ref`, `reference_id`, or another unmatched text `*_id` | ext_SL73wCUzIPoW |
 | `Sku` | `sku`, `product_code`, `item_code`, `part_number` | SKU-000001 |
 | `OrderNumber` | `order_number`, `order_no`, `order_ref` | ORD-00000001 |
 | `InvoiceNumber` | `invoice_number`, `invoice_no` | INV-00000001 |

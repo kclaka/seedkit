@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::classify::rules::{normalize_column_name, revised_rule};
+use crate::classify::rules::classification_changed;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
@@ -119,7 +119,11 @@ pub enum GenerationStrategy {
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
     /// A compact row key for otherwise unclassified unique text.
-    UniqueText { max_length: Option<u32> },
+    UniqueText {
+        offset: u64,
+        min_length: usize,
+        max_length: Option<u32>,
+    },
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
     /// Build a value in the syntax of an array, interval, XML, range, or point column.
@@ -212,8 +216,16 @@ impl ColumnGenerationPlan {
                 )
             }
             GenerationStrategy::UniqueText {
+                min_length,
                 max_length: Some(width),
-            } => 36usize.checked_pow(*width),
+                ..
+            } => {
+                if *min_length > *width as usize {
+                    Some(0)
+                } else {
+                    36usize.checked_pow(*width)
+                }
+            }
             GenerationStrategy::EnumValue { values } => Some(values.len()),
             _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
             GenerationStrategy::Range {
@@ -659,7 +671,23 @@ impl GenerationPlan {
                     && allowed_values.is_none()
                     && unique_text(table, column)
                 {
+                    use rand::Rng;
+                    // Rotate the key space once per column. Adjacent rows stay
+                    // distinct even under a case-insensitive one-character index.
+                    let offset = RandomStreams::new(seed, generator_version)
+                        .stream(table_name, 0, 0, "unique-text", col_name)
+                        .random_range(0..36u64.pow(8));
+                    let min_length = check_constraints
+                        .iter()
+                        .filter_map(|check| match check {
+                            ParsedCheck::MinLength { min, .. } => Some(min.saturating_add(1)),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(1);
                     GenerationStrategy::UniqueText {
+                        offset,
+                        min_length,
                         max_length: column.max_length,
                     }
                 } else {
@@ -772,11 +800,11 @@ fn unique_text(table: &Table, column: &Column) -> bool {
         && (table
             .primary_key
             .as_ref()
-            .is_some_and(|pk| pk.columns.contains(&column.name))
+            .is_some_and(|pk| pk.columns.as_slice() == [column.name.as_str()])
             || table
                 .unique_constraints
                 .iter()
-                .any(|u| u.columns.contains(&column.name)))
+                .any(|u| u.columns.as_slice() == [column.name.as_str()]))
 }
 
 /// Keep simple locks readable by earlier clients. Check the selected tables
@@ -795,12 +823,7 @@ fn fresh_version(
             .values()
             .filter(|col| !col.is_generated && !col.is_auto_increment)
         {
-            let revised = revised_rule(
-                &normalize_column_name(&col.name),
-                &col.data_type,
-                &table.name,
-            );
-            if revised.is_some()
+            if classification_changed(table, col)
                 || (unique_text(table, col)
                     && classifications
                         .get(&(table.name.clone(), col.name.clone()))

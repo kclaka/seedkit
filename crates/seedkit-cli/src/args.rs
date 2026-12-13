@@ -186,6 +186,10 @@ pub struct IntrospectArgs {
     #[command(flatten)]
     pub schema_file: SchemaFile,
 
+    /// Show classifications for replay, including stored semantic overrides
+    #[arg(long)]
+    pub from_lock: bool,
+
     /// Output format
     #[arg(long, default_value = "table")]
     pub format: IntrospectFormat,

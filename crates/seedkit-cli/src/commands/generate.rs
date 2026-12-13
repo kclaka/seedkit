@@ -128,33 +128,10 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         }
     }
 
-    // If --from-lock, load the lock file and validate schema hash
-    let lock_path = Path::new(lock::LOCK_FILE_NAME);
-    let restored_lock = if args.from_lock {
-        if !lock_path.exists() {
-            bail!(
-                "No {} found in current directory. Run `seedkit generate` first to create one.",
-                lock::LOCK_FILE_NAME
-            );
-        }
-        let lf = lock::read_lock_file(lock_path)?;
-
-        if !args.force {
-            let report = seedkit_core::check::check_lock(&lf, &schema);
-            if report.has_drift {
-                bail!(
-                    "Schema has changed since {} was created.\n{}\n\n\
-                     Run with --force to regenerate, or delete {} and run fresh.",
-                    lock::LOCK_FILE_NAME,
-                    report.summary(),
-                    lock::LOCK_FILE_NAME,
-                );
-            }
-        }
-        Some(lf)
-    } else {
-        None
-    };
+    let restored_lock = args
+        .from_lock
+        .then(|| read_verified_lock(&schema, args.force))
+        .transpose()?;
 
     // Phase 2: Analyze dependencies
     let pb2 = ProgressBar::new_spinner();
@@ -708,9 +685,34 @@ async fn enhance_with_llm(
     Ok((merged, ai_cache))
 }
 
+pub(super) fn read_verified_lock(schema: &DatabaseSchema, force: bool) -> Result<LockFile> {
+    let lock_path = Path::new(lock::LOCK_FILE_NAME);
+    if !lock_path.exists() {
+        bail!(
+            "No {} found in current directory. Run `seedkit generate` first to create one.",
+            lock::LOCK_FILE_NAME
+        );
+    }
+    let lf = lock::read_lock_file(lock_path)?;
+
+    if !force {
+        let report = seedkit_core::check::check_lock(&lf, schema);
+        if report.has_drift {
+            bail!(
+                "Schema has changed since {} was created.\n{}\n\n\
+                     Run `seedkit generate --from-lock --force` to regenerate, or delete {} and run fresh.",
+                lock::LOCK_FILE_NAME,
+                report.summary(),
+                lock::LOCK_FILE_NAME,
+            );
+        }
+    }
+    Ok(lf)
+}
+
 /// Restore AI classifications from a lock file into the classification map.
 #[allow(clippy::type_complexity)]
-fn restore_ai_from_lock(
+pub(super) fn restore_ai_from_lock(
     rule_classifications: &BTreeMap<(String, String), SemanticType>,
     lock_file: &LockFile,
 ) -> (
