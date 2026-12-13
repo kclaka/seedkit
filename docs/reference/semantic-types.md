@@ -49,7 +49,7 @@ The examples below are real SeedKit output.
 | `Latitude` | `lat`, `latitude` | 39.192275 |
 | `Longitude` | `lng`, `lon`, `longitude` | -111.037971 |
 
-Billing and shipping addresses form separate groups. For example, `shipping_city`, `shipping_state` and `shipping_zip_code` share one location. Likewise, `author_name` and `author_email` describe the same person, independently of `customer_name` and `customer_email`.
+Billing and shipping addresses form separate groups. For example, `shipping_city`, `shipping_state` and `shipping_zip_code` share one location. Likewise, `author_name` and `author_email` describe the same person, independently of `customer_name` and `customer_email`. Without a matching prefixed name, a field such as `work_email` uses the row’s `first_name` and `last_name` when available.
 
 SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and invoices. For an address in these tables, use `shipping_state` or set `semantic = "State"`.
 

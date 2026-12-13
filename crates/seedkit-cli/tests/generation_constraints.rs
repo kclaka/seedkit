@@ -504,3 +504,25 @@ async fn scoped_contacts_and_addresses_use_separate_streams() {
             > 80
     );
 }
+
+#[tokio::test]
+async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
+    let fixture = Fixture::new(
+        "CREATE TABLE contacts(
+        work_email TEXT NOT NULL, author_email TEXT NOT NULL, first_name TEXT NOT NULL,
+        last_name TEXT NOT NULL, author_name TEXT NOT NULL);",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "100"]);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM contacts WHERE
+        instr(work_email, lower(first_name || '.' || last_name))=1 AND
+        instr(author_email, lower(replace(author_name, ' ', '.')))=1"
+            )
+            .await,
+        100
+    );
+}

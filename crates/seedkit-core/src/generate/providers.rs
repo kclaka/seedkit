@@ -238,14 +238,19 @@ pub fn generate_value(
             let base = base_time - ChronoDuration::days(days_ago);
             Value::Timestamp(base)
         }
-        SemanticType::StartDate | SemanticType::EndDate
-        | SemanticType::StartTimestamp | SemanticType::EndTimestamp => {
+        SemanticType::StartDate
+        | SemanticType::EndDate
+        | SemanticType::StartTimestamp
+        | SemanticType::EndTimestamp => {
             let days = match semantic_type {
                 SemanticType::StartDate | SemanticType::StartTimestamp => rng.random_range(-30..90),
                 _ => rng.random_range(30..180),
             };
             let date = base_time.date() + ChronoDuration::days(days);
-            if matches!(semantic_type, SemanticType::StartDate | SemanticType::EndDate) {
+            if matches!(
+                semantic_type,
+                SemanticType::StartDate | SemanticType::EndDate
+            ) {
                 Value::Date(date)
             } else {
                 Value::Timestamp(date.and_time(random_time(rng)))
