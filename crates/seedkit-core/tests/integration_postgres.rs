@@ -1389,6 +1389,8 @@ async fn native_types_win_over_incompatible_names() {
     );
     CREATE TABLE contacts (
         code VARCHAR(32) PRIMARY KEY CHECK (length(code) > 8),
+        first_name TEXT NOT NULL, middle_name TEXT NOT NULL, last_name TEXT NOT NULL,
+        line1 TEXT NOT NULL, line2 TEXT NOT NULL,
         expires_at TIMESTAMP NOT NULL, birth_date TIMESTAMP NOT NULL
     );",
     )
@@ -1406,10 +1408,16 @@ async fn native_types_win_over_incompatible_names() {
     let valid: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM contacts
          WHERE expires_at > '2025-01-01' AND birth_date < '2008-01-01'
-         AND length(code) > 8",
+         AND length(code) > 8 AND line1 <> line2",
     )
     .fetch_one(&pool)
     .await
     .unwrap();
     assert_eq!(valid, 200);
+    let independent: i64 =
+        sqlx::query_scalar("SELECT COUNT(*) FROM contacts WHERE middle_name <> first_name")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(independent > 180);
 }
