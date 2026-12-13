@@ -119,6 +119,8 @@ An enum column named `state` is treated as a Status instead.
 | `DateOnly` | any other `date` column | 2026-09-09 |
 | `TimeOnly` | any `time` column | 14:28:32 |
 
+MySQL `TIMESTAMP` columns store birthdays at midnight, so the earliest generated birthday is January 2, 1970. Use `DATE` or `DATETIME` for older birthdays.
+
 CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, and so are StartDate and EndDate.
 
 ## Security

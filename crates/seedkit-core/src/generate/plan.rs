@@ -118,6 +118,8 @@ pub enum GenerationStrategy {
     },
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
+    /// Adult birthdays that fit the signed Unix timestamp range.
+    MySqlBirthDate,
     /// A compact row key for otherwise unclassified unique text.
     UniqueText {
         offset: u64,
@@ -166,13 +168,17 @@ pub struct CorrelationGroupPlan {
 
 /// Both live MySQL types and DDL map TIMESTAMP and DATETIME to Timestamp.
 /// Only the former stores seconds in the signed Unix timestamp range.
+fn mysql_timestamp(db: DatabaseType, col: &Column) -> bool {
+    db == DatabaseType::MySQL && col.raw_type.eq_ignore_ascii_case("timestamp")
+}
+
 pub fn time_range_error(
     db: DatabaseType,
     col: &Column,
     time: chrono::NaiveDateTime,
 ) -> Option<&'static str> {
     use chrono::Datelike;
-    if db == DatabaseType::MySQL && col.raw_type.eq_ignore_ascii_case("timestamp") {
+    if mysql_timestamp(db, col) {
         return (!(1..=i64::from(i32::MAX)).contains(&time.and_utc().timestamp())).then_some(
             "MySQL TIMESTAMP requires 1970-01-01T00:00:01Z through 2038-01-19T03:14:07Z",
         );
@@ -601,6 +607,11 @@ impl GenerationPlan {
                     }
                 } else if let Some(&group_index) = correlated_columns.get(col_name) {
                     GenerationStrategy::Correlated { group_index }
+                } else if generator_version.uses_semantics_v5()
+                    && semantic_type == SemanticType::BirthDate
+                    && mysql_timestamp(schema.database_type, column)
+                {
+                    GenerationStrategy::MySqlBirthDate
                 } else {
                     GenerationStrategy::SemanticProvider
                 };
@@ -824,6 +835,9 @@ fn fresh_version(
             .filter(|col| !col.is_generated && !col.is_auto_increment)
         {
             if classification_changed(table, col)
+                || (mysql_timestamp(schema.database_type, col)
+                    && classifications.get(&(table.name.clone(), col.name.clone()))
+                        == Some(&SemanticType::BirthDate))
                 || (unique_text(table, col)
                     && classifications
                         .get(&(table.name.clone(), col.name.clone()))
