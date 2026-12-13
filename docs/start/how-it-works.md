@@ -84,4 +84,4 @@ The rows go to a [SQL file, COPY file, JSON, CSV](/guides/output-formats.md), or
 
 Finally SeedKit writes [`seedkit.lock`](/guides/lock-files.md), which records everything needed to produce the same rows again.
 
-For a side-by-side example, [compare SeedKit with a Faker script](/compare/faker.md) that creates the same customers and orders in SQLite.
+For a worked example, [compare SeedKit with a Faker script](/compare/faker.md) that fills the same five tables in SQLite, then survives a migration.

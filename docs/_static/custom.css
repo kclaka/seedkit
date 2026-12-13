@@ -99,3 +99,39 @@ div.body h2 span.pre,
 div.body h3 span.pre {
     white-space: normal;
 }
+
+/* Comparison pages: two boxes side by side, stacked on phones. */
+div.body div.compare-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 1em;
+    margin: 1.2em 0;
+}
+
+div.body div.compare-grid div.admonition.verdict {
+    margin: 0;
+    padding: 0.6em 1.1em 0.4em;
+}
+
+div.body div.compare-grid div.admonition.verdict ul {
+    margin: 0.4em 0 0.6em 1.1em;
+    padding: 0;
+}
+
+div.body div.admonition.verdict-seedkit {
+    background-color: #EEF5EE;
+    border-color: #A9CBA9;
+}
+
+@media screen and (max-width: 640px) {
+    div.body div.compare-grid {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}
+
+/* Terminal output in the boxes wraps, so the important part stays visible. */
+div.body div.compare-grid div.highlight pre {
+    font-size: 0.8em;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}

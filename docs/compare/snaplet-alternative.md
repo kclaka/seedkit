@@ -9,6 +9,34 @@ myst:
 
 SeedKit is a local alternative to Snaplet Seed for PostgreSQL, MySQL and SQLite. Describe your fixture in a TOML file, generate SQL and replay it from a lock file.
 
+::::{container} compare-grid
+:::{admonition} Choose SeedKit if
+:class: verdict verdict-seedkit
+
+- your fixtures are row counts, relationships, and a few pinned values
+- you want plain SQL you can commit and load anywhere
+- you'd rather not maintain a generated client
+:::
+
+:::{admonition} Keep Snaplet Seed if
+:class: verdict
+
+- fixtures call TypeScript functions or import application code
+- records need branching logic that a config file can't express
+:::
+::::
+
+## At a glance
+
+| | Snaplet Seed (community) | SeedKit |
+| --- | --- | --- |
+| You write | TypeScript that calls a client generated from your database | A TOML file of row counts, links, and pinned values |
+| Runs on | Node.js | One binary, installed with pip, npm, or Cargo |
+| After a schema change | Regenerate the client with `npx @snaplet/seed sync` | `seedkit check` reports the drift, then regenerate |
+| Your own functions and imports | Yes | No |
+| Same data every run | Deterministic generation | Same seed, or replay the lock file |
+| Optional AI | Text examples, with an OpenAI or Groq key | [Column classification](/guides/ai-classification.md), with an Anthropic, OpenAI, or Gemini key |
+
 ## What happened to Snaplet?
 
 [Snaplet wound down in 2024](https://supabase.com/blog/snaplet-is-now-open-source) and released its tools as open source. The right migration depends on which product you used.
