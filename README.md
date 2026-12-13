@@ -75,7 +75,7 @@ SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--d
 - **Constraints.** Unique columns and indexes, `CHECK` lists and ranges, enum types, and column lengths.
 - **Realistic values.** SeedKit infers [semantic types](https://seedkit.org/reference/semantic-types/) from column names and keeps related values consistent. A city sits in its state, and `created_at` comes before `updated_at`.
 - **Reproducible data.** `seedkit.lock` records the seed and settings, so `--from-lock` gives teammates and CI the same rows.
-- **Control when you need it.** Per-column value lists, patterns, ranges, and NULL rates in `seedkit.toml`, plus locales, named scenarios, and distributions sampled from production.
+- **Control when you need it.** Per-column value lists, patterns, ranges, and NULL rates in [`seedkit.toml`](https://seedkit.org/guides/configuration/#editor-support), plus locales, named scenarios, and distributions sampled from production.
 - **Any output.** SQL, PostgreSQL `COPY`, JSON, CSV, or direct inserts. SQL, `COPY`, and direct inserts run in one transaction, so a failure leaves the database as it was.
 - **CI checks.** `seedkit check` fails a build when the schema drifts from the lock file.
 
@@ -84,7 +84,7 @@ SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--d
 The full documentation is at **[seedkit.org](https://seedkit.org)**. Good places to start:
 
 - [How it works](https://seedkit.org/start/how-it-works/): what SeedKit does with each part of a schema
-- [Configuration file](https://seedkit.org/guides/configuration/) covers project defaults and [editor autocomplete for `seedkit.toml`](https://seedkit.org/guides/configuration/#editor-support)
+- [Configuration file](https://seedkit.org/guides/configuration/): connection settings, row counts, and per-table options
 - [Column generators](https://seedkit.org/guides/column-generators/): control the values of any column
 - [Continuous integration](https://seedkit.org/guides/ci/): drift checks and seeded test databases
 - [Command reference](https://seedkit.org/reference/cli/): every command and flag

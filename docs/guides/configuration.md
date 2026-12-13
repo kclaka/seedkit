@@ -50,6 +50,8 @@ In other editors that support JSON Schema for TOML, associate [the SeedKit schem
 
 Your editor can suggest semantic types and flag mistakes like setting both `values` and `range` on one column. SeedKit still checks rules that depend on other values or on your database, such as matching each weight to a value and checking that a column exists.
 
+Editors can lose some TOML type information when validating against JSON Schema. Write row counts as integers like `rows = 2`. SeedKit rejects `rows = 2.0`. Quote dates in value lists and scenario records, for example `values = ["2024-01-01"]`, so TOML reads them as strings.
+
 ## Connecting to the database
 
 SeedKit uses the first database URL it finds, in this order:

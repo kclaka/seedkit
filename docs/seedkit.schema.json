@@ -90,8 +90,9 @@
         "additionalProperties": false,
         "properties": {
           "values": {
-            "description": "Pick from these literal values.",
+            "description": "Pick from one or more literal values.",
             "type": "array",
+            "minItems": 1,
             "items": { "$ref": "#/definitions/literal" }
           },
           "weights": {
@@ -100,7 +101,7 @@
             "items": { "type": "number" }
           },
           "pattern": {
-            "description": "Use # for a digit, ? for an uppercase letter, {row} for the row number or {row:06} to pad it to six digits.",
+            "description": "Use # for a digit, ? for an uppercase letter, {row} for the row number or {row:06} to pad it to six digits. A backslash escapes the next character. For a literal #, use `pattern = '\\#'`.",
             "type": "string",
             "minLength": 1,
             "examples": ["INV-{row:06}", "??-####"]

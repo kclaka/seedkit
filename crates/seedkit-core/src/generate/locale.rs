@@ -53,6 +53,11 @@ const CODES: [(Locale, &str); 11] = [
 ];
 
 impl Locale {
+    /// Canonical locale codes accepted by SeedKit.
+    pub fn codes() -> impl Iterator<Item = &'static str> {
+        CODES.iter().map(|&(_, code)| code)
+    }
+
     /// Whether this locale has its own data for a type. Where `fake` lacks
     /// it, the locale would mix local names into English templates
     /// ("加藤 shire") or return US states, so the English generators are used.
@@ -174,7 +179,7 @@ impl FromStr for Locale {
             .find(|(_, code)| code.to_ascii_lowercase() == normalized)
             .map(|(locale, _)| *locale)
             .ok_or_else(|| {
-                let supported: Vec<&str> = CODES.iter().map(|(_, code)| *code).collect();
+                let supported: Vec<_> = Self::codes().collect();
                 format!(
                     "unknown locale '{value}'; supported: {}",
                     supported.join(", ")
