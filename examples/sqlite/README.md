@@ -21,7 +21,3 @@ With [SeedKit](https://seedkit.org/start/installation/) 2.2 or later and the SQL
 ```
 
 [The schema](schema.sql) defines the foreign key and checks. [The query](orders.sql) joins the first five orders to their customers. The final command compares the database schema with `seedkit.lock`.
-
-## Record the demo
-
-Run `vhs examples/sqlite/readme.tape` from the repository root with [VHS](https://github.com/charmbracelet/vhs) 2, FFmpeg and Fira Code installed. The [recording script](readme.tape) writes [demo.gif](demo.gif).
