@@ -1,12 +1,12 @@
 ---
 myst:
   html_meta:
-    description: "SeedKit generates realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite."
+    description: "SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite."
 ---
 
 # SeedKit
 
-SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite. It reads your schema and writes rows that satisfy its foreign keys, unique and check constraints, and enum types, so the data loads on the first try. The same seed gives the same rows on every machine.
+SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite. It uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
 ```console
 $ pip install seedkit

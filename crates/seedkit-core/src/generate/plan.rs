@@ -5,6 +5,7 @@ use crate::classify::rules::classification_changed;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::providers::{ORDER_STATUSES, PAYMENT_STATUSES, TASK_STATUSES};
 use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
@@ -245,11 +246,13 @@ impl ColumnGenerationPlan {
                 let (lo, hi) = integer_bounds(*min, *max);
                 usize::try_from((hi as i128 - lo as i128 + 1).max(1)).ok()
             }
-            GenerationStrategy::SemanticProvider
-                if self.semantic_type == SemanticType::BooleanFlag =>
-            {
-                Some(2)
-            }
+            GenerationStrategy::SemanticProvider => match self.semantic_type {
+                SemanticType::BooleanFlag => Some(2),
+                SemanticType::OrderStatus => Some(ORDER_STATUSES.len()),
+                SemanticType::PaymentStatus => Some(PAYMENT_STATUSES.len()),
+                SemanticType::TaskStatus => Some(TASK_STATUSES.len()),
+                _ => None,
+            },
             _ => None,
         }
     }
@@ -401,10 +404,22 @@ impl GenerationPlan {
             })
             .collect();
 
+        // Resolve configured providers consistently for version selection,
+        // correlation grouping and the actual column strategy.
+        let semantic_of = |table: &String, column: &String| {
+            column_overrides
+                .get(&format!("{table}.{column}"))
+                .and_then(|cfg| cfg.semantic)
+                .or_else(|| {
+                    classifications
+                        .get(&(table.clone(), column.clone()))
+                        .copied()
+                })
+        };
         let generator_version = locked_version.unwrap_or_else(|| {
             fresh_version(
                 schema,
-                classifications,
+                semantic_of,
                 insertion_order,
                 &deferred_edges,
                 !ratio_lookup.is_empty(),
@@ -464,19 +479,8 @@ impl GenerationPlan {
             let mut correlated_columns: HashMap<String, usize> = HashMap::new();
 
             let writable_columns = || table.columns.iter().filter(|(_, c)| !c.is_generated);
-            // A configured `semantic` replaces the naming rules' choice.
-            let semantic_of = |col_name: &String| {
-                column_overrides
-                    .get(&format!("{table_name}.{col_name}"))
-                    .and_then(|cfg| cfg.semantic)
-                    .or_else(|| {
-                        classifications
-                            .get(&(table_name.clone(), col_name.clone()))
-                            .copied()
-                    })
-            };
-            let fields =
-                writable_columns().filter_map(|(name, _)| semantic_of(name).map(|st| (name, st)));
+            let fields = writable_columns()
+                .filter_map(|(name, _)| semantic_of(table_name, name).map(|st| (name, st)));
             for ((group, scope), columns) in
                 group_columns(fields, generator_version.uses_semantics_v5())
             {
@@ -504,7 +508,8 @@ impl GenerationPlan {
                 .unwrap_or_default();
 
             for (col_name, column) in writable_columns() {
-                let semantic_type = semantic_of(col_name).unwrap_or(SemanticType::Unknown);
+                let semantic_type =
+                    semantic_of(table_name, col_name).unwrap_or(SemanticType::Unknown);
 
                 // Check for user-configured column overrides (seedkit.toml)
                 let col_key = format!("{}.{}", table_name, col_name);
@@ -615,8 +620,11 @@ impl GenerationPlan {
                     GenerationStrategy::SemanticProvider
                 };
 
+                let unix_seconds = generator_version.uses_semantics_v5()
+                    && sqlite_unix_time(schema, column, semantic_type);
                 let use_numeric_fallback = if generator_version.uses_constraints() {
                     column.data_type.is_numeric()
+                        && !unix_seconds
                         && !numeric_provider(semantic_type)
                         && matches!(
                             strategy,
@@ -676,10 +684,9 @@ impl GenerationPlan {
                 };
 
                 let strategy = if generator_version.uses_semantics_v5()
-                    && semantic_type == SemanticType::Unknown
                     && matches!(strategy, GenerationStrategy::SemanticProvider)
                     && allowed_values.is_none()
-                    && unique_text(table, column)
+                    && unique_text(table, column, semantic_type)
                 {
                     use rand::Rng;
                     // Rotate the key space once per column. Adjacent rows stay
@@ -805,8 +812,18 @@ pub fn filter_insertion_order(
         .collect()
 }
 
-fn unique_text(table: &Table, column: &Column) -> bool {
-    column.data_type.is_string()
+fn sqlite_unix_time(schema: &DatabaseSchema, column: &Column, semantic: SemanticType) -> bool {
+    schema.database_type == DatabaseType::SQLite
+        && column.data_type.is_integer()
+        && matches!(
+            semantic,
+            SemanticType::CreatedAt | SemanticType::UpdatedAt | SemanticType::DeletedAt
+        )
+}
+
+fn unique_text(table: &Table, column: &Column, semantic: SemanticType) -> bool {
+    (semantic == SemanticType::Unknown || semantic.is_label())
+        && column.data_type.is_string()
         && (table
             .primary_key
             .as_ref()
@@ -821,7 +838,7 @@ fn unique_text(table: &Table, column: &Column) -> bool {
 /// before planning, since the version also determines column strategies.
 fn fresh_version(
     schema: &DatabaseSchema,
-    classifications: &BTreeMap<(String, String), SemanticType>,
+    semantic_of: impl Fn(&String, &String) -> Option<SemanticType>,
     order: &[String],
     deferred: &[DeferredEdge],
     sampled_ratios: bool,
@@ -833,14 +850,12 @@ fn fresh_version(
             .values()
             .filter(|col| !col.is_generated && !col.is_auto_increment)
         {
-            if classification_changed(table, col)
-                || (mysql_timestamp(schema.database_type, col)
-                    && classifications.get(&(table.name.clone(), col.name.clone()))
-                        == Some(&SemanticType::BirthDate))
-                || (unique_text(table, col)
-                    && classifications
-                        .get(&(table.name.clone(), col.name.clone()))
-                        .is_none_or(|st| *st == SemanticType::Unknown))
+            let semantic = semantic_of(&table.name, &col.name).unwrap_or(SemanticType::Unknown);
+            if unique_text(table, col, semantic)
+                || sqlite_unix_time(schema, col, semantic)
+                || classification_changed(table, col)
+                || (semantic == SemanticType::BirthDate
+                    && mysql_timestamp(schema.database_type, col))
             {
                 return GeneratorVersion::SemanticsV5;
             }

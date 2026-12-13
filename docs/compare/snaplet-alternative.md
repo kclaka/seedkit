@@ -48,11 +48,11 @@ SeedKit writes a SQL file you can review, commit, and load anywhere: `psql`, a D
 
 ### Production's shape, without production's rows
 
-Snapshot copied real rows and masked them. SeedKit's [production sampling](/guides/sampling.md) takes a different approach: it measures statistics such as how often each status appears and how many projects each workspace has, and generates new rows that follow them. No rows are copied, and personal data such as names and emails is skipped.
+Snapshot copied real rows and masked them. SeedKit's [production sampling](/guides/sampling.md) takes a different approach: it measures statistics such as how often each status appears and how many projects each workspace has, and generates new rows that follow them. SeedKit skips text by default. Columns you select with `--allow-text` can put their original labels in the profile.
 
-### Every row loads on the first try
+### Insert order and constraints
 
-SeedKit orders tables by their foreign keys, breaks circular references, and keeps unique columns, `CHECK` lists and ranges, enums, and column lengths valid, all read from the schema. See [how it works](/start/how-it-works.md).
+SeedKit follows foreign keys and handles cycles with nullable references. It reads unique keys, supported `CHECK` expressions, enum labels and column lengths. [`seedkit plan`](/reference/cli/plan.md) can flag common conflicts before a load. The database still checks the final rows.
 
 ### One binary, three databases
 

@@ -28,6 +28,36 @@ fn borrowed(s: &'static str) -> Value {
     Value::String(Cow::Borrowed(s))
 }
 
+pub(super) const ORDER_STATUSES: &[&str] =
+    &["pending", "confirmed", "shipped", "delivered", "cancelled"];
+pub(super) const PAYMENT_STATUSES: &[&str] = &["pending", "paid", "failed", "refunded"];
+pub(super) const TASK_STATUSES: &[&str] = &["todo", "in_progress", "blocked", "done"];
+
+fn pick(rng: &mut impl Rng, choices: &[&'static str]) -> Value {
+    borrowed(choices[rng.random_range(0..choices.len())])
+}
+
+const AREAS: &[&str] = &[
+    "Billing",
+    "Search",
+    "Checkout",
+    "Reporting",
+    "Analytics",
+    "Mobile",
+    "Onboarding",
+    "Support",
+];
+const NAMES: &[&str] = &[
+    "Atlas", "Beacon", "Cedar", "Harbor", "Juniper", "Maple", "Orion", "Summit", "Willow",
+    "Meridian",
+];
+
+fn phrase(rng: &mut impl Rng, left: &[&str], right: &[&str]) -> String {
+    let first = left[rng.random_range(0..left.len())];
+    let second = right[rng.random_range(0..right.len())];
+    format!("{first} {second}")
+}
+
 fn random_time(rng: &mut impl Rng) -> NaiveTime {
     let hour = rng.random_range(0..24) as u32;
     let min = rng.random_range(0..60) as u32;
@@ -49,7 +79,7 @@ pub fn generate_value(
 ) -> Value {
     let value = match semantic_type {
         // === Identity ===
-        SemanticType::FirstName => owned(FirstName().fake_with_rng(rng)),
+        SemanticType::FirstName | SemanticType::MiddleName => owned(FirstName().fake_with_rng(rng)),
         SemanticType::LastName => owned(LastName().fake_with_rng(rng)),
         SemanticType::FullName => owned(Name().fake_with_rng(rng)),
         SemanticType::Username => {
@@ -76,6 +106,10 @@ pub fn generate_value(
 
         // === Address ===
         SemanticType::StreetAddress => owned(StreetName().fake_with_rng(rng)),
+        SemanticType::AddressLine2 => {
+            let kind = ["Apt", "Suite", "Unit"][rng.random_range(0..3)];
+            owned(format!("{kind} {}", rng.random_range(1..1000)))
+        }
         SemanticType::City => owned(CityName().fake_with_rng(rng)),
         SemanticType::State => owned(StateName().fake_with_rng(rng)),
         SemanticType::ZipCode => owned(ZipCode().fake_with_rng(rng)),
@@ -88,6 +122,76 @@ pub fn generate_value(
         // === Company ===
         SemanticType::CompanyName => owned(CompanyName().fake_with_rng(rng)),
         SemanticType::JobTitle => owned(Profession().fake_with_rng(rng)),
+        SemanticType::ProjectName => {
+            let project = phrase(
+                rng,
+                AREAS,
+                &[
+                    "Redesign",
+                    "Migration",
+                    "Pilot",
+                    "Rollout",
+                    "Refresh",
+                    "Upgrade",
+                    "Launch",
+                    "Integration",
+                ],
+            );
+            let code = NAMES[rng.random_range(0..NAMES.len())];
+            owned(format!("{code} {project}"))
+        }
+        SemanticType::TeamName => owned(phrase(
+            rng,
+            AREAS,
+            &[
+                "Engineering",
+                "Design",
+                "Operations",
+                "Platform",
+                "Research",
+                "Product",
+            ],
+        )),
+        SemanticType::WorkspaceName => owned(phrase(
+            rng,
+            NAMES,
+            &["Studio", "Labs", "Partners", "Group", "Digital", "Works"],
+        )),
+        SemanticType::EventName => owned(phrase(
+            rng,
+            AREAS,
+            &[
+                "Workshop",
+                "Review",
+                "Demo",
+                "Planning Session",
+                "Retrospective",
+                "Kickoff",
+            ],
+        )),
+        SemanticType::PlanName => owned(phrase(
+            rng,
+            &["Starter", "Pro", "Business", "Enterprise"],
+            &["Monthly", "Annual"],
+        )),
+        SemanticType::TaskTitle => owned(phrase(
+            rng,
+            &[
+                "Review", "Update", "Test", "Document", "Verify", "Simplify", "Audit", "Refine",
+            ],
+            &[
+                "the checkout flow",
+                "invoice exports",
+                "account settings",
+                "the signup form",
+                "search filters",
+                "the onboarding guide",
+                "email templates",
+                "access rules",
+                "the mobile layout",
+                "dashboard queries",
+            ],
+        )),
         SemanticType::Department => {
             let depts = [
                 "Engineering",
@@ -292,6 +396,9 @@ pub fn generate_value(
         )),
 
         // === Status/Enum (static — zero allocation via Cow::Borrowed) ===
+        SemanticType::OrderStatus => pick(rng, ORDER_STATUSES),
+        SemanticType::PaymentStatus => pick(rng, PAYMENT_STATUSES),
+        SemanticType::TaskStatus => pick(rng, TASK_STATUSES),
         SemanticType::Status => {
             let statuses = ["active", "inactive", "pending", "suspended"];
             borrowed(statuses[rng.random_range(0..statuses.len())])

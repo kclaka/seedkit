@@ -95,11 +95,11 @@ Locks written before SeedKit introduced per-column streams replay with the origi
 
 `lock_version` describes the file format. `generator_version` selects the rules for planning and generating rows. Replaying a lock keeps its generator even when SeedKit updates the file format.
 
-The `semantics-v5` generator respects native SQL types when inferring values and gives unrecognized unique text columns distinct keys. It also recognizes more text dates and contact fields, separates billing and shipping addresses, and orders start and end times. Replaying older locks keeps their original column classifications, including any incorrect matches. Generate a fresh lock to pick up the fixes.
+The `semantics-v5` generator respects native SQL types when inferring values and gives unrecognized unique text columns distinct keys. It also recognizes more text dates and contact fields, separates billing and shipping addresses, orders start and end times, and generates project names and task titles. Replaying older locks keeps their original column classifications, including any incorrect matches. Generate a fresh lock to pick up the fixes.
 
 The `constraints-v4` generator applies null rates to deferred foreign keys, retries supported checks, and uses whole numbers for integer columns. Earlier generators keep their original random draws, numeric providers, rounding, and deferred update order. To adopt the new rules, generate a fresh lock without `--from-lock`.
 
-SeedKit keeps the earlier generator when the new rules leave the classifications and generation strategies unchanged. For example, an ordinary `created_at TIMESTAMP` still works with `fields-v2`. Older binaries cannot read a generator version they don't recognize.
+SeedKit keeps the earlier generator when the new rules leave the classifications and generation strategies unchanged. For example, an ordinary `created_at TIMESTAMP` still works with `fields-v2`. SeedKit 2.2.0 cannot read `semantics-v5` locks. Upgrade everyone who replays a lock before committing one with a new generator version.
 
 SeedKit rejects an unsafe cycle configuration before export even on replay. If the error names a deferred key with a `values`, `pattern`, or `range` override, remove the override or choose another [cycle break point](/reference/configuration.md#graph) and generate a fresh lock.
 

@@ -65,7 +65,7 @@ impl Locale {
         use Locale::*;
         use SemanticType as T;
         match semantic {
-            T::FirstName | T::LastName | T::FullName | T::DisplayName => self != En,
+            T::FirstName | T::MiddleName | T::LastName | T::FullName | T::DisplayName => self != En,
             T::City => matches!(self, DeDe | ItIt | PtPt),
             T::StreetAddress => matches!(self, CyGb | DeDe | FrFr | ItIt | PtBr | PtPt),
             T::State => matches!(self, DeDe | ItIt | PtBr | PtPt),
@@ -106,7 +106,9 @@ fn localized<L: CityNameGenFn>(
     rng: &mut impl Rng,
 ) -> Option<Value> {
     let text: String = match semantic {
-        SemanticType::FirstName => name::FirstName(locale).fake_with_rng(rng),
+        SemanticType::FirstName | SemanticType::MiddleName => {
+            name::FirstName(locale).fake_with_rng(rng)
+        }
         SemanticType::LastName => name::LastName(locale).fake_with_rng(rng),
         SemanticType::FullName | SemanticType::DisplayName => name::Name(locale).fake_with_rng(rng),
         SemanticType::Phone => phone::PhoneNumber(locale).fake_with_rng(rng),

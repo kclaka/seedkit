@@ -37,11 +37,11 @@ In Mockaroo, you define each field in the schema editor, or derive fields from e
 
 ### Every table at once, already linked
 
-Mockaroo builds one file at a time. To link orders to customers, you download the customers, upload them as a [dataset](https://www.mockaroo.com/help/list), and point a field at it, once for each foreign key. SeedKit follows every foreign key across the whole schema, inserts parents first, and breaks circular references for you.
+Mockaroo builds one file at a time. To link orders to customers, you download the customers, upload them as a [dataset](https://www.mockaroo.com/help/list), and point a field at it, once for each foreign key. SeedKit follows foreign keys, inserts parents first and handles cycles with nullable references.
 
-### Constraints are respected without asking
+### Insert order and constraints
 
-Unique columns, unique pairs, `CHECK` lists and ranges, enums, and column lengths come from the schema, so the rows load on the first try. In Mockaroo, you choose types and lists that match each rule yourself, and the database tells you if one doesn't.
+SeedKit reads unique keys, supported `CHECK` expressions, enum labels and column lengths from the schema. In Mockaroo, you choose types and lists that match each rule. Run [`seedkit plan`](/reference/cli/plan.md) to spot common conflicts before inserting. The database still checks the final rows.
 
 ### No row limits, no account
 

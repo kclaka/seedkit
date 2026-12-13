@@ -506,6 +506,62 @@ async fn scoped_contacts_and_addresses_use_separate_streams() {
 }
 
 #[tokio::test]
+async fn tracker_labels_scale_and_keep_overrides_and_checks() {
+    let fixture = Fixture::new(
+        "CREATE TABLE projects(name TEXT NOT NULL UNIQUE);
+         CREATE TABLE teams(display_name TEXT NOT NULL);
+         CREATE TABLE user_roles(name TEXT NOT NULL UNIQUE);
+         CREATE TABLE workspaces(name TEXT NOT NULL);
+         CREATE TABLE tasks(title TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('todo', 'done')));
+         CREATE TABLE orders(state TEXT NOT NULL, payment_status TEXT NOT NULL);",
+        "[columns.'workspaces.name']\npattern = 'Workspace {row}'"
+    ).await;
+    fixture.insert(&["--rows", "1000"]);
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(DISTINCT name) FROM projects WHERE name GLOB '* * * [0-9]*'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(DISTINCT name) FROM user_roles")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT COUNT(*) FROM tasks WHERE title LIKE '% %' AND status IN ('todo','done')"
+            )
+            .await,
+        1000
+    );
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM orders WHERE state IN ('pending','confirmed','shipped','delivered','cancelled') AND payment_status IN ('pending','paid','failed','refunded')").await,1000);
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(*) FROM workspaces WHERE name LIKE 'Workspace %'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(*) FROM teams WHERE display_name LIKE '% %'")
+            .await,
+        1000
+    );
+}
+
+#[tokio::test]
+async fn sqlite_integer_audit_times_use_ordered_unix_seconds() {
+    let fixture = Fixture::new(
+        "CREATE TABLE entries(created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL) STRICT;", ""
+    ).await;
+    fixture.insert(&["--rows", "100", "--as-of", "2025-01-01"]);
+    assert_eq!(fixture.count("SELECT count(*) FROM entries WHERE created_at >= unixepoch('2024-01-01') AND created_at < updated_at AND updated_at < deleted_at").await,100);
+}
+
+#[tokio::test]
 async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
     let fixture = Fixture::new(
         "CREATE TABLE contacts(
@@ -528,4 +584,40 @@ async fn email_uses_the_main_identity_unless_its_own_name_is_present() {
             .await,
         100
     );
+}
+
+#[tokio::test]
+async fn middle_names_and_secondary_address_lines_are_independent() {
+    let fixture = Fixture::new(
+        "CREATE TABLE contacts(first_name TEXT NOT NULL, middle_name TEXT NOT NULL,
+         last_name TEXT NOT NULL, line1 TEXT NOT NULL, line2 TEXT NOT NULL, street_address_2 TEXT NOT NULL);
+         CREATE TABLE Addresses(line1 TEXT NOT NULL, line2 TEXT NOT NULL);
+         CREATE TABLE user_addresses(line1 TEXT NOT NULL, line2 TEXT NOT NULL);
+         CREATE TABLE orders(shipping_address_line_1 TEXT NOT NULL, shipping_address_line_2 TEXT NOT NULL);", ""
+    ).await;
+    fixture.insert(&["--rows", "200"]);
+    assert!(
+        fixture
+            .count("SELECT count(*) FROM contacts WHERE middle_name <> first_name")
+            .await
+            > 180
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM contacts WHERE street_address_2 = line1")
+            .await,
+        0
+    );
+    for table in ["Addresses", "user_addresses", "contacts"] {
+        assert_eq!(
+            fixture
+                .count(&format!(
+                    "SELECT count(*) FROM {table} WHERE line2 <> line1
+            AND (line2 LIKE 'Suite %' OR line2 LIKE 'Unit %' OR line2 LIKE 'Apt %')"
+                ))
+                .await,
+            200
+        );
+    }
+    assert_eq!(fixture.count("SELECT count(*) FROM orders WHERE shipping_address_line_1 = shipping_address_line_2").await,0);
 }

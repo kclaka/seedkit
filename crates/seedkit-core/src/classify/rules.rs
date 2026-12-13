@@ -239,21 +239,23 @@ fn scoped_field(name: &str) -> Option<(&str, SemanticType)> {
         return Some((prefix, Email));
     }
     let (prefix, field) = name.split_once('_')?;
-    let semantic = match prefix {
+    match prefix {
         "billing" | "shipping" | "home" | "work" => {
+            if let Some(role) = address_line(field) {
+                return Some((prefix, role));
+            }
             let role = legacy_rule(field, &DataType::Text, "");
             if role.correlation_group() == Some(CorrelationGroup::Address) {
                 return Some((prefix, role));
             }
-            field
         }
         "author" | "contact" | "customer" | "client" | "owner" | "manager" | "sender"
-        | "recipient" => field,
+        | "recipient" => {}
         _ => return None,
     };
     Some((
         prefix,
-        match semantic {
+        match field {
             "name" | "full_name" => FullName,
             "first_name" => FirstName,
             "last_name" => LastName,
@@ -280,16 +282,20 @@ fn entity_rule(table: &str, name: &str) -> Option<SemanticType> {
     let word = normalized.rsplit('_').next()?;
     let entity = match word {
         "companies" => "company",
+        "cities" => "city",
+        "countries" => "country",
         "categories" => "category",
         "business" | "businesses" => "business",
         _ => word.strip_suffix('s').unwrap_or(word),
     };
-    if name == "state" {
-        return matches!(
-            entity,
-            "order" | "task" | "job" | "ticket" | "payment" | "invoice"
-        )
-        .then_some(Status);
+    if matches!(name, "state" | "status") {
+        return match entity {
+            "order" => Some(OrderStatus),
+            "payment" | "invoice" => Some(PaymentStatus),
+            "task" | "ticket" => Some(TaskStatus),
+            "job" if name == "state" => Some(Status),
+            _ => None,
+        };
     }
     let role = match entity {
         "user" | "people" | "person" | "member" | "employee" | "staff" | "contact" | "customer"
@@ -300,6 +306,15 @@ fn entity_rule(table: &str, name: &str) -> Option<SemanticType> {
                 FullName
             }
         }
+        "city" => City,
+        "country" => Country,
+        "file" | "attachment" => FileName,
+        "project" => ProjectName,
+        "team" | "group" => TeamName,
+        "workspace" => WorkspaceName,
+        "event" => EventName,
+        "plan" => PlanName,
+        "task" | "ticket" => TaskTitle,
         _ if name == "title" => Title,
         "company" | "business" | "org" | "organization" | "organisation" | "brand" | "vendor"
         | "supplier" => CompanyName,
@@ -312,13 +327,33 @@ fn entity_rule(table: &str, name: &str) -> Option<SemanticType> {
     (role != legacy_rule(name, &DataType::Text, table)).then_some(role)
 }
 
+fn address_line(field: &str) -> Option<SemanticType> {
+    match field {
+        "line1" | "line_1" | "street_address_1" | "street_address1" => {
+            Some(SemanticType::StreetAddress)
+        }
+        "line2" | "line_2" | "street_address_2" | "street_address2" | "address2" | "address_2"
+        | "address_line2" | "address_line_2" => Some(SemanticType::AddressLine2),
+        _ => None,
+    }
+}
+
 fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
     use SemanticType::*;
     if let Some((_, semantic)) = scoped_field(name) {
         return Some(semantic);
     }
     Some(match name {
-        "name" | "display_name" | "title" | "state" => return entity_rule(table, name),
+        "name" | "display_name" | "title" | "state" | "status" => return entity_rule(table, name),
+        "project_name" => ProjectName,
+        "team_name" => TeamName,
+        "workspace_name" => WorkspaceName,
+        "event_name" => EventName,
+        "plan_name" => PlanName,
+        "task_name" | "task_title" => TaskTitle,
+        "order_status" => OrderStatus,
+        "payment_status" => PaymentStatus,
+        "task_status" => TaskStatus,
         "start_time" | "begin_time" | "from_time" => StartTime,
         "end_time" | "finish_time" | "to_time" => EndTime,
         "start_at" | "starts_at" | "begin_at" => StartTimestamp,
@@ -330,6 +365,17 @@ fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
         "timestamp" | "datetime" | "last_login" | "scheduled_for" => Timestamp,
         "uuid" => Uuid,
         "mobile_number" => Phone,
+        "middle_name" => MiddleName,
+        "line1" | "line_1" | "line2" | "line_2" => {
+            if !matches!(
+                normalize_column_name(table).rsplit('_').next(),
+                Some("contact" | "contacts" | "address" | "addresses")
+            ) {
+                return None;
+            }
+            return address_line(name);
+        }
+        "signed_up_at" | "signed_in_at" | "logged_in_at" => Timestamp,
         "logo_url" | "banner_url" | "cover_url" | "cover_image_url" => ImageUrl,
         "original_filename" => FileName,
         "html" | "html_content" | "body_html" => HtmlContent,
@@ -350,7 +396,7 @@ fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
         _ if name.ends_with("_url") => {
             return (legacy_rule(name, &DataType::Text, table) == Unknown).then_some(Url)
         }
-        _ => return None,
+        _ => return address_line(name),
     })
 }
 
@@ -1259,6 +1305,11 @@ mod tests {
             ("orders", "shipping_state", State),
             ("addresses", "state", State),
             ("users", "look_at", Unknown),
+            ("users", "middleName", MiddleName),
+            ("Addresses", "line1", StreetAddress),
+            ("user_addresses", "line2", AddressLine2),
+            ("invoices", "line2", Unknown),
+            ("orders", "billing_address_line_2", AddressLine2),
             ("users", "enabled", Unknown),
         ] {
             assert_eq!(
