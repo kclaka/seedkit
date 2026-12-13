@@ -250,22 +250,22 @@ pub(super) fn failed_check<'a>(table: &'a Table, row: &IndexMap<String, Value>) 
     })
 }
 
-// Base 36 stays distinct under case-insensitive collations. Keep the low
-// digits when the field is bounded, and pad to avoid leading short keys.
-fn unique_text(mut index: usize, max_length: Option<u32>) -> Value {
+// Base 36 stays distinct under case-insensitive collations. Keep the
+// low digits when bounded and left-pad for strict minimum-length checks.
+fn unique_text(index: usize, offset: u64, min: usize, max: Option<u32>) -> Value {
     const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
-    // Thirteen base-36 digits cover every u64.
-    let mut digits = [b'0'; 13];
+    let mut n = u128::from(offset) + index as u128;
+    let max = max.unwrap_or(u32::MAX) as usize;
+    let mut digits = [b'0'; 13]; // 13 digits cover u64::MAX plus the offset.
     let mut width = 0;
-    while index != 0 {
+    while n != 0 && width < max {
         width += 1;
-        digits[digits.len() - width] = DIGITS[index % DIGITS.len()];
-        index /= DIGITS.len();
+        digits[digits.len() - width] = DIGITS[(n % 36) as usize];
+        n /= 36;
     }
-    width = width.max(8).min(max_length.unwrap_or(u32::MAX) as usize);
-    Value::String(Cow::Owned(
-        String::from_utf8_lossy(&digits[digits.len() - width..]).into_owned(),
-    ))
+    let width = width.max(8).min(max);
+    let key = std::str::from_utf8(&digits[digits.len() - width..]).expect("ASCII digits");
+    Value::String(Cow::Owned(format!("{key:0>min$}")))
 }
 
 /// Generate a single row for a table, with full retry for composite unique
@@ -499,10 +499,20 @@ fn generate_row_candidate(
                     });
             }
             match &col_plan.strategy {
-                GenerationStrategy::UniqueText { max_length } => {
+                GenerationStrategy::UniqueText {
+                    offset,
+                    min_length,
+                    max_length,
+                } => {
+                    if *min_length > max_length.unwrap_or(u32::MAX) as usize {
+                        return Err(SeedKitError::Config { message: format!(
+                            "{}.{} needs at least {min_length} characters, exceeding its declared length",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+                    }
                     // Preserve the row number when fitting a generated label to a short column.
                     if col_plan.semantic_type.is_label() {
-                        let suffix = format!(" {}", index + 1);
+                        let suffix = format!(" {}", offset % 100_000 + index as u64 + 1);
                         if max_chars.is_none_or(|width| width > suffix.len()) {
                             let label = generate_localized(
                                 locale,
@@ -517,11 +527,13 @@ fn generate_row_candidate(
                             {
                                 let mut text = label.into_owned();
                                 text.push_str(&suffix);
-                                return Ok(Value::String(Cow::Owned(text)));
+                                if text.chars().count() >= *min_length {
+                                    return Ok(Value::String(Cow::Owned(text)));
+                                }
                             }
                         }
                     }
-                    return Ok(unique_text(index, *max_length));
+                    return Ok(unique_text(index, *offset, *min_length, *max_length));
                 }
                 GenerationStrategy::Typed(kind) => {
                     return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))

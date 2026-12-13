@@ -13,7 +13,7 @@ A semantic type is SeedKit's name for the kind of data a column holds. SeedKit u
 semantic = "CompanyName"
 ```
 
-Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For primary or unique keys, SeedKit generates compact row identifiers using digits and lowercase letters. A one-character key can hold 36 such identifiers.
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
 
 The examples illustrate the default generators.
 
@@ -49,7 +49,7 @@ The examples illustrate the default generators.
 | `Latitude` | `lat`, `latitude` | 39.192275 |
 | `Longitude` | `lng`, `lon`, `longitude` | -111.037971 |
 
-Billing and shipping addresses form separate groups. For example, `shipping_city`, `shipping_state` and `shipping_zip_code` share one location. Likewise, `author_name` and `author_email` describe the same person, independently of `customer_name` and `customer_email`.
+Billing and shipping addresses form separate groups. For example, `shipping_city`, `shipping_state` and `shipping_zip_code` share one location. Likewise, `author_name` and `author_email` describe the same person, independently of `customer_name` and `customer_email`. Without a matching prefixed name, a field such as `work_email` uses the row’s `first_name` and `last_name` when available.
 
 SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and invoices. For an address in these tables, use `shipping_state` or set `semantic = "State"`.
 
@@ -159,7 +159,7 @@ These never contain real secrets.
 | --- | --- | --- |
 | `Uuid` | `uuid`, `user_uuid`, any native UUID column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
 | `AutoIncrement` | serial and identity keys | left to the database |
-| `ExternalId` | `external_id`, `ref`, `reference_id`, or any other `*_id` | ext_SL73wCUzIPoW |
+| `ExternalId` | `external_id`, `ref`, `reference_id`, or another unmatched text `*_id` | ext_SL73wCUzIPoW |
 | `Sku` | `sku`, `product_code`, `item_code`, `part_number` | SKU-000001 |
 | `OrderNumber` | `order_number`, `order_no`, `order_ref` | ORD-00000001 |
 | `InvoiceNumber` | `invoice_number`, `invoice_no` | INV-00000001 |

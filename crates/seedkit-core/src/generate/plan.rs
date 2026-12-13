@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::classify::rules::{correlation_scope, normalize_column_name, revised_rule};
+use crate::classify::correlations::group_columns;
+use crate::classify::rules::classification_changed;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
@@ -119,8 +120,12 @@ pub enum GenerationStrategy {
     },
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
-    /// A compact row key for unique text, optionally paired with a label.
-    UniqueText { max_length: Option<u32> },
+    /// A compact row key for otherwise unclassified unique text.
+    UniqueText {
+        offset: u64,
+        min_length: usize,
+        max_length: Option<u32>,
+    },
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
     /// Build a value in the syntax of an array, interval, XML, range, or point column.
@@ -215,8 +220,16 @@ impl ColumnGenerationPlan {
                 )
             }
             GenerationStrategy::UniqueText {
+                min_length,
                 max_length: Some(width),
-            } => 36usize.checked_pow(*width),
+                ..
+            } => {
+                if *min_length > *width as usize {
+                    Some(0)
+                } else {
+                    36usize.checked_pow(*width)
+                }
+            }
             GenerationStrategy::EnumValue { values } => Some(values.len()),
             _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
             GenerationStrategy::Range {
@@ -459,41 +472,25 @@ impl GenerationPlan {
             let mut correlation_groups = Vec::new();
             let mut correlated_columns: HashMap<String, usize> = HashMap::new();
 
-            // Group columns by their correlation group
-            let mut group_map = BTreeMap::new();
             let writable_columns = || table.columns.iter().filter(|(_, c)| !c.is_generated);
-            for (col_name, _) in writable_columns() {
-                if let Some(st) = semantic_of(table_name, col_name).as_ref() {
-                    if let Some(group) = st.correlation_group() {
-                        let scope = if generator_version.uses_semantics_v5() {
-                            correlation_scope(col_name, group)
-                        } else {
-                            None
-                        };
-                        group_map
-                            .entry((group, scope))
-                            .or_insert_with(Vec::new)
-                            .push((col_name.clone(), *st));
-                    }
+            let fields = writable_columns()
+                .filter_map(|(name, _)| semantic_of(table_name, name).map(|st| (name, st)));
+            for ((group, scope), columns) in
+                group_columns(fields, generator_version.uses_semantics_v5())
+            {
+                let group_index = correlation_groups.len();
+                for (col_name, _) in &columns {
+                    correlated_columns.insert(col_name.clone(), group_index);
                 }
-            }
-
-            for ((group, scope), columns) in group_map {
-                if columns.len() >= 2 {
-                    let group_index = correlation_groups.len();
-                    for (col_name, _) in &columns {
-                        correlated_columns.insert(col_name.clone(), group_index);
-                    }
-                    let stream_name = match scope {
-                        Some(prefix) => format!("{group}:{prefix}"),
-                        None => group.to_string(),
-                    };
-                    correlation_groups.push(CorrelationGroupPlan {
-                        group,
-                        stream_name,
-                        columns,
-                    });
-                }
+                let stream_name = match scope {
+                    Some(prefix) => format!("{group}:{prefix}"),
+                    None => group.to_string(),
+                };
+                correlation_groups.push(CorrelationGroupPlan {
+                    group,
+                    stream_name,
+                    columns,
+                });
             }
 
             // Build column plans
@@ -680,7 +677,23 @@ impl GenerationPlan {
                     && allowed_values.is_none()
                     && unique_text(table, column, semantic_type)
                 {
+                    use rand::Rng;
+                    // Rotate the key space once per column. Adjacent rows stay
+                    // distinct even under a case-insensitive one-character index.
+                    let offset = RandomStreams::new(seed, generator_version)
+                        .stream(table_name, 0, 0, "unique-text", col_name)
+                        .random_range(0..36u64.pow(8));
+                    let min_length = check_constraints
+                        .iter()
+                        .filter_map(|check| match check {
+                            ParsedCheck::MinLength { min, .. } => Some(min.saturating_add(1)),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(1);
                     GenerationStrategy::UniqueText {
+                        offset,
+                        min_length,
                         max_length: column.max_length,
                     }
                 } else {
@@ -803,11 +816,11 @@ fn unique_text(table: &Table, column: &Column, semantic: SemanticType) -> bool {
         && (table
             .primary_key
             .as_ref()
-            .is_some_and(|pk| pk.columns.contains(&column.name))
+            .is_some_and(|pk| pk.columns.as_slice() == [column.name.as_str()])
             || table
                 .unique_constraints
                 .iter()
-                .any(|u| u.columns.contains(&column.name)))
+                .any(|u| u.columns.as_slice() == [column.name.as_str()]))
 }
 
 /// Keep simple locks readable by earlier clients. Check the selected tables
@@ -829,12 +842,7 @@ fn fresh_version(
             let semantic = semantic_of(&table.name, &col.name).unwrap_or(SemanticType::Unknown);
             if unique_text(table, col, semantic)
                 || sqlite_unix_time(schema, col, semantic)
-                || revised_rule(
-                    &normalize_column_name(&col.name),
-                    &col.data_type,
-                    &table.name,
-                )
-                .is_some()
+                || classification_changed(table, col)
             {
                 return GeneratorVersion::SemanticsV5;
             }
