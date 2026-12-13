@@ -1,12 +1,16 @@
 /* Small adjustments to Alabaster. */
 
-/* Tables: readable cells, and wide ones scroll inside their own box
-   instead of widening the page on phones. */
+/* Fit the scroll area to the cells. The cells already draw the grid. */
 div.body table.docutils {
     display: block;
+    width: fit-content;
     max-width: 100%;
     overflow-x: auto;
-    border-collapse: collapse;
+    border: 0;
+}
+
+div.body table.align-default {
+    margin-inline: 0;
 }
 
 div.body table.docutils td,
