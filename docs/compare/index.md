@@ -1,4 +1,5 @@
 ---
+seo_title: "Database seeding tools compared: SeedKit, Faker, Mockaroo"
 og:description: &summary "Faker, Mockaroo, Snaplet Seed or SeedKit? Pick a database seeding tool by the job: related tables, single values, files in a browser, or TypeScript fixtures."
 myst:
   html_meta:
@@ -28,6 +29,6 @@ Seeding tools solve different jobs. Pick by the job in front of you, and use mor
 
 ## Comparisons
 
-- [SeedKit vs Faker](/compare/faker.md): no seed script to maintain, rows whose columns agree, and data that survives migrations.
-- [SeedKit vs Mockaroo](/compare/mockaroo.md): your schema instead of a browser form, every table linked at once, and no row limits.
+- [SeedKit vs Faker](/compare/seedkit-vs-faker.md): no seed script to maintain, rows whose columns agree, and data that survives migrations.
+- [SeedKit vs Mockaroo](/compare/mockaroo-alternative.md): your schema instead of a browser form, every table linked at once, and no row limits.
 - [A Snaplet alternative](/compare/snaplet-alternative.md): no generated client, plain SQL, and how to move a `seed.ts` fixture.

@@ -1,4 +1,5 @@
 ---
+seo_title: "Install SeedKit with pip, npm, Cargo, or a binary"
 myst:
   html_meta:
     description: "Install the SeedKit CLI with pip, npm, Cargo, or a prebuilt binary."
@@ -96,6 +97,6 @@ mysql://user:password@localhost:3306/myapp
 sqlite://app.db
 ```
 
-No database running? SeedKit can also read a [schema file](/guides/schema-files.md) of `CREATE TABLE` statements.
+No database running? SeedKit can also read a [schema file](/guides/generate-data-from-sql-schema.md) of `CREATE TABLE` statements.
 
 Next, follow the [quick start](/start/quick-start.md).

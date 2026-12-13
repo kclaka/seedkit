@@ -1,4 +1,5 @@
 ---
+seo_title: "SeedKit vs Faker: seed whole databases, not single values"
 og:description: &summary "Faker makes values. SeedKit makes databases. See what SeedKit does that a Faker seed script doesn't: constraints, related columns, migrations, and the same rows everywhere."
 myst:
   html_meta:
@@ -92,15 +93,15 @@ Schema drift detected:
 
 ### The same rows on every machine
 
-`seedkit.lock` records the seed, settings, and schema, so teammates and CI get identical rows with `--from-lock`. Faker's own docs say a seed's results [can change between patch versions](https://faker.readthedocs.io/en/master/#seeding-the-generator), so you'd pin Faker to the exact patch release to keep them. See [lock files](/guides/lock-files.md).
+`seedkit.lock` records the seed, settings, and schema, so teammates and CI get identical rows with `--from-lock`. Faker's own docs say a seed's results [can change between patch versions](https://faker.readthedocs.io/en/master/#seeding-the-generator), so you'd pin Faker to the exact patch release to keep them. See [lock files](/guides/reproducible-seed-data.md).
 
 ### Data shaped like production, without copying it
 
-`seedkit sample` measures your production data, such as how often each status appears and how many orders each customer has, and generation follows those numbers. It skips text by default. If you use `--allow-text`, the profile can contain the original labels, so choose columns carefully. Faker doesn't know what your data looks like. See [production sampling](/guides/sampling.md).
+`seedkit sample` measures your production data, such as how often each status appears and how many orders each customer has, and generation follows those numbers. It skips text by default. If you use `--allow-text`, the profile can contain the original labels, so choose columns carefully. Faker doesn't know what your data looks like. See [production sampling](/guides/production-like-test-data.md).
 
 ### Named fixtures for tests and demos
 
-Describe a shape once, such as two workspaces with three members and five tasks each, every task assigned to someone in its own workspace. Then generate it by name with `--scenario`. With Faker, that shape is nested loops you maintain. See [scenarios](/guides/scenarios.md).
+Describe a shape once, such as two workspaces with three members and five tasks each, every task assigned to someone in its own workspace. Then generate it by name with `--scenario`. With Faker, that shape is nested loops you maintain. See [scenarios](/guides/relational-test-fixtures.md).
 
 ### One tool for every language
 

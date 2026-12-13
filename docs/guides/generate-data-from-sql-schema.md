@@ -1,4 +1,5 @@
 ---
+seo_title: "Generate test data from a SQL schema file — SeedKit"
 myst:
   html_meta:
     description: "Generate data from CREATE TABLE statements or a pg_dump file, without a running database."
@@ -68,4 +69,4 @@ A lock written from a schema file records a schema snapshot like any other. Cata
 seedkit check --schema-file schema.sql --dialect postgres
 ```
 
-See [Continuous integration](/guides/ci.md) for a full workflow.
+See [Continuous integration](/guides/seed-database-in-ci.md) for a full workflow.

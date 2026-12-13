@@ -1,4 +1,5 @@
 ---
+seo_title: "Localized fake names, addresses, and phone numbers — SeedKit"
 myst:
   html_meta:
     description: "Generate names, addresses, companies, and phone numbers for another country."

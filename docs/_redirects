@@ -1,0 +1,23 @@
+# Permanent redirects for renamed pages, read by Cloudflare Workers static
+# assets. Paths match exactly, so each page has a rule with and without the
+# trailing slash. Keep old paths here: published READMEs and other sites
+# still link to them.
+
+/guides/ci/ /guides/seed-database-in-ci/ 301
+/guides/ci /guides/seed-database-in-ci/ 301
+/guides/sampling/ /guides/production-like-test-data/ 301
+/guides/sampling /guides/production-like-test-data/ 301
+/guides/schema-files/ /guides/generate-data-from-sql-schema/ 301
+/guides/schema-files /guides/generate-data-from-sql-schema/ 301
+/guides/lock-files/ /guides/reproducible-seed-data/ 301
+/guides/lock-files /guides/reproducible-seed-data/ 301
+/guides/scenarios/ /guides/relational-test-fixtures/ 301
+/guides/scenarios /guides/relational-test-fixtures/ 301
+/guides/reset/ /guides/reset-and-reseed-database/ 301
+/guides/reset /guides/reset-and-reseed-database/ 301
+/guides/locales/ /guides/localized-fake-data/ 301
+/guides/locales /guides/localized-fake-data/ 301
+/compare/faker/ /compare/seedkit-vs-faker/ 301
+/compare/faker /compare/seedkit-vs-faker/ 301
+/compare/mockaroo/ /compare/mockaroo-alternative/ 301
+/compare/mockaroo /compare/mockaroo-alternative/ 301

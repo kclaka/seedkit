@@ -10,7 +10,7 @@ myst:
 seedkit check [OPTIONS]
 ```
 
-Compares the current schema with the snapshot in `seedkit.lock` and reports tables and columns that were added, removed, or changed. It exits with `1` when anything differs, which makes it a one-line CI gate. See [Continuous integration](/guides/ci.md).
+Compares the current schema with the snapshot in `seedkit.lock` and reports tables and columns that were added, removed, or changed. It exits with `1` when anything differs, which makes it a one-line CI gate. See [Continuous integration](/guides/seed-database-in-ci.md).
 
 ```sh
 seedkit check

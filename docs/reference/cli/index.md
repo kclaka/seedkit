@@ -41,7 +41,7 @@ Commands that read a database take `--db`. Without it, SeedKit uses the first UR
 | MySQL | `mysql://user:password@host:3306/dbname` |
 | SQLite | `sqlite://path/to/app.db` |
 
-`generate`, `plan`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/schema-files.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`.
+`generate`, `plan`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/generate-data-from-sql-schema.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`.
 
 On PostgreSQL, `--schema` selects the schema to read. The default is `public`.
 

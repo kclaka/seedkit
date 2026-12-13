@@ -10,7 +10,7 @@ myst:
 seedkit reset [OPTIONS]
 ```
 
-Deletes every row in the selected tables and inserts newly generated rows, in one transaction. Asks for confirmation first. See [Resetting a database](/guides/reset.md) for the details.
+Deletes every row in the selected tables and inserts newly generated rows, in one transaction. Asks for confirmation first. See [Resetting a database](/guides/reset-and-reseed-database.md) for the details.
 
 ```sh
 seedkit reset --dry-run --rows 50

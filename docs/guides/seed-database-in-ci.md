@@ -1,4 +1,5 @@
 ---
+seo_title: "Seed a test database in CI with GitHub Actions — SeedKit"
 myst:
   html_meta:
     description: "Catch schema drift in pull requests and seed test databases in CI."
@@ -18,7 +19,7 @@ Schema drift detected:
   ~ order_items.quantity: type_changed (integer → smallint)
 ```
 
-With a [schema file](/guides/schema-files.md) from your migrations, the check needs no database at all:
+With a [schema file](/guides/generate-data-from-sql-schema.md) from your migrations, the check needs no database at all:
 
 ```{code-block} yaml
 :caption: .github/workflows/seed-data.yml

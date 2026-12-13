@@ -35,3 +35,4 @@ jobs:
       - run: sphinx-build -W --keep-going -b dirhtml -d docs/_build/doctrees docs docs/_build/html
       - run: cmp docs/seedkit.schema.json docs/_build/html/seedkit.schema.json
       - run: cmp docs/_headers docs/_build/html/_headers
+      - run: cmp docs/_redirects docs/_build/html/_redirects

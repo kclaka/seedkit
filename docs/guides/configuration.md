@@ -89,7 +89,7 @@ When a setting is given in more than one place, the most specific one wins:
 | Locale | `--locale` | `[generate] locale` | English |
 | Tables | `--include` / `--exclude` | `[generate] include` / `exclude` | all tables |
 
-A [scenario](/guides/scenarios.md) selected with `--scenario` sets row counts for the tables it sizes, and those take precedence over everything above.
+A [scenario](/guides/relational-test-fixtures.md) selected with `--scenario` sets row counts for the tables it sizes, and those take precedence over everything above.
 
 ## Checking the file
 

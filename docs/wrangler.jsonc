@@ -6,7 +6,7 @@
   "compatibility_date": "2026-11-20",
   "assets": {
     "directory": "./_build/html",
-    // /guides/locales/ serves guides/locales/index.html; /guides/locales
+    // /guides/configuration/ serves guides/configuration/index.html; /guides/configuration
     // redirects to the trailing-slash URL.
     "html_handling": "auto-trailing-slash",
     // Missing paths get the nearest 404.html with a 404 status.

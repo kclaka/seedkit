@@ -43,11 +43,14 @@ copybutton_prompt_is_regexp = True
 
 html_theme = "alabaster"
 html_static_path = ["_static"]
-html_extra_path = ["seedkit.schema.json", "_headers"]
+html_extra_path = ["seedkit.schema.json", "_headers", "_redirects"]
 templates_path = ["_templates"]
 html_css_files = ["custom.css"]
 html_favicon = "_static/logo.svg"
-html_title = f"SeedKit {release} documentation"
+# Page titles read "<page> — SeedKit". The version would only take up space
+# in search results. A page can set `seo_title` in its front matter to
+# replace the whole <title>; see _templates/layout.html.
+html_title = "SeedKit"
 html_show_sourcelink = False
 # Don't publish copies of the Markdown sources next to the pages.
 html_copy_source = False

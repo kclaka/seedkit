@@ -10,7 +10,7 @@ myst:
 seedkit sample [OPTIONS]
 ```
 
-Reads aggregate statistics from a database and writes them to a profile for `generate --subset`. Only aggregates are stored, never rows. See [Production sampling](/guides/sampling.md).
+Reads aggregate statistics from a database and writes them to a profile for `generate --subset`. Only aggregates are stored, never rows. See [Production sampling](/guides/production-like-test-data.md).
 
 ```sh
 seedkit sample --db postgres://readonly@replica:5432/myapp
