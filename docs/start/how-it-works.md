@@ -10,7 +10,7 @@ Every `generate`, `preview`, and `reset` runs the same five stages in order. Kno
 
 ## 1. Read the schema
 
-SeedKit connects to the database and reads its catalog: tables, columns and their types, primary keys, foreign keys, unique constraints and indexes, check constraints, enum types, defaults, and generated columns. With [`--schema-file`](/guides/schema-files.md), it parses `CREATE TABLE` statements instead and builds the same picture.
+SeedKit connects to the database and reads its catalog: tables, columns and their types, primary keys, foreign keys, unique constraints and indexes, check constraints, enum types, defaults, and generated columns. With [`--schema-file`](/guides/generate-data-from-sql-schema.md), it parses `CREATE TABLE` statements instead and builds the same picture.
 
 ## 2. Order the tables
 
@@ -46,7 +46,7 @@ You can change the result in three ways:
 
 - Set `semantic`, `values`, `pattern`, or `range` for a column in [`seedkit.toml`](/guides/column-generators.md). [Deferred foreign keys](/reference/configuration.md#graph) must start as `NULL`.
 - Pass [`--ai`](/guides/ai-classification.md) to have an LLM classify the columns the naming rules couldn't place.
-- Pass [`--subset`](/guides/sampling.md) with a profile sampled from production, so numbers and categories follow real distributions.
+- Pass [`--subset`](/guides/production-like-test-data.md) with a profile sampled from production, so numbers and categories follow real distributions.
 
 Run [`seedkit introspect`](/reference/cli/introspect.md) to see the result for every column.
 
@@ -82,6 +82,6 @@ Randomness comes from the seed. Each table, row, and column gets its own random 
 
 The rows go to a [SQL file, COPY file, JSON, CSV](/guides/output-formats.md), or straight into the database. SQL and COPY exports are wrapped in one transaction, and direct inserts run in one transaction, so a failure leaves the database as it was.
 
-Finally SeedKit writes [`seedkit.lock`](/guides/lock-files.md), which records everything needed to produce the same rows again.
+Finally SeedKit writes [`seedkit.lock`](/guides/reproducible-seed-data.md), which records everything needed to produce the same rows again.
 
-To see how this differs from a hand-written seed script, read [SeedKit vs Faker](/compare/faker.md).
+To see how this differs from a hand-written seed script, read [SeedKit vs Faker](/compare/seedkit-vs-faker.md).

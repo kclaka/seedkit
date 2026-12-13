@@ -13,7 +13,9 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 
 - Pages live in `start/`, `guides/`, `compare/`, and `reference/`. The table of contents is the `toctree` in `index.md`.
 - The directory build lists source pages in `sitemap.xml` and points to it from `robots.txt`. Comparison pages link to the other tools' documentation so you can verify their behavior when updating examples.
-- Link between pages with root paths to the source file, such as `[Locales](/guides/locales.md)` or `/guides/column-generators.md#null-rate`. Sphinx checks them.
+- A page's URL comes from its file path, so name files after what people search for, such as `guides/seed-database-in-ci.md`. When you rename or move a page, add its old path to `_redirects`, with and without the trailing slash, so existing links keep working.
+- Titles read "<heading> — SeedKit". To give search results a more descriptive title than the heading, set `seo_title` in the page's front matter; it replaces the whole `<title>`.
+- Link between pages with root paths to the source file, such as `[Locales](/guides/localized-fake-data.md)` or `/guides/column-generators.md#null-rate`. Sphinx checks them.
 - The version shown comes from the workspace `Cargo.toml`.
 - `_templates/` holds the footer credit, the sponsor sidebar block, and the page metadata (author, structured data). `_static/custom.css` has the few changes to Alabaster.
 - `_static/og.png` is the preview card for shared links. Its source is `og/card.html`; regenerate it with a headless browser screenshot at 1200×630 (see the comment in that file).
@@ -21,7 +23,7 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 
 ## Deploying
 
-The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/locales/` serve that page's `index.html`, `/guides/locales` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.
+The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/configuration/` serve that page's `index.html`, `/guides/configuration` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.
 
 Cloudflare **Workers Builds** builds and deploys the site from `main`. The Worker is connected to this repository with these settings:
 

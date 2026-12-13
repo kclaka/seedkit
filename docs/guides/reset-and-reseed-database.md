@@ -1,4 +1,5 @@
 ---
+seo_title: "Reset and reseed a database in one transaction — SeedKit"
 myst:
   html_meta:
     description: "Empty the generated tables and reseed them in one transaction with seedkit reset."
@@ -61,7 +62,7 @@ A blocker such as an incoming foreign key from an excluded table gives a nonzero
 
 ## Restore a known dataset
 
-With a committed [lock file](/guides/lock-files.md), `reset --from-lock` brings back exactly the same rows each time. That makes it a good first step for manual testing or a demo:
+With a committed [lock file](/guides/reproducible-seed-data.md), `reset --from-lock` brings back exactly the same rows each time. That makes it a good first step for manual testing or a demo:
 
 ```sh
 seedkit reset --from-lock --dry-run --format json

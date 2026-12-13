@@ -1,4 +1,5 @@
 ---
+seo_title: "Snaplet Seed alternative for database seeding — SeedKit"
 og:description: &summary "Moving from Snaplet Seed? SeedKit generates seed data from your schema with no generated client and no TypeScript, writes plain SQL, and checks for drift in CI."
 myst:
   html_meta:
@@ -44,11 +45,11 @@ SeedKit writes a SQL file you can review, commit, and load anywhere: `psql`, a D
 
 ### A drift check for CI
 
-`seedkit check` compares the schema with the snapshot in `seedkit.lock` and fails the build when a migration changes it, so seed data never goes stale without anyone noticing. See [continuous integration](/guides/ci.md).
+`seedkit check` compares the schema with the snapshot in `seedkit.lock` and fails the build when a migration changes it, so seed data never goes stale without anyone noticing. See [continuous integration](/guides/seed-database-in-ci.md).
 
 ### Production's shape, without production's rows
 
-Snapshot copied real rows and masked them. SeedKit's [production sampling](/guides/sampling.md) takes a different approach: it measures statistics such as how often each status appears and how many projects each workspace has, and generates new rows that follow them. SeedKit skips text by default. Columns you select with `--allow-text` can put their original labels in the profile.
+Snapshot copied real rows and masked them. SeedKit's [production sampling](/guides/production-like-test-data.md) takes a different approach: it measures statistics such as how often each status appears and how many projects each workspace has, and generates new rows that follow them. SeedKit skips text by default. Columns you select with `--allow-text` can put their original labels in the profile.
 
 ### Insert order and constraints
 
@@ -84,7 +85,7 @@ workspaces = 2
 slug = "acme"
 ```
 
-`seedkit generate --scenario onboarding --output seed.sql` writes the fixture, and `--from-lock` replays it in CI. The [scenarios guide](/guides/scenarios.md) covers the rest, including keeping references inside a parent.
+`seedkit generate --scenario onboarding --output seed.sql` writes the fixture, and `--from-lock` replays it in CI. The [scenarios guide](/guides/relational-test-fixtures.md) covers the rest, including keeping references inside a parent.
 
 ## Can I keep using Supabase?
 

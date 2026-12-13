@@ -1,4 +1,5 @@
 ---
+seo_title: "Relational test fixtures from your schema — SeedKit"
 myst:
   html_meta:
     description: "Describe a relational fixture, like two workspaces with members and projects, and generate it by name."

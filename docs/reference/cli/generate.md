@@ -26,7 +26,7 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
-| `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/schema-files.md). |
+| `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/generate-data-from-sql-schema.md). |
 | `--dialect DIALECT` | SQL dialect of `--schema-file`: `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 
 ## What to generate
@@ -39,8 +39,8 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 | `--exclude TABLE,...` | All tables except these. |
 | `--seed N` | Random seed. Combine with `--as-of` to reproduce timestamps on fresh runs. Default: random, recorded in the lock. |
 | `--as-of DATE_OR_TIME` | Reference date at midnight UTC (`2025-01-01`) or RFC 3339 timestamp with an offset (`2025-01-01T09:00:00+01:00`). Defaults to the current time. |
-| `--scenario NAME` | A named fixture from `[scenarios]` in `seedkit.toml`. See [Scenarios](/guides/scenarios.md). |
-| `--locale CODE` | Localize names, places, companies, and phone numbers, such as `de_DE`. See [Locales](/guides/locales.md). |
+| `--scenario NAME` | A named fixture from `[scenarios]` in `seedkit.toml`. See [Scenarios](/guides/relational-test-fixtures.md). |
+| `--locale CODE` | Localize names, places, companies, and phone numbers, such as `de_DE`. See [Locales](/guides/localized-fake-data.md). |
 | `--subset PATH` | Follow distributions from a profile written by [`seedkit sample`](/reference/cli/sample.md). |
 | `--ai` | Classify unrecognized columns with an LLM. See [AI classification](/guides/ai-classification.md). |
 | `--model NAME` | Model to use with `--ai`, such as `claude-sonnet-5-5`, `gpt-6-luna`, or `gemini-3.5-flash-lite`. |

@@ -1,4 +1,5 @@
 ---
+seo_title: "Mockaroo alternative for database test data — SeedKit"
 og:description: &summary "Mockaroo designs test data files in the browser. SeedKit reads your database schema and fills every related table on your machine, with no row limits or account."
 myst:
   html_meta:
@@ -53,7 +54,7 @@ SeedKit runs locally and offline, and in CI. Nothing is uploaded, which matters 
 
 ### Versioned with your code
 
-`seedkit.toml` and `seedkit.lock` live in your repository and get reviewed in pull requests like any other change. After a migration, run the same command again, and `seedkit check` tells CI when the schema has moved. See [continuous integration](/guides/ci.md).
+`seedkit.toml` and `seedkit.lock` live in your repository and get reviewed in pull requests like any other change. After a migration, run the same command again, and `seedkit check` tells CI when the schema has moved. See [continuous integration](/guides/seed-database-in-ci.md).
 
 ### Straight into the database
 

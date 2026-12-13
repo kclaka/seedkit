@@ -1,4 +1,5 @@
 ---
+seo_title: "Production-like test data without copying rows — SeedKit"
 myst:
   html_meta:
     description: "Sample statistics from production so generated data follows real distributions, without copying rows."
@@ -53,8 +54,8 @@ Profiles saved by older versions may contain literal text values. Run `sample` a
 
 ## Row counts
 
-SeedKit scales a child table from its parent's final count, rounding to the nearest whole row at each step. For example, with two teams per organization and three members per team, a [scenario](/guides/scenarios.md) that sets `orgs = 3` gives you 6 teams and 18 members.
+SeedKit scales a child table from its parent's final count, rounding to the nearest whole row at each step. For example, with two teams per organization and three members per team, a [scenario](/guides/relational-test-fixtures.md) that sets `orgs = 3` gives you 6 teams and 18 members.
 
-Scenario counts (`rows` and `per_parent`) take priority over table overrides, which take priority over ratios. SeedKit uses the first foreign key with a sampled ratio whose parent it has already planned. It skips self-references and parents outside the plan. [Older locks](/guides/lock-files.md#replaying-sampled-row-counts) keep their original calculation.
+Scenario counts (`rows` and `per_parent`) take priority over table overrides, which take priority over ratios. SeedKit uses the first foreign key with a sampled ratio whose parent it has already planned. It skips self-references and parents outside the plan. [Older locks](/guides/reproducible-seed-data.md#replaying-sampled-row-counts) keep their original calculation.
 
 Ratios multiply down a chain. Use [`preview`](/reference/cli/preview.md) to check the planned counts. If a ratio would produce more than 1,000,000 rows for one table, `generate` and `reset` stop before generating rows. Reduce the parent count or set the table size explicitly, for example with `--table-rows comments=50000`.

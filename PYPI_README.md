@@ -56,7 +56,7 @@ The full documentation is at **[seedkit.org](https://seedkit.org)**. Good places
 - [How it works](https://seedkit.org/start/how-it-works/): what SeedKit does with each part of a schema
 - [Configuration file](https://seedkit.org/guides/configuration/): connection settings, row counts, and per-table options
 - [Column generators](https://seedkit.org/guides/column-generators/): control the values of any column
-- [Continuous integration](https://seedkit.org/guides/ci/): drift checks and seeded test databases
+- [Continuous integration](https://seedkit.org/guides/seed-database-in-ci/): drift checks and seeded test databases
 - [Command reference](https://seedkit.org/reference/cli/): every command and flag
 
 ## Contributing

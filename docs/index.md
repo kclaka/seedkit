@@ -1,4 +1,5 @@
 ---
+seo_title: "SeedKit: realistic seed data for PostgreSQL, MySQL, and SQLite"
 myst:
   html_meta:
     description: "SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite."
@@ -34,16 +35,16 @@ start/how-it-works
 
 guides/configuration
 guides/column-generators
-guides/locales
-guides/schema-files
+guides/localized-fake-data
+guides/generate-data-from-sql-schema
 guides/output-formats
-guides/lock-files
-guides/reset
-guides/scenarios
+guides/reproducible-seed-data
+guides/reset-and-reseed-database
+guides/relational-test-fixtures
 guides/existing-rows
-guides/sampling
+guides/production-like-test-data
 guides/ai-classification
-guides/ci
+guides/seed-database-in-ci
 ```
 
 ```{toctree}
@@ -51,8 +52,8 @@ guides/ci
 :maxdepth: 1
 
 Overview <compare/index>
-compare/faker
-compare/mockaroo
+compare/seedkit-vs-faker
+compare/mockaroo-alternative
 A Snaplet alternative <compare/snaplet-alternative>
 ```
 

@@ -1,4 +1,5 @@
 ---
+seo_title: "Quick start: seed your first database — SeedKit"
 myst:
   html_meta:
     description: "Inspect a schema, preview generated rows, and seed a database in a few commands."
@@ -149,5 +150,5 @@ seedkit generate --from-lock --output seed.sql
 ## Next steps
 
 - Shape values per column with [column generators](/guides/column-generators.md).
-- Inspect the deletion counts with [`seedkit reset --dry-run`](/guides/reset.md) before starting over.
-- Learn what the lock file guarantees in [Lock files](/guides/lock-files.md).
+- Inspect the deletion counts with [`seedkit reset --dry-run`](/guides/reset-and-reseed-database.md) before starting over.
+- Learn what the lock file guarantees in [Lock files](/guides/reproducible-seed-data.md).

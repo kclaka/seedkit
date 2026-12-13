@@ -1,4 +1,5 @@
 ---
+seo_title: "Reproducible seed data with a lock file — SeedKit"
 myst:
   html_meta:
     description: "Reproduce the exact same dataset on any machine with seedkit.lock."
@@ -33,9 +34,9 @@ The lock records the UTC reference time in `base_time`. Replay restores it autom
 - the random seed and the generator version
 - the default row count, table overrides, included and excluded tables, the locale, and cycle break points
 - the column generators from `seedkit.toml`
-- the selected [scenario](/guides/scenarios.md), in full
+- the selected [scenario](/guides/relational-test-fixtures.md), in full
 - the classifications returned by [`--ai`](/guides/ai-classification.md), so replay doesn't call the API
-- the path and SHA-256 digest of a [`--subset`](/guides/sampling.md) profile
+- the path and SHA-256 digest of a [`--subset`](/guides/production-like-test-data.md) profile
 - a fingerprint of [existing parent keys](/guides/existing-rows.md)
 - a reference time, so timestamps like `created_at` come out the same
 - a schema snapshot, its structural hash and fingerprints of column defaults and generated expressions
@@ -105,7 +106,7 @@ SeedKit rejects an unsafe cycle configuration before export even on replay. If t
 
 ## Replaying sampled row counts
 
-The lock records the inputs to [sampled ratios](/guides/sampling.md#row-counts), so the generator version determines how SeedKit calculates each table's size.
+The lock records the inputs to [sampled ratios](/guides/production-like-test-data.md#row-counts), so the generator version determines how SeedKit calculates each table's size.
 
 Locks from SeedKit 2.1.2 and earlier (`fields-v2`, `sequential-v1`, or no generator version) keep the original calculation. Each ratio uses the parent's configured count or the default. With a default of 10, two teams per organization and three members per team, replay still creates 20 teams and 30 members.
 

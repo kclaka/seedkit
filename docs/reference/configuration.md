@@ -21,7 +21,7 @@ SeedKit reads `seedkit.toml` from the current directory. All top-level sections 
 | --- | --- | --- |
 | `rows` | integer | Rows per table. Default: 100. |
 | `seed` | integer | Random seed. Default: random, recorded in the lock. |
-| `locale` | string | `en`, `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, or `zh_TW`. See [Locales](/guides/locales.md). |
+| `locale` | string | `en`, `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, or `zh_TW`. See [Locales](/guides/localized-fake-data.md). |
 | `ai` | boolean | Classify unrecognized columns with an LLM, as `--ai` does. |
 | `include` | array of strings | Only generate these tables. |
 | `exclude` | array of strings | Skip these tables. |
@@ -74,7 +74,7 @@ Every column in a deferred foreign key must allow `NULL`. A hint that points to 
 
 ## `[scenarios.<name>]`
 
-Named fixtures selected with `--scenario <name>`. See [Scenarios](/guides/scenarios.md).
+Named fixtures selected with `--scenario <name>`. See [Scenarios](/guides/relational-test-fixtures.md).
 
 | Key | Type | Meaning |
 | --- | --- | --- |

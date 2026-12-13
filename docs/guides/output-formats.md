@@ -118,7 +118,7 @@ seedkit generate --rows 1000 --output direct
 
 SeedKit inserts the rows itself, in one transaction. It reads back the keys the database assigns and uses them for child rows and deferred cycle updates, so this works on a database that already has data. If anything fails, the transaction rolls back.
 
-To empty the tables first, use [`seedkit reset`](/guides/reset.md).
+To empty the tables first, use [`seedkit reset`](/guides/reset-and-reseed-database.md).
 
 ## Special column types
 
