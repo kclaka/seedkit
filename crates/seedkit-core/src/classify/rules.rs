@@ -4,7 +4,7 @@ use regex::Regex;
 
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::generate::random::GeneratorVersion;
-use crate::schema::types::DataType;
+use crate::schema::types::{Column, DataType, Table};
 
 /// A pre-compiled classification rule with ready-to-use regex patterns.
 struct CompiledRule {
@@ -159,9 +159,29 @@ fn legacy_rule(normalized: &str, data_type: &DataType, table_name: &str) -> Sema
     type_based_fallback(data_type)
 }
 
+/// A rule can recognize a type without changing the previous classification.
+/// In that case older clients can still replay the same plan.
+pub(crate) fn classification_changed(table: &Table, column: &Column) -> bool {
+    if column
+        .enum_values
+        .as_ref()
+        .is_some_and(|values| !values.is_empty())
+        || (column.data_type == DataType::Uuid
+            && table
+                .primary_key
+                .as_ref()
+                .is_some_and(|pk| pk.columns.contains(&column.name)))
+    {
+        return false;
+    }
+    let name = normalize_column_name(&column.name);
+    revised_rule(&name, &column.data_type, &table.name)
+        .is_some_and(|current| current != legacy_rule(&name, &column.data_type, &table.name))
+}
+
 /// Strongly typed scalars need a valid literal even when their names match
 /// a text provider. Keep date and timestamp roles where they are compatible.
-pub(crate) fn revised_rule(name: &str, ty: &DataType, table: &str) -> Option<SemanticType> {
+fn revised_rule(name: &str, ty: &DataType, table: &str) -> Option<SemanticType> {
     use SemanticType::*;
     Some(match ty {
         DataType::Uuid | DataType::Json | DataType::Jsonb | DataType::Inet | DataType::MacAddr => {
@@ -186,7 +206,7 @@ pub(crate) fn revised_rule(name: &str, ty: &DataType, table: &str) -> Option<Sem
             "starts_at" | "starts_on" => StartTimestamp,
             "ends_at" | "ends_on" => EndTimestamp,
             _ => match legacy_rule(name, ty, table) {
-                role @ (CreatedAt | UpdatedAt | DeletedAt) => role,
+                role @ (BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
                 StartDate => StartTimestamp,
                 EndDate => EndTimestamp,
                 _ => Timestamp,
@@ -341,7 +361,7 @@ fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
 ///
 /// Uses explicit previous-character tracking instead of byte indexing
 /// to avoid UTF-8 multi-byte footguns with non-ASCII column names.
-pub(crate) fn normalize_column_name(name: &str) -> String {
+fn normalize_column_name(name: &str) -> String {
     let mut result = String::with_capacity(name.len() + 4);
     let mut prev_char: Option<char> = None;
 

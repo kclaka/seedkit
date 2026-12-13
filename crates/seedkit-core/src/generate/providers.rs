@@ -28,6 +28,13 @@ fn borrowed(s: &'static str) -> Value {
     Value::String(Cow::Borrowed(s))
 }
 
+fn random_time(rng: &mut impl Rng) -> NaiveTime {
+    let hour = rng.random_range(0..24) as u32;
+    let min = rng.random_range(0..60) as u32;
+    let sec = rng.random_range(0..60) as u32;
+    NaiveTime::from_hms_opt(hour, min, sec).unwrap_or_default()
+}
+
 /// Generate a value for a given semantic type.
 ///
 /// `base_time` is the pinned wall-clock timestamp captured at plan creation.
@@ -212,10 +219,7 @@ pub fn generate_value(
         }
 
         // === Temporal ===
-        SemanticType::CreatedAt
-        | SemanticType::Timestamp
-        | SemanticType::StartTimestamp
-        | SemanticType::EndTimestamp => {
+        SemanticType::CreatedAt | SemanticType::Timestamp => {
             let days_ago = rng.random_range(1..365);
             let hours = rng.random_range(0..24);
             let minutes = rng.random_range(0..60);
@@ -234,15 +238,18 @@ pub fn generate_value(
             let base = base_time - ChronoDuration::days(days_ago);
             Value::Timestamp(base)
         }
-        SemanticType::StartDate => {
-            let days_from_now = rng.random_range(-30..90);
-            let base = base_time.date() + ChronoDuration::days(days_from_now);
-            Value::Date(base)
-        }
-        SemanticType::EndDate => {
-            let days_from_now = rng.random_range(30..180);
-            let base = base_time.date() + ChronoDuration::days(days_from_now);
-            Value::Date(base)
+        SemanticType::StartDate | SemanticType::EndDate
+        | SemanticType::StartTimestamp | SemanticType::EndTimestamp => {
+            let days = match semantic_type {
+                SemanticType::StartDate | SemanticType::StartTimestamp => rng.random_range(-30..90),
+                _ => rng.random_range(30..180),
+            };
+            let date = base_time.date() + ChronoDuration::days(days);
+            if matches!(semantic_type, SemanticType::StartDate | SemanticType::EndDate) {
+                Value::Date(date)
+            } else {
+                Value::Timestamp(date.and_time(random_time(rng)))
+            }
         }
         SemanticType::BirthDate => {
             let years_ago = rng.random_range(18..80);
@@ -256,10 +263,7 @@ pub fn generate_value(
             Value::Date(base)
         }
         SemanticType::TimeOnly | SemanticType::StartTime | SemanticType::EndTime => {
-            let hour = rng.random_range(0..24) as u32;
-            let min = rng.random_range(0..60) as u32;
-            let sec = rng.random_range(0..60) as u32;
-            Value::Time(NaiveTime::from_hms_opt(hour, min, sec).unwrap_or_default())
+            Value::Time(random_time(rng))
         }
 
         // === Auth/Security ===

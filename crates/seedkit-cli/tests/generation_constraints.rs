@@ -393,6 +393,59 @@ async fn unique_text_keys_scale_and_old_locks_keep_their_classifications() {
 }
 
 #[tokio::test]
+async fn text_keys_honor_minimum_lengths_and_vary_across_seeds() {
+    let fixture = Fixture::new(
+        "CREATE TABLE keys(code TEXT PRIMARY KEY CHECK(length(code)>8),
+        handle_key TEXT NOT NULL UNIQUE CHECK(length(handle_key)>20));",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "200"]);
+    let again = fixture.generate(&["--seed", "43", "--rows", "200", "-o", "direct"]);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM keys WHERE length(code)>8 AND length(handle_key)>20")
+            .await,
+        400
+    );
+}
+
+#[tokio::test]
+async fn composite_uniques_do_not_require_each_component_to_be_distinct() {
+    let fixture = Fixture::new(
+        "CREATE TABLE pairs(a TEXT NOT NULL, b TEXT NOT NULL, UNIQUE(a,b));",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "300"]);
+    assert!(fixture.count("SELECT count(DISTINCT a) FROM pairs").await < 300);
+}
+
+#[tokio::test]
+async fn timestamp_storage_keeps_expiration_and_birth_date_ranges() {
+    let fixture = Fixture::new(
+        "CREATE TABLE people(expires_at TIMESTAMP NOT NULL, birth_date TIMESTAMP NOT NULL);",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "200", "--as-of", "2025-01-01"]);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM people WHERE date(expires_at) > '2025-01-01'
+        AND date(birth_date) BETWEEN '1933-01-01' AND '2007-01-01'"
+            )
+            .await,
+        200
+    );
+}
+
+#[tokio::test]
 async fn dates_clocks_timestamps_and_integer_flags_have_valid_values() {
     let fixture = Fixture::new(
         "CREATE TABLE events(due_date TEXT NOT NULL CHECK (date(due_date) IS NOT NULL),
