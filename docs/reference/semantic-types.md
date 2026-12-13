@@ -140,6 +140,8 @@ SeedKit recognizes `name`, `display_name` and `title` in these tables. It also r
 | `DateOnly` | `due_date`, `due_on`, `invoice_date`, other `date` columns | 2026-09-09 |
 | `TimeOnly` | `event_time`, other `time` columns | 14:28:32 |
 
+MySQL `TIMESTAMP` columns store birthdays at midnight, so the earliest generated birthday is January 2, 1970. Use `DATE` or `DATETIME` for older birthdays.
+
 CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, as are start and end pairs for dates, times and timestamps. SQLite text fields like `due_date` get dates, while `due_at` gets timestamps. A declared SQL type takes precedence.
 
 For SQLite integer columns classified as CreatedAt, UpdatedAt or DeletedAt, SeedKit writes Unix seconds in UTC. For a different unit, set a numeric `range` or configure explicit values.

@@ -535,6 +535,20 @@ fn generate_row_candidate(
                     }
                     return Ok(unique_text(index, *offset, *min_length, *max_length));
                 }
+                GenerationStrategy::MySqlBirthDate => {
+                    // Birth dates are stored at midnight. The epoch itself is
+                    // reserved, so the first complete day is January 2, 1970.
+                    let first = chrono::NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
+                    let latest = base_time.date() - chrono::Months::new(18 * 12);
+                    if latest < first {
+                        return Err(SeedKitError::Config { message: format!(
+                            "No adult birth date fits MySQL TIMESTAMP for {}.{}. Choose a later --as-of or use DATE.",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+                    }
+                    let days = rng.random_range(0..=(latest - first).num_days());
+                    return Ok(Value::Date(first + chrono::Duration::days(days)));
+                }
                 GenerationStrategy::Typed(kind) => {
                     return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
                 }
@@ -658,6 +672,7 @@ fn generate_row_candidate(
                 fit_length(value, max_chars)
             }
             GenerationStrategy::SemanticProvider
+            | GenerationStrategy::MySqlBirthDate
             | GenerationStrategy::UniqueText { .. }
             | GenerationStrategy::NumericFallback(_)
             | GenerationStrategy::Typed(_)
