@@ -25,7 +25,7 @@ seedkit sample --tables users,orders --allow-text orders.status -o profiles.json
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
 | `-o`, `--output PATH` | Where to write the profile. Default: `seedkit.distributions.json`. |
 | `--tables TABLE,...` | Only sample these tables. |
-| `--allow-text TABLE.COLUMN` | Record the labels of this text column. Repeat for more columns. Known PII columns are skipped regardless. |
+| `--allow-text TABLE.COLUMN` | Record the labels of this text column. Repeat for more columns. Some names such as `email` are blocked. Other columns such as `users.name` can expose their original values. |
 | `--categorical-limit N` | Most distinct values kept per categorical column. Default: 50. |
 | `--min-rows N` | Skip tables with fewer rows. Default: 10. |
 

@@ -704,3 +704,27 @@ async fn introspection_keeps_every_check_constraint() {
         "{checks:?}"
     );
 }
+
+#[tokio::test]
+async fn native_types_win_over_incompatible_names() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE events (
+        start_time TIME NOT NULL, end_time TIME NOT NULL,
+        tags JSON NOT NULL, profile JSON NOT NULL, body JSON NOT NULL,
+        unmapped VARCHAR(2) NOT NULL UNIQUE
+    );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline(&pool, &extract_db_name(&url), 42, 200).await;
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT unmapped) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 200);
+}

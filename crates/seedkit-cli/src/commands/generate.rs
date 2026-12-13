@@ -7,7 +7,7 @@ use anyhow::{bail, Context, Result};
 use indicatif::{ProgressBar, ProgressStyle};
 
 use seedkit_core::check::compute_schema_hash;
-use seedkit_core::classify::rules::classify_schema;
+use seedkit_core::classify::rules::classify_schema_for_version;
 use seedkit_core::classify::semantic::SemanticType;
 use seedkit_core::config::ColumnConfig;
 use seedkit_core::generate::engine;
@@ -206,7 +206,9 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
 
     // Classify columns (rule-based)
     let introspected = original_schema.as_ref().unwrap_or(&schema);
-    let rule_classifications = classify_schema(introspected);
+    let locked_version = restored_lock.as_ref().map(|lf| lf.generator_version);
+    let rule_classifications =
+        classify_schema_for_version(introspected, locked_version.unwrap_or_default());
 
     // Optionally enhance with LLM classification (--ai flag)
     let requested_ai = args.ai
@@ -364,7 +366,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         base_time,
         &column_overrides,
         dist_profiles.as_deref(),
-        restored_lock.as_ref().map(|lf| lf.generator_version),
+        locked_version,
     );
     plan.locale = match &restored_lock {
         Some(lf) => lf.config.locale.unwrap_or_default(),

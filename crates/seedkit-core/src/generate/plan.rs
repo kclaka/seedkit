@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::classify::rules::{normalize_column_name, revised_rule};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
@@ -7,7 +8,7 @@ use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
-use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck};
+use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck, Table};
 
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
@@ -117,6 +118,8 @@ pub enum GenerationStrategy {
     },
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
+    /// A compact row key for otherwise unclassified unique text.
+    UniqueText { max_length: Option<u32> },
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
     /// Build a value in the syntax of an array, interval, XML, range, or point column.
@@ -208,6 +211,9 @@ impl ColumnGenerationPlan {
                         .len(),
                 )
             }
+            GenerationStrategy::UniqueText {
+                max_length: Some(width),
+            } => 36usize.checked_pow(*width),
             GenerationStrategy::EnumValue { values } => Some(values.len()),
             _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
             GenerationStrategy::Range {
@@ -377,6 +383,7 @@ impl GenerationPlan {
         let generator_version = locked_version.unwrap_or_else(|| {
             fresh_version(
                 schema,
+                classifications,
                 insertion_order,
                 &deferred_edges,
                 !ratio_lookup.is_empty(),
@@ -417,7 +424,9 @@ impl GenerationPlan {
                                     .unwrap_or(default_row_count);
                                 Some((sampled.scale(count), None))
                             }
-                            GeneratorVersion::RatiosV3 | GeneratorVersion::ConstraintsV4 => {
+                            GeneratorVersion::RatiosV3
+                            | GeneratorVersion::ConstraintsV4
+                            | GeneratorVersion::SemanticsV5 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))
@@ -644,6 +653,19 @@ impl GenerationPlan {
                     strategy
                 };
 
+                let strategy = if generator_version.uses_semantics_v5()
+                    && semantic_type == SemanticType::Unknown
+                    && matches!(strategy, GenerationStrategy::SemanticProvider)
+                    && allowed_values.is_none()
+                    && unique_text(table, column)
+                {
+                    GenerationStrategy::UniqueText {
+                        max_length: column.max_length,
+                    }
+                } else {
+                    strategy
+                };
+
                 let null_probability =
                     if column.nullable && !pk_columns.contains(&col_name.as_str()) {
                         column_config
@@ -745,18 +767,51 @@ pub fn filter_insertion_order(
         .collect()
 }
 
+fn unique_text(table: &Table, column: &Column) -> bool {
+    column.data_type.is_string()
+        && (table
+            .primary_key
+            .as_ref()
+            .is_some_and(|pk| pk.columns.contains(&column.name))
+            || table
+                .unique_constraints
+                .iter()
+                .any(|u| u.columns.contains(&column.name)))
+}
+
 /// Keep simple locks readable by earlier clients. Check the selected tables
 /// before planning, since the version also determines column strategies.
 fn fresh_version(
     schema: &DatabaseSchema,
+    classifications: &BTreeMap<(String, String), SemanticType>,
     order: &[String],
     deferred: &[DeferredEdge],
     sampled_ratios: bool,
 ) -> GeneratorVersion {
-    if !deferred.is_empty() {
-        return GeneratorVersion::ConstraintsV4;
-    }
+    let mut constraints = !deferred.is_empty();
     for table in order.iter().filter_map(|name| schema.tables.get(name)) {
+        for col in table
+            .columns
+            .values()
+            .filter(|col| !col.is_generated && !col.is_auto_increment)
+        {
+            let revised = revised_rule(
+                &normalize_column_name(&col.name),
+                &col.data_type,
+                &table.name,
+            );
+            if revised.is_some()
+                || (unique_text(table, col)
+                    && classifications
+                        .get(&(table.name.clone(), col.name.clone()))
+                        .is_none_or(|st| *st == SemanticType::Unknown))
+            {
+                return GeneratorVersion::SemanticsV5;
+            }
+        }
+        if constraints {
+            continue;
+        }
         let row_checks = table.check_constraints.iter().any(|check| {
             matches!(
                 check.parsed,
@@ -781,10 +836,12 @@ fn fresh_version(
                 .local_foreign_keys()
                 .any(|fk| !order.contains(&fk.referenced_table))
         {
-            return GeneratorVersion::ConstraintsV4;
+            constraints = true;
         }
     }
-    if sampled_ratios {
+    if constraints {
+        GeneratorVersion::ConstraintsV4
+    } else if sampled_ratios {
         GeneratorVersion::RatiosV3
     } else {
         GeneratorVersion::FieldsV2

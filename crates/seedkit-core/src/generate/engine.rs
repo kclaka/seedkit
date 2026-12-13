@@ -250,6 +250,24 @@ pub(super) fn failed_check<'a>(table: &'a Table, row: &IndexMap<String, Value>) 
     })
 }
 
+// Base 36 stays distinct under case-insensitive collations. Keep the low
+// digits when the field is bounded, and pad to avoid leading short keys.
+fn unique_text(mut index: usize, max_length: Option<u32>) -> Value {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    // Thirteen base-36 digits cover every u64.
+    let mut digits = [b'0'; 13];
+    let mut width = 0;
+    while index != 0 {
+        width += 1;
+        digits[digits.len() - width] = DIGITS[index % DIGITS.len()];
+        index /= DIGITS.len();
+    }
+    width = width.max(8).min(max_length.unwrap_or(u32::MAX) as usize);
+    Value::String(Cow::Owned(
+        String::from_utf8_lossy(&digits[digits.len() - width..]).into_owned(),
+    ))
+}
+
 /// Generate a single row for a table, with full retry for composite unique
 /// constraint collisions.
 ///
@@ -468,6 +486,9 @@ fn generate_row_candidate(
                     });
             }
             match &col_plan.strategy {
+                GenerationStrategy::UniqueText { max_length } => {
+                    return Ok(unique_text(index, *max_length))
+                }
                 GenerationStrategy::Typed(kind) => {
                     return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
                 }
@@ -591,6 +612,7 @@ fn generate_row_candidate(
                 fit_length(value, max_chars)
             }
             GenerationStrategy::SemanticProvider
+            | GenerationStrategy::UniqueText { .. }
             | GenerationStrategy::NumericFallback(_)
             | GenerationStrategy::Typed(_)
             | GenerationStrategy::Pattern(_)

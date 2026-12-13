@@ -355,3 +355,39 @@ async fn old_locks_keep_null_draws_numeric_providers_and_deferred_order() {
         assert_eq!(replay(), output);
     }
 }
+
+#[tokio::test]
+async fn unique_text_keys_scale_and_old_locks_keep_their_classifications() {
+    let fixture = Fixture::new(
+        "CREATE TABLE entries(id TEXT PRIMARY KEY NOT NULL, start_time TIME NOT NULL,
+         profile JSON NOT NULL, due_date TEXT NOT NULL, work_email TEXT NOT NULL, score REAL NOT NULL);
+         CREATE TABLE projects(name TEXT NOT NULL);", ""
+    ).await;
+    let fresh = fixture.run(&["--rows", "1", "--as-of", "2025-01-01", "--format", "json"]);
+    assert!(fresh.status.success());
+    let path = fixture.dir.path().join("seedkit.lock");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(lock["generator_version"], "semantics-v5");
+    let replay = || {
+        fixture
+            .generate(&["--from-lock", "--format", "json"])
+            .stdout
+    };
+    assert_eq!(replay(), fresh.stdout);
+
+    // Captured with the 2.2.0 binary, including the old incompatible name rules.
+    lock["generator_version"] = "constraints-v4".into();
+    std::fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let legacy: serde_json::Value = serde_json::from_slice(&replay()).unwrap();
+    assert_eq!(
+        legacy,
+        serde_json::json!({
+            "entries": [{"id":"nihil", "start_time":"2025-02-22", "profile":"https://api.dicebear.com/7.x/avataaars/svg?seed=0",
+                         "due_date":"non", "work_email":"ipsum", "score":4.8}],
+            "projects": [{"name":"libero"}]
+        })
+    );
+    fixture.insert(&["--rows", "500"]);
+    assert_eq!(fixture.count("SELECT count(DISTINCT id) FROM entries WHERE json_valid(profile) AND time(start_time) = start_time").await, 500);
+}

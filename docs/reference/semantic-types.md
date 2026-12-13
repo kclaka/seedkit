@@ -6,14 +6,14 @@ myst:
 
 # Semantic types
 
-A semantic type is SeedKit's name for the kind of data a column holds. SeedKit picks one from the column's name, then its type, and generates values to match. To choose one yourself, set `semantic` in [`seedkit.toml`](/guides/column-generators.md#semantic-types):
+A semantic type is SeedKit's name for the kind of data a column holds. SeedKit uses the SQL type, table and column name to choose a generator. A native type like `UUID`, `JSON` or `TIME` takes precedence over a name that would produce an incompatible value. To choose one yourself, set `semantic` in [`seedkit.toml`](/guides/column-generators.md#semantic-types):
 
 ```toml
 [columns."accounts.employer"]
 semantic = "CompanyName"
 ```
 
-Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Columns that end in `_id` and match nothing else become ExternalId. Columns no rule matches are Unknown and get a short lorem string, or a value suited to the column's type.
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For primary or unique keys, SeedKit generates compact row identifiers using digits and lowercase letters. A one-character key can hold 36 such identifiers.
 
 The examples below are real SeedKit output.
 
