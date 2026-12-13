@@ -76,3 +76,5 @@ Strings, integers, booleans, and finite floats keep their type in SQL, JSON, and
 ## Replay
 
 The lock file stores the whole scenario definition, so `--from-lock` reproduces the fixture even after `seedkit.toml` changes.
+
+Moving from Snaplet Seed? See how to [translate a `seed.ts` fixture into a scenario](/compare/snaplet-alternative.md) and replay it in CI.
