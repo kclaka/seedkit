@@ -1,0 +1,260 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://seedkit.org/seedkit.schema.json",
+  "title": "SeedKit configuration",
+  "description": "Project defaults and fixtures for SeedKit.\nhttps://seedkit.org/reference/configuration/",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "database": {
+      "description": "Connection settings for a live database.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "url": {
+          "description": "Connection URL used when neither --db nor DATABASE_URL is set.",
+          "type": "string"
+        },
+        "schema": {
+          "description": "PostgreSQL schema to read.",
+          "type": "string",
+          "default": "public"
+        }
+      }
+    },
+    "generate": {
+      "description": "Default settings for data generation.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "rows": {
+          "description": "Number of rows per table.",
+          "type": "integer",
+          "minimum": 0,
+          "default": 100
+        },
+        "seed": {
+          "description": "Random seed for reproducible data.",
+          "type": "integer",
+          "minimum": 0
+        },
+        "locale": {
+          "description": "Locale for names, addresses, companies and phone numbers. Codes ignore case and accept hyphens or underscores.",
+          "type": "string",
+          "default": "en",
+          "pattern": "^([Ee][Nn]([-_][Uu][Ss])?|[Aa][Rr][-_][Ss][Aa]|[Cc][Yy][-_][Gg][Bb]|[Dd][Ee][-_][Dd][Ee]|[Ff][Rr][-_][Ff][Rr]|[Ii][Tt][-_][Ii][Tt]|[Jj][Aa][-_][Jj][Pp]|[Pp][Tt][-_]([Bb][Rr]|[Pp][Tt])|[Zz][Hh][-_]([Cc][Nn]|[Tt][Ww]))$",
+          "$comment": "The pattern validates all spellings. The enum gives editors one suggestion per locale, and true keeps aliases valid.",
+          "anyOf": [
+            {
+              "type": "string",
+              "description": "Locale for names, addresses, companies and phone numbers.",
+              "enum": ["en", "ar_SA", "cy_GB", "de_DE", "fr_FR", "it_IT", "ja_JP", "pt_BR", "pt_PT", "zh_CN", "zh_TW"]
+            },
+            true
+          ]
+        },
+        "ai": {
+          "description": "Use an LLM to classify unrecognized columns.",
+          "type": "boolean",
+          "default": false
+        },
+        "include": {
+          "description": "Generate only these tables.",
+          "type": "array",
+          "items": { "type": "string" }
+        },
+        "exclude": {
+          "description": "Skip these tables.",
+          "type": "array",
+          "items": { "type": "string" }
+        }
+      }
+    },
+    "tables": {
+      "description": "Override row counts by table name.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rows": { "$ref": "#/definitions/rowCount" }
+        }
+      }
+    },
+    "columns": {
+      "description": "Column overrides keyed by a quoted table.column name. Set at most one of values, pattern and range.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/definitions/columnPath" },
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "values": {
+            "description": "Pick from one or more literal values.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "$ref": "#/definitions/literal" }
+          },
+          "weights": {
+            "description": "Relative weights, one per entry in values.",
+            "type": "array",
+            "items": { "type": "number" }
+          },
+          "pattern": {
+            "description": "Use # for a digit, ? for an uppercase letter, {row} for the row number or {row:06} to pad it to six digits. A backslash escapes the next character. For a literal #, use `pattern = '\\#'`.",
+            "type": "string",
+            "minLength": 1,
+            "examples": ["INV-{row:06}", "??-####"]
+          },
+          "range": {
+            "description": "Inclusive [min, max] for a numeric column.",
+            "type": "array",
+            "items": { "type": "number" },
+            "minItems": 2,
+            "maxItems": 2
+          },
+          "semantic": {
+            "description": "Override the inferred semantic type.\nhttps://seedkit.org/reference/semantic-types/",
+            "type": "string",
+            "enum": [
+              "FirstName", "LastName", "FullName", "Username", "DisplayName",
+              "Email", "Phone", "PhoneCountryCode",
+              "StreetAddress", "City", "State", "ZipCode", "PostalCode", "Country", "CountryCode", "Latitude", "Longitude",
+              "CompanyName", "JobTitle", "Department", "Industry",
+              "Url", "DomainName", "IpAddress", "MacAddress", "UserAgent", "Slug",
+              "Title", "Description", "Bio", "Paragraph", "Sentence", "HtmlContent", "MarkdownContent",
+              "ImageUrl", "AvatarUrl", "ThumbnailUrl", "FileUrl", "FileName", "MimeType", "FileSize",
+              "Price", "Currency", "CurrencyCode", "Amount", "Percentage",
+              "CreatedAt", "UpdatedAt", "DeletedAt", "StartDate", "EndDate", "BirthDate", "DateOnly", "TimeOnly", "Timestamp",
+              "PasswordHash", "Token", "ApiKey", "SecretKey",
+              "Uuid", "AutoIncrement", "ExternalId", "Sku", "OrderNumber", "InvoiceNumber", "TrackingNumber",
+              "Status", "Role", "Priority", "Category", "Tag", "BooleanFlag", "EnumValue",
+              "Quantity", "Rating", "Score", "Weight", "Height", "Age", "Duration", "SortOrder",
+              "JsonData", "Color", "HexColor", "Locale", "Timezone",
+              "Unknown"
+            ]
+          },
+          "null_rate": {
+            "description": "Probability of NULL in a nullable column. Defaults to 0.05, or 0.8 for soft deletes.",
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          }
+        },
+        "dependencies": {
+          "weights": ["values"],
+          "values": { "properties": { "pattern": false, "range": false } },
+          "pattern": { "properties": { "range": false } }
+        }
+      }
+    },
+    "graph": {
+      "description": "Control how SeedKit resolves circular references.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "break_cycle_at": {
+          "description": "Nullable foreign keys to insert as NULL and update later.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/columnPath" }
+        }
+      }
+    },
+    "scenarios": {
+      "description": "Named fixtures selected with --scenario.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "rows": {
+            "description": "Total rows for each named table.",
+            "type": "object",
+            "additionalProperties": { "$ref": "#/definitions/rowCount" }
+          },
+          "per_parent": {
+            "description": "Child rows per parent, keyed by the child's foreign key.",
+            "type": "object",
+            "propertyNames": { "$ref": "#/definitions/columnPath" },
+            "additionalProperties": { "$ref": "#/definitions/rowCount" }
+          },
+          "scope": {
+            "description": "Keep a foreign key within the same parent, such as a workspace.",
+            "type": "object",
+            "propertyNames": { "$ref": "#/definitions/columnPath" },
+            "additionalProperties": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["via", "parent_scope", "target_scope"],
+              "properties": {
+                "via": {
+                  "description": "Foreign key on the child leading to the parent.",
+                  "type": "string"
+                },
+                "parent_scope": {
+                  "description": "Foreign key on the parent that identifies the scope.",
+                  "type": "string"
+                },
+                "target_scope": {
+                  "description": "Foreign key on the target that must match the parent's scope.",
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "records": {
+            "description": "Pin field values on the first rows of each named table, in order.",
+            "type": "object",
+            "additionalProperties": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "additionalProperties": { "$ref": "#/definitions/literal" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "existing_parents": {
+      "description": "Pick foreign keys from parent rows already in the database.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["table", "columns"],
+        "properties": {
+          "table": {
+            "description": "Child table containing the foreign key.",
+            "type": "string"
+          },
+          "columns": {
+            "description": "Foreign key columns on the child, in constraint order.",
+            "type": "array",
+            "minItems": 1,
+            "items": { "type": "string" }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "rowCount": {
+      "description": "Number of rows to generate.",
+      "type": "integer",
+      "minimum": 0
+    },
+    "columnPath": {
+      "description": "A table and column name, such as orders.user_id.",
+      "type": "string",
+      "pattern": "^.+\\..+$"
+    },
+    "literal": {
+      "anyOf": [
+        { "type": "string" },
+        { "type": "number" },
+        { "type": "boolean" }
+      ]
+    }
+  }
+}

@@ -79,6 +79,13 @@ pattern = "user{row:04}@example.com"
 
 `{row}` makes every value different, which is handy for unique columns. Patterns made only of `#` and `?` can repeat, so give a unique column enough characters for the row count.
 
+To print a literal `#`, escape it with a backslash. Single quotes keep TOML from interpreting the backslash.
+
+:::{code-block} toml
+[columns."orders.number"]
+pattern = '\#{row:04}'       # #0001, #0002, ...
+:::
+
 ## Ranges
 
 `range = [min, max]` picks a number between `min` and `max`, inclusive. Integer columns get whole numbers. Decimal columns get as many decimal places as the column's scale, or 2 if it has none.
@@ -103,7 +110,7 @@ semantic = "CompanyName"
 semantic = "City"
 ```
 
-The [semantic types reference](/reference/semantic-types.md) lists all 85 with example values.
+The [semantic types reference](/reference/semantic-types.md) lists each type with example values. [Set up autocomplete](/guides/configuration.md#editor-support) to see the names as you type.
 
 ## NULL rate
 

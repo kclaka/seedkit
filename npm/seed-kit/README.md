@@ -43,9 +43,9 @@ SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--d
 
 - **Foreign keys.** Parent rows are inserted before the rows that reference them, and circular references are completed with deferred `UPDATE`s.
 - **Constraints.** Unique columns and indexes, `CHECK` lists and ranges, enum types, and column lengths.
-- **Realistic values.** Column names select one of 85 kinds of data, and related columns agree: a city sits in its state, and `created_at` comes before `updated_at`.
+- **Realistic values.** SeedKit infers [semantic types](https://seedkit.org/reference/semantic-types/) from column names and keeps related values consistent. A city sits in its state, and `created_at` comes before `updated_at`.
 - **Reproducible data.** `seedkit.lock` records the seed and settings, so `--from-lock` gives teammates and CI the same rows.
-- **Control when you need it.** Per-column value lists, patterns, ranges, and NULL rates in `seedkit.toml`, plus locales, named scenarios, and distributions sampled from production.
+- **Control when you need it.** Per-column value lists, patterns, ranges, and NULL rates in [`seedkit.toml`](https://seedkit.org/guides/configuration/#editor-support), plus locales, named scenarios, and distributions sampled from production.
 - **Any output.** SQL, PostgreSQL `COPY`, JSON, CSV, or direct inserts. SQL, `COPY`, and direct inserts run in one transaction, so a failure leaves the database as it was.
 - **CI checks.** `seedkit check` fails a build when the schema drifts from the lock file.
 

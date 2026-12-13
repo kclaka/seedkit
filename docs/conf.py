@@ -41,6 +41,7 @@ copybutton_prompt_is_regexp = True
 
 html_theme = "alabaster"
 html_static_path = ["_static"]
+html_extra_path = ["seedkit.schema.json", "_headers"]
 templates_path = ["_templates"]
 html_css_files = ["custom.css"]
 html_favicon = "_static/logo.svg"

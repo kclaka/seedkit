@@ -40,7 +40,7 @@ For a unique self-reference, SeedKit pairs each row with the next one and wraps 
 
 ## 3. Classify the columns
 
-SeedKit decides what kind of data each column holds, from its name and type. `email` becomes an [Email](/reference/semantic-types.md#contact), `zip` a ZipCode, and `created_at` a CreatedAt. There are 85 of these [semantic types](/reference/semantic-types.md).
+SeedKit picks a [semantic type](/reference/semantic-types.md) from each column's name and database type. `email` becomes an [Email](/reference/semantic-types.md#contact), `zip` a ZipCode, and `created_at` a CreatedAt.
 
 You can change the result in three ways:
 
