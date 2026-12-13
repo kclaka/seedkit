@@ -11,7 +11,8 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 
 `-W` turns warnings into errors, so a broken link between pages, a missing heading anchor, or a code block that doesn't parse fails the build.
 
-- Pages live in `start/`, `guides/`, and `reference/`. The table of contents is the `toctree` in `index.md`.
+- Pages live in `start/`, `guides/`, `compare/`, and `reference/`. The table of contents is the `toctree` in `index.md`.
+- The directory build lists source pages in `sitemap.xml` and points to it from `robots.txt`. Comparison pages link to the other tools' documentation so you can verify their behavior when updating examples.
 - Link between pages with root paths to the source file, such as `[Locales](/guides/locales.md)` or `/guides/column-generators.md#null-rate`. Sphinx checks them.
 - The version shown comes from the workspace `Cargo.toml`.
 - `_templates/` holds the footer credit, the sponsor sidebar block, and the page metadata (author, structured data). `_static/custom.css` has the few changes to Alabaster.

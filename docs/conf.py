@@ -5,6 +5,8 @@ import os
 import shutil
 import tomllib
 from pathlib import Path
+from urllib.parse import urljoin
+from xml.etree import ElementTree as ET
 
 # The version comes from the workspace Cargo.toml, so the docs always match
 # the code they're built from.
@@ -16,7 +18,7 @@ author = "Kenny Igbechi"
 copyright = "2026 Kenny Igbechi"
 
 # Where the built site is served: Cloudflare Workers, at seedkit.org.
-site_url = os.environ.get("DOCS_SITE_URL", "https://seedkit.org/")
+site_url = os.environ.get("DOCS_SITE_URL", "https://seedkit.org/").rstrip("/") + "/"
 html_baseurl = site_url
 
 extensions = [
@@ -136,6 +138,16 @@ def _prepare_for_cloudflare(app, exception):
     if page.exists():
         shutil.copyfile(page, out / "404.html")
     (out / ".assetsignore").write_text(".buildinfo\n.doctrees\n_sources\n")
+
+    # Use the same directory URLs as the canonical links in the built pages.
+    base = app.config.html_baseurl
+    sitemap = ET.Element("urlset", xmlns="http://www.sitemaps.org/schemas/sitemap/0.9")
+    for doc in sorted(app.env.found_docs):
+        url = ET.SubElement(sitemap, "url")
+        ET.SubElement(url, "loc").text = urljoin(base, app.builder.get_target_uri(doc))
+    ET.indent(sitemap)
+    ET.ElementTree(sitemap).write(out / "sitemap.xml", encoding="utf-8", xml_declaration=True)
+    (out / "robots.txt").write_text(f"Sitemap: {base}sitemap.xml\n")
 
 
 def setup(app):

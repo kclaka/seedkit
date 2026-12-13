@@ -45,6 +45,15 @@ guides/ci
 ```
 
 ```{toctree}
+:caption: Comparisons
+:maxdepth: 1
+
+compare/faker
+compare/mockaroo
+A Snaplet alternative <compare/snaplet-alternative>
+```
+
+```{toctree}
 :caption: Reference
 :maxdepth: 1
 

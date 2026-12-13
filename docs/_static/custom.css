@@ -19,6 +19,14 @@ div.body table.docutils th {
     vertical-align: top;
 }
 
+/* Leave room for three columns on narrow phones. */
+@media screen and (max-width: 400px) {
+    div.body table.docutils td,
+    div.body table.docutils th {
+        padding-inline: 0.3em;
+    }
+}
+
 /* Code captions (file names above code blocks). */
 div.code-block-caption {
     font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace;

@@ -83,3 +83,5 @@ Randomness comes from the seed. Each table, row, and column gets its own random 
 The rows go to a [SQL file, COPY file, JSON, CSV](/guides/output-formats.md), or straight into the database. SQL and COPY exports are wrapped in one transaction, and direct inserts run in one transaction, so a failure leaves the database as it was.
 
 Finally SeedKit writes [`seedkit.lock`](/guides/lock-files.md), which records everything needed to produce the same rows again.
+
+For a side-by-side example, [compare SeedKit with a Faker script](/compare/faker.md) that creates the same customers and orders in SQLite.

@@ -108,6 +108,8 @@ seedkit generate --rows 100 --format csv --output seed/
 # seed/users.csv, seed/orders.csv, ...
 ```
 
+The [Mockaroo comparison](/compare/mockaroo.md) shows how to export orders as a CSV using customer IDs already in the database.
+
 ## Direct insert
 
 ```sh
