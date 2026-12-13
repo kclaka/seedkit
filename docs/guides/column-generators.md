@@ -37,7 +37,7 @@ A column takes one of `values`, `pattern`, or `range`. You can add `semantic` an
 
 ## Value lists
 
-`values` picks from a fixed list. Add `weights` of the same length to make some values more common. Weights are relative, so they don't need to add up to 1.
+`values` needs at least one entry. To set every row of a nullable column to `NULL`, use `null_rate = 1`. Add `weights` of the same length as `values` to make some values more common. Weights are relative, so they don't need to add up to 1.
 
 ```toml
 [columns."orders.status"]

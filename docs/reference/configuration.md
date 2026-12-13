@@ -43,7 +43,7 @@ Set at most one of `values`, `pattern`, and `range`. `semantic` and `null_rate` 
 
 | Key | Type | Meaning |
 | --- | --- | --- |
-| `values` | array | Pick from these values. Strings, integers, floats, and booleans keep their type. |
+| `values` | nonempty array | Pick from these values. Strings, integers, floats, and booleans keep their type. |
 | `weights` | array of numbers | Relative weight of each value. Same length as `values`. |
 | `pattern` | string | Template: `#` digit, `?` uppercase letter, `{row}` or `{row:N}` row number, `\` escape. |
 | `range` | `[min, max]` | Number between `min` and `max`, inclusive. Whole numbers for integer columns. |

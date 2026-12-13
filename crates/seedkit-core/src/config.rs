@@ -53,7 +53,7 @@ pub const CONFIG_FILE_NAME: &str = "seedkit.toml";
 
 /// Top-level seedkit.toml structure.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct SeedKitConfig {
     /// Database connection settings.
     pub database: DatabaseConfig,
@@ -73,7 +73,7 @@ pub struct SeedKitConfig {
 
 /// Database connection configuration.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct DatabaseConfig {
     /// Database URL (e.g., "postgres://localhost/myapp").
     pub url: Option<String>,
@@ -83,7 +83,7 @@ pub struct DatabaseConfig {
 
 /// Default generation settings.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GenerateConfig {
     /// Default number of rows per table.
     pub rows: Option<usize>,
@@ -101,7 +101,7 @@ pub struct GenerateConfig {
 
 /// Per-table configuration override.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct TableConfig {
     /// Number of rows to generate for this table.
     pub rows: Option<usize>,
@@ -166,7 +166,7 @@ impl FixtureValue {
 
 /// Per-column configuration override.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct ColumnConfig {
     /// Fixed list of values to pick from.
     pub values: Option<Vec<FixtureValue>>,
@@ -187,7 +187,7 @@ pub struct ColumnConfig {
 
 /// Dependency graph configuration.
 #[derive(Debug, Clone, Default, Deserialize)]
-#[serde(default)]
+#[serde(default, deny_unknown_fields)]
 pub struct GraphConfig {
     /// Explicit FK edges to break for cycle resolution.
     ///
@@ -300,6 +300,9 @@ impl SeedKitConfig {
                         "null_rate must be between 0 and 1, got {rate}"
                     )));
                 }
+            }
+            if col_cfg.values.as_ref().is_some_and(Vec::is_empty) {
+                return Err(invalid("values must contain at least one entry.".into()));
             }
             if let Some(ref weights) = col_cfg.weights {
                 match col_cfg.values {
@@ -427,6 +430,24 @@ break_cycle_at = ["users.invited_by_id", "comments.parent_id"]
         );
 
         assert_eq!(config.graph.break_cycle_at.len(), 2);
+    }
+
+    #[test]
+    fn unknown_config_keys_name_the_typo() {
+        for (setting, typo) in [
+            ("[generat]", "generat"),
+            ("database.urll = 'file.db'", "urll"),
+            ("generate.row = 3", "row"),
+            ("tables.orders.row = 2", "row"),
+            ("columns.'orders.qty'.rnage = [1, 2]", "rnage"),
+            ("graph.break_cycles_at = []", "break_cycles_at"),
+        ] {
+            let err = toml::from_str::<SeedKitConfig>(setting).unwrap_err();
+            assert!(
+                err.message().contains(&format!("unknown field `{typo}`")),
+                "{err}"
+            );
+        }
     }
 
     #[test]
@@ -686,6 +707,7 @@ semantic = "CompanyName"
     fn invalid_column_generators_are_rejected_before_introspection() {
         let cases = [
             ("null_rate = 1.5", "null_rate"),
+            ("values = []", "values must contain at least one entry"),
             ("range = [10, 1]", "range"),
             ("values = [\"a\"]\npattern = \"X-#\"", "only one of"),
             ("pattern = \"INV-{row\"", "pattern"),

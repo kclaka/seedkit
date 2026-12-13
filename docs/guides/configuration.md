@@ -79,7 +79,9 @@ A [scenario](/guides/scenarios.md) selected with `--scenario` sets row counts fo
 
 ## Checking the file
 
-SeedKit validates the file when it reads it. A mistake is reported with the column and what to change:
+SeedKit rejects unknown settings before generating any rows. For example, `row = 3` under `[generate]` is an error. Use `rows = 3` instead.
+
+For invalid column settings, the error names the column and explains what to change.
 
 ```text
 Error: Configuration error: Column 'products.color': weights has 4 entries but values has 5 entries. They must be the same length.
