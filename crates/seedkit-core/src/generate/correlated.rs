@@ -7,6 +7,7 @@ use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::generate::locale::{ascii_slug, Locale};
 use crate::generate::plan::CorrelationGroupPlan;
 use crate::generate::providers::{generate_localized, generate_value};
+use crate::generate::random::GeneratorVersion;
 use crate::generate::value::Value;
 
 // TODO: Phase 3 — Replace this 50-entry slice with a compressed ~40,000 US zip
@@ -79,6 +80,24 @@ pub fn generate_correlated_group(
     base_time: chrono::NaiveDateTime,
     locale: Locale,
 ) -> Vec<(String, Value)> {
+    generate_for_version(
+        plan,
+        row_index,
+        rng,
+        base_time,
+        locale,
+        GeneratorVersion::default(),
+    )
+}
+
+pub(super) fn generate_for_version(
+    plan: &CorrelationGroupPlan,
+    row_index: usize,
+    rng: &mut impl Rng,
+    base_time: chrono::NaiveDateTime,
+    locale: Locale,
+    version: GeneratorVersion,
+) -> Vec<(String, Value)> {
     match plan.group {
         CorrelationGroup::Address if locale.localizes(SemanticType::City) => {
             // The US table below keeps city, state, and zip consistent. A
@@ -96,7 +115,7 @@ pub fn generate_correlated_group(
         CorrelationGroup::Address => generate_address(plan, rng, base_time),
         CorrelationGroup::GeoCoordinates => generate_geo(plan, rng, base_time),
         CorrelationGroup::PersonIdentity => {
-            generate_person(plan, row_index, rng, base_time, locale)
+            generate_person(plan, row_index, rng, base_time, locale, version)
         }
         CorrelationGroup::Temporal => generate_temporal(plan, rng, base_time),
         CorrelationGroup::TemporalRange => generate_temporal_range(plan, rng, base_time),
@@ -172,6 +191,7 @@ fn generate_person(
     rng: &mut impl Rng,
     base_time: chrono::NaiveDateTime,
     locale: Locale,
+    version: GeneratorVersion,
 ) -> Vec<(String, Value)> {
     use fake::faker::name::en::*;
     use fake::Fake;
@@ -196,16 +216,12 @@ fn generate_person(
         };
         (slug(&first, "user"), slug(&last, "seed"))
     };
-    let email = format!(
-        "{}.{}{}@example.com",
-        first_part,
-        last_part,
-        if row_index > 0 {
-            format!(".{}", row_index)
-        } else {
-            String::new()
-        }
-    );
+    let mailbox = if row_index == 0 {
+        format!("{first_part}.{last_part}")
+    } else {
+        format!("{first_part}.{last_part}.{row_index}")
+    };
+    let mut email_count = 0;
     // Use first.last.index format to safely clear common minimum-length
     // constraints (many apps require LENGTH(username) >= 5).
     let username = format!("{}.{}{}", first_part, last_part, row_index);
@@ -218,7 +234,16 @@ fn generate_person(
             SemanticType::FullName | SemanticType::DisplayName => {
                 Value::String(Cow::Owned(full_name.clone()))
             }
-            SemanticType::Email => Value::String(Cow::Owned(email.clone())),
+            SemanticType::Email => {
+                // Keep a shared name, but distinguish addresses without an extra random draw.
+                email_count += 1;
+                let email = if email_count > 1 && version.uses_semantics_v5() {
+                    format!("{mailbox}+{email_count}@example.com")
+                } else {
+                    format!("{mailbox}@example.com")
+                };
+                Value::String(Cow::Owned(email))
+            }
             SemanticType::Username => Value::String(Cow::Owned(username.clone())),
             _ => generate_localized(locale, *st, rng, row_index, &[], base_time),
         };
