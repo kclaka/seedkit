@@ -40,7 +40,7 @@ For a unique self-reference, SeedKit pairs each row with the next one and wraps 
 
 ## 3. Classify the columns
 
-SeedKit picks a [semantic type](/reference/semantic-types.md) from each column's name and database type. `email` becomes an [Email](/reference/semantic-types.md#contact), `zip` a ZipCode, and `created_at` a CreatedAt.
+SeedKit picks a [semantic type](/reference/semantic-types.md) from each column's name and database type. A native `TIME` column gets clock times. When the storage type is less specific, SeedKit uses names and table context. For instance, `due_date TEXT` gets dates, `projects.name` gets project names, and `users.name` gets people's names.
 
 You can change the result in three ways:
 

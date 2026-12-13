@@ -35,9 +35,11 @@ Faker is a good library for single values: a name, an email, a sentence. To seed
 
 SeedKit reads tables, columns, foreign keys, and constraints from your database or a schema file. For a five-table project tracker, the Faker script is 57 lines of Python. SeedKit needs one command and no configuration file. Both are in the [example](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison), so you can run them yourself.
 
-### Every row loads on the first try
+### Insert order and constraints
 
-SeedKit inserts parents before children, breaks circular references, and keeps unique columns, unique pairs, `CHECK` lists and ranges, enums, and column lengths valid. Faker returns values; matching them to your schema is your job, and the database tells you when you get it wrong. See [how it works](/start/how-it-works.md).
+SeedKit follows foreign keys, handles cycles with nullable references, and reads unique keys, supported `CHECK` expressions, enum labels and column lengths. With Faker you encode those rules in the script. Run [`seedkit plan`](/reference/cli/plan.md) to spot common conflicts before inserting. The database still checks the final rows.
+
+In the SQLite tracker, `due_date` is a `TEXT` column. SeedKit recognizes the date by name. The table gives `name` its meaning too. In `users` it gets a person's name, while in `projects` it gets a label like `Orion Mobile Pilot`. See [semantic types](/reference/semantic-types.md).
 
 ### Rows that make sense together
 
@@ -94,7 +96,7 @@ Schema drift detected:
 
 ### Data shaped like production, without copying it
 
-`seedkit sample` measures your production data, such as how often each status appears and how many orders each customer has, and generation follows those numbers. It records statistics such as counts and averages, never rows, and skips personal data such as names and emails. Faker doesn't know what your data looks like. See [production sampling](/guides/sampling.md).
+`seedkit sample` measures your production data, such as how often each status appears and how many orders each customer has, and generation follows those numbers. It skips text by default. If you use `--allow-text`, the profile can contain the original labels, so choose columns carefully. Faker doesn't know what your data looks like. See [production sampling](/guides/sampling.md).
 
 ### Named fixtures for tests and demos
 

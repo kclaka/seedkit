@@ -2,7 +2,7 @@
 
 Both approaches fill the same five SQLite tables: 50 users, 5 workspaces, 50 memberships, 50 projects, and 200 tasks. [The schema](schema.sql) has a unique email and slug, one membership per user and workspace, and two `CHECK` lists. [The Faker script](seed.py) is 57 lines of Python. SeedKit needs one command.
 
-With Python, [Faker](https://faker.readthedocs.io/) (tested with 40.69.0), [SeedKit](https://seedkit.org/start/installation/) 2.2 or later, and the SQLite CLI installed, run this from the repository root. The subshell keeps the databases and lock file out of your project.
+With Python, [Faker](https://faker.readthedocs.io/) (tested with 40.69.0), [SeedKit](https://seedkit.org/start/installation/) built from this revision, and the SQLite CLI installed, run this from the repository root. The subshell keeps the databases and lock file out of your project.
 
 ```sh
 (
@@ -21,12 +21,23 @@ With Python, [Faker](https://faker.readthedocs.io/) (tested with 40.69.0), [Seed
     sqlite3 "$db" "PRAGMA foreign_key_check;
       SELECT (SELECT COUNT(*) FROM users), (SELECT COUNT(*) FROM workspaces),
              (SELECT COUNT(*) FROM memberships), (SELECT COUNT(*) FROM projects),
-             (SELECT COUNT(*) FROM tasks);"
+             (SELECT COUNT(*) FROM tasks);
+      SELECT COUNT(*) FROM tasks WHERE due_date IS NOT NULL AND date(due_date) IS NULL;"
   done
 )
 ```
 
-Both databases print `50|5|50|50|200`, and `PRAGMA foreign_key_check` prints nothing, so every reference points at an existing row.
+Both databases print `50|5|50|50|200` followed by `0` unparseable dates. SQLite stores `due_date` as text here. `PRAGMA foreign_key_check` prints nothing when every reference points at an existing row.
+
+SeedKit 2.2.0 needs a hint for text dates. To run the example with that release, save this as `seedkit.toml` in the temporary directory before running `seedkit generate`.
+
+```toml
+[columns."tasks.due_date"]
+semantic = "DateOnly"
+
+[columns."projects.name"]
+pattern = "Project {row:03}"
+```
 
 ## After a migration
 

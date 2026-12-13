@@ -30,5 +30,5 @@ CREATE TABLE tasks (
   assignee_id INTEGER REFERENCES users(id),
   title TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('todo', 'doing', 'done')),
-  due_date DATE
+  due_date TEXT
 );

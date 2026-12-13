@@ -15,7 +15,7 @@ semantic = "CompanyName"
 
 Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For primary or unique keys, SeedKit generates compact row identifiers using digits and lowercase letters. A one-character key can hold 36 such identifiers.
 
-The examples below are real SeedKit output.
+The examples illustrate the default generators.
 
 ## Identity
 
