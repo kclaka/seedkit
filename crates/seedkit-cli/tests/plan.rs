@@ -296,3 +296,16 @@ fn short_unknown_text_keys_report_their_capacity() {
         assert!(result["errors"][0].as_str().unwrap().contains("at most 36"));
     }
 }
+
+#[test]
+fn status_capacity_uses_the_inferred_provider_unless_overridden() {
+    let ddl = "CREATE TABLE orders(state TEXT NOT NULL UNIQUE);";
+    let report = plan(ddl, "", &["--rows", "6"], false);
+    assert!(report["errors"][0].as_str().unwrap().contains("at most 5"));
+    plan(
+        ddl,
+        "[columns.'orders.state']\npattern='state-{row}'",
+        &["--rows", "6"],
+        true,
+    );
+}

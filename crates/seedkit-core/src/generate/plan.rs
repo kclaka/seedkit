@@ -4,6 +4,7 @@ use crate::classify::rules::{correlation_scope, normalize_column_name, revised_r
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
+use crate::generate::providers::{ORDER_STATUSES, PAYMENT_STATUSES, TASK_STATUSES};
 use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
@@ -228,8 +229,9 @@ impl ColumnGenerationPlan {
             }
             GenerationStrategy::SemanticProvider => match self.semantic_type {
                 SemanticType::BooleanFlag => Some(2),
-                SemanticType::OrderStatus => Some(5),
-                SemanticType::TaskStatus | SemanticType::PaymentStatus => Some(4),
+                SemanticType::OrderStatus => Some(ORDER_STATUSES.len()),
+                SemanticType::PaymentStatus => Some(PAYMENT_STATUSES.len()),
+                SemanticType::TaskStatus => Some(TASK_STATUSES.len()),
                 _ => None,
             },
             _ => None,
@@ -398,7 +400,7 @@ impl GenerationPlan {
         let generator_version = locked_version.unwrap_or_else(|| {
             fresh_version(
                 schema,
-                &semantic_of,
+                semantic_of,
                 insertion_order,
                 &deferred_edges,
                 !ratio_lookup.is_empty(),

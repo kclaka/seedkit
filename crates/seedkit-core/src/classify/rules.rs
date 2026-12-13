@@ -219,21 +219,20 @@ fn scoped_field(name: &str) -> Option<(&str, SemanticType)> {
         return Some((prefix, Email));
     }
     let (prefix, field) = name.split_once('_')?;
-    let semantic = match prefix {
+    match prefix {
         "billing" | "shipping" | "home" | "work" => {
             let role = legacy_rule(field, &DataType::Text, "");
             if role.correlation_group() == Some(CorrelationGroup::Address) {
                 return Some((prefix, role));
             }
-            field
         }
         "author" | "contact" | "customer" | "client" | "owner" | "manager" | "sender"
-        | "recipient" => field,
+        | "recipient" => {}
         _ => return None,
     };
     Some((
         prefix,
-        match semantic {
+        match field {
             "name" | "full_name" => FullName,
             "first_name" => FirstName,
             "last_name" => LastName,

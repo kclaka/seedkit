@@ -28,6 +28,11 @@ fn borrowed(s: &'static str) -> Value {
     Value::String(Cow::Borrowed(s))
 }
 
+pub(super) const ORDER_STATUSES: &[&str] =
+    &["pending", "confirmed", "shipped", "delivered", "cancelled"];
+pub(super) const PAYMENT_STATUSES: &[&str] = &["pending", "paid", "failed", "refunded"];
+pub(super) const TASK_STATUSES: &[&str] = &["todo", "in_progress", "blocked", "done"];
+
 fn pick(rng: &mut impl Rng, choices: &[&'static str]) -> Value {
     borrowed(choices[rng.random_range(0..choices.len())])
 }
@@ -378,12 +383,9 @@ pub fn generate_value(
         )),
 
         // === Status/Enum (static — zero allocation via Cow::Borrowed) ===
-        SemanticType::OrderStatus => pick(
-            rng,
-            &["pending", "confirmed", "shipped", "delivered", "cancelled"],
-        ),
-        SemanticType::PaymentStatus => pick(rng, &["pending", "paid", "failed", "refunded"]),
-        SemanticType::TaskStatus => pick(rng, &["todo", "in_progress", "blocked", "done"]),
+        SemanticType::OrderStatus => pick(rng, ORDER_STATUSES),
+        SemanticType::PaymentStatus => pick(rng, PAYMENT_STATUSES),
+        SemanticType::TaskStatus => pick(rng, TASK_STATUSES),
         SemanticType::Status => {
             let statuses = ["active", "inactive", "pending", "suspended"];
             borrowed(statuses[rng.random_range(0..statuses.len())])
