@@ -15,7 +15,7 @@ use crate::generate::providers::generate_localized;
 use crate::generate::unique::{KeyMode, UniqueTracker};
 use crate::generate::value::Value;
 use crate::sample::stats::ColumnDistribution;
-use crate::schema::types::{DatabaseSchema, ParsedCheck, Table};
+use crate::schema::types::{DataType, DatabaseSchema, DatabaseType, ParsedCheck, Table};
 
 /// The result of generating data for all tables.
 #[derive(Debug)]
@@ -457,7 +457,20 @@ fn generate_row_candidate(
             .and_then(|c| c.max_length)
             .map(|n| n as usize);
         let integer = column.is_some_and(|c| c.data_type.is_integer());
-        let store_number = |value| match value {
+        let storage_value = |value| match value {
+            Value::Timestamp(t)
+                if version.uses_semantics_v5()
+                    && integer
+                    && schema.database_type == DatabaseType::SQLite =>
+            {
+                Value::Int(t.and_utc().timestamp())
+            }
+            Value::Timestamp(t)
+                if version.uses_semantics_v5()
+                    && column.is_some_and(|c| c.data_type == DataType::Date) =>
+            {
+                Value::Date(t.date())
+            }
             Value::Float(x)
                 if integer
                     && (version.uses_constraints()
@@ -487,7 +500,28 @@ fn generate_row_candidate(
             }
             match &col_plan.strategy {
                 GenerationStrategy::UniqueText { max_length } => {
-                    return Ok(unique_text(index, *max_length))
+                    // Preserve the row number when fitting a generated label to a short column.
+                    if col_plan.semantic_type.is_label() {
+                        let suffix = format!(" {}", index + 1);
+                        if max_chars.is_none_or(|width| width > suffix.len()) {
+                            let label = generate_localized(
+                                locale,
+                                col_plan.semantic_type,
+                                rng,
+                                index,
+                                &[],
+                                base_time,
+                            );
+                            if let Value::String(label) =
+                                fit_length(label, max_chars.map(|width| width - suffix.len()))
+                            {
+                                let mut text = label.into_owned();
+                                text.push_str(&suffix);
+                                return Ok(Value::String(Cow::Owned(text)));
+                            }
+                        }
+                    }
+                    return Ok(unique_text(index, *max_length));
                 }
                 GenerationStrategy::Typed(kind) => {
                     return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
@@ -509,7 +543,7 @@ fn generate_row_candidate(
                         ),
                     })
             } else {
-                Ok(store_number(fit_length(
+                Ok(storage_value(fit_length(
                     generate_localized(
                         locale,
                         col_plan.semantic_type,
@@ -627,7 +661,7 @@ fn generate_row_candidate(
 
         let value = match col_plan.strategy {
             GenerationStrategy::Distribution { .. } | GenerationStrategy::Correlated { .. } => {
-                store_number(value)
+                storage_value(value)
             }
             _ => value,
         };

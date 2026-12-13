@@ -59,8 +59,21 @@ SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and
 | --- | --- | --- |
 | `CompanyName` | `company`, `company_name`, `organization`, `org`, `employer` | Windler and Mohr Inc |
 | `JobTitle` | `job_title`, `position`, `occupation`, `role_title` | accountant |
-| `Department` | `department`, `dept`, `division`, `team` | Engineering |
+| `Department` | `departments.name`, `department`, `dept`, `division`, `team` | Engineering |
 | `Industry` | `industry`, `sector` | Retail |
+
+## Projects and teams
+
+SeedKit recognizes `name`, `display_name` and `title` in these tables. It also recognizes the corresponding column names in other tables. Labels use English templates. Unique labels include a row number when space allows.
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `ProjectName` | `projects.name`, `project_name` | Atlas Billing Migration |
+| `TeamName` | `teams.name`, `team_name` | Search Engineering |
+| `WorkspaceName` | `workspaces.name`, `workspace_name` | Harbor Studio |
+| `EventName` | `events.name`, `event_name` | Mobile Workshop |
+| `PlanName` | `plans.name`, `plan_name` | Pro Monthly |
+| `TaskTitle` | `tasks.title`, `tickets.title`, `task_name`, `task_title` | Review the checkout flow |
 
 ## Internet
 
@@ -127,6 +140,8 @@ SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and
 
 CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, as are start and end pairs for dates, times and timestamps. SQLite text fields like `due_date` get dates, while `due_at` gets timestamps. A declared SQL type takes precedence.
 
+For SQLite integer columns classified as CreatedAt, UpdatedAt or DeletedAt, SeedKit writes Unix seconds in UTC. For a different unit, set a numeric `range` or configure explicit values.
+
 ## Security
 
 These never contain real secrets.
@@ -154,8 +169,11 @@ These never contain real secrets.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `Status` | `status`, `order_status`, `payment_status` | active |
-| `Role` | `role`, `user_role`, `account_type` | moderator |
+| `Status` | `status` | active |
+| `OrderStatus` | `orders.state`, `orders.status`, `order_status` | shipped |
+| `PaymentStatus` | `invoices.state`, `payments.status`, `payment_status` | paid |
+| `TaskStatus` | `tasks.state`, `tickets.status`, `task_status` | in_progress |
+| `Role` | `roles.name`, `role`, `user_role`, `account_type` | moderator |
 | `Priority` | `priority`, `urgency`, `severity` | high |
 | `Category` | `category`, `type`, `kind`, `group`, `class` | eveniet |
 | `Tag` | `tag`, `tags`, `label`, `labels` | molestiae |

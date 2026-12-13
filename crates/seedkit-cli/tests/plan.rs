@@ -2,6 +2,10 @@ use serde_json::Value;
 use std::{fs, process::Command};
 
 fn plan(ddl: &str, config: &str, args: &[&str], ok: bool) -> Value {
+    plan_dialect("sqlite", ddl, config, args, ok)
+}
+
+fn plan_dialect(dialect: &str, ddl: &str, config: &str, args: &[&str], ok: bool) -> Value {
     let dir = tempfile::tempdir().unwrap();
     fs::write(dir.path().join("schema.sql"), ddl).unwrap();
     fs::write(dir.path().join("seedkit.toml"), config).unwrap();
@@ -14,7 +18,7 @@ fn plan(ddl: &str, config: &str, args: &[&str], ok: bool) -> Value {
             "--schema-file",
             "schema.sql",
             "--dialect",
-            "sqlite",
+            dialect,
             "--format",
             "json",
         ])
@@ -278,5 +282,17 @@ fn replay_uses_the_locked_rules_for_excluded_parents() {
             .as_str()
             .unwrap()
             .contains("orders.user_id"));
+    }
+}
+
+#[test]
+fn short_unknown_text_keys_report_their_capacity() {
+    let sql = "CREATE TABLE events(unmapped VARCHAR(1) NOT NULL UNIQUE);";
+    // SQLite ignores VARCHAR(n). The other two engines enforce it.
+    plan(sql, "", &["--rows", "37"], true);
+    for dialect in ["postgres", "mysql"] {
+        plan_dialect(dialect, sql, "", &["--rows", "36"], true);
+        let result = plan_dialect(dialect, sql, "", &["--rows", "37"], false);
+        assert!(result["errors"][0].as_str().unwrap().contains("at most 36"));
     }
 }

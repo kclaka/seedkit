@@ -28,6 +28,31 @@ fn borrowed(s: &'static str) -> Value {
     Value::String(Cow::Borrowed(s))
 }
 
+fn pick(rng: &mut impl Rng, choices: &[&'static str]) -> Value {
+    borrowed(choices[rng.random_range(0..choices.len())])
+}
+
+const AREAS: &[&str] = &[
+    "Billing",
+    "Search",
+    "Checkout",
+    "Reporting",
+    "Analytics",
+    "Mobile",
+    "Onboarding",
+    "Support",
+];
+const NAMES: &[&str] = &[
+    "Atlas", "Beacon", "Cedar", "Harbor", "Juniper", "Maple", "Orion", "Summit", "Willow",
+    "Meridian",
+];
+
+fn phrase(rng: &mut impl Rng, left: &[&str], right: &[&str]) -> String {
+    let first = left[rng.random_range(0..left.len())];
+    let second = right[rng.random_range(0..right.len())];
+    format!("{first} {second}")
+}
+
 /// Generate a value for a given semantic type.
 ///
 /// `base_time` is the pinned wall-clock timestamp captured at plan creation.
@@ -81,6 +106,76 @@ pub fn generate_value(
         // === Company ===
         SemanticType::CompanyName => owned(CompanyName().fake_with_rng(rng)),
         SemanticType::JobTitle => owned(Profession().fake_with_rng(rng)),
+        SemanticType::ProjectName => {
+            let project = phrase(
+                rng,
+                AREAS,
+                &[
+                    "Redesign",
+                    "Migration",
+                    "Pilot",
+                    "Rollout",
+                    "Refresh",
+                    "Upgrade",
+                    "Launch",
+                    "Integration",
+                ],
+            );
+            let code = NAMES[rng.random_range(0..NAMES.len())];
+            owned(format!("{code} {project}"))
+        }
+        SemanticType::TeamName => owned(phrase(
+            rng,
+            AREAS,
+            &[
+                "Engineering",
+                "Design",
+                "Operations",
+                "Platform",
+                "Research",
+                "Product",
+            ],
+        )),
+        SemanticType::WorkspaceName => owned(phrase(
+            rng,
+            NAMES,
+            &["Studio", "Labs", "Partners", "Group", "Digital", "Works"],
+        )),
+        SemanticType::EventName => owned(phrase(
+            rng,
+            AREAS,
+            &[
+                "Workshop",
+                "Review",
+                "Demo",
+                "Planning Session",
+                "Retrospective",
+                "Kickoff",
+            ],
+        )),
+        SemanticType::PlanName => owned(phrase(
+            rng,
+            &["Starter", "Pro", "Business", "Enterprise"],
+            &["Monthly", "Annual"],
+        )),
+        SemanticType::TaskTitle => owned(phrase(
+            rng,
+            &[
+                "Review", "Update", "Test", "Document", "Verify", "Simplify", "Audit", "Refine",
+            ],
+            &[
+                "the checkout flow",
+                "invoice exports",
+                "account settings",
+                "the signup form",
+                "search filters",
+                "the onboarding guide",
+                "email templates",
+                "access rules",
+                "the mobile layout",
+                "dashboard queries",
+            ],
+        )),
         SemanticType::Department => {
             let depts = [
                 "Engineering",
@@ -283,6 +378,12 @@ pub fn generate_value(
         )),
 
         // === Status/Enum (static — zero allocation via Cow::Borrowed) ===
+        SemanticType::OrderStatus => pick(
+            rng,
+            &["pending", "confirmed", "shipped", "delivered", "cancelled"],
+        ),
+        SemanticType::PaymentStatus => pick(rng, &["pending", "paid", "failed", "refunded"]),
+        SemanticType::TaskStatus => pick(rng, &["todo", "in_progress", "blocked", "done"]),
         SemanticType::Status => {
             let statuses = ["active", "inactive", "pending", "suspended"];
             borrowed(statuses[rng.random_range(0..statuses.len())])

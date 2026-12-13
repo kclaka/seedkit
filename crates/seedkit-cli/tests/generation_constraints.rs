@@ -451,3 +451,59 @@ async fn scoped_contacts_and_addresses_use_separate_streams() {
             > 80
     );
 }
+
+#[tokio::test]
+async fn tracker_labels_scale_and_keep_overrides_and_checks() {
+    let fixture = Fixture::new(
+        "CREATE TABLE projects(name TEXT NOT NULL UNIQUE);
+         CREATE TABLE teams(display_name TEXT NOT NULL);
+         CREATE TABLE user_roles(name TEXT NOT NULL UNIQUE);
+         CREATE TABLE workspaces(name TEXT NOT NULL);
+         CREATE TABLE tasks(title TEXT NOT NULL, status TEXT NOT NULL CHECK (status IN ('todo', 'done')));
+         CREATE TABLE orders(state TEXT NOT NULL, payment_status TEXT NOT NULL);",
+        "[columns.'workspaces.name']\npattern = 'Workspace {row}'"
+    ).await;
+    fixture.insert(&["--rows", "1000"]);
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(DISTINCT name) FROM projects WHERE name GLOB '* * * [0-9]*'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(DISTINCT name) FROM user_roles")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT COUNT(*) FROM tasks WHERE title LIKE '% %' AND status IN ('todo','done')"
+            )
+            .await,
+        1000
+    );
+    assert_eq!(fixture.count("SELECT COUNT(*) FROM orders WHERE state IN ('pending','confirmed','shipped','delivered','cancelled') AND payment_status IN ('pending','paid','failed','refunded')").await,1000);
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(*) FROM workspaces WHERE name LIKE 'Workspace %'")
+            .await,
+        1000
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT COUNT(*) FROM teams WHERE display_name LIKE '% %'")
+            .await,
+        1000
+    );
+}
+
+#[tokio::test]
+async fn sqlite_integer_audit_times_use_ordered_unix_seconds() {
+    let fixture = Fixture::new(
+        "CREATE TABLE entries(created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, deleted_at INTEGER NOT NULL) STRICT;", ""
+    ).await;
+    fixture.insert(&["--rows", "100", "--as-of", "2025-01-01"]);
+    assert_eq!(fixture.count("SELECT count(*) FROM entries WHERE created_at >= unixepoch('2024-01-01') AND created_at < updated_at AND updated_at < deleted_at").await,100);
+}

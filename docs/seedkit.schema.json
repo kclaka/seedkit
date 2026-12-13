@@ -120,7 +120,8 @@
               "FirstName", "LastName", "FullName", "Username", "DisplayName",
               "Email", "Phone", "PhoneCountryCode",
               "StreetAddress", "City", "State", "ZipCode", "PostalCode", "Country", "CountryCode", "Latitude", "Longitude",
-              "CompanyName", "JobTitle", "Department", "Industry",
+              "CompanyName", "JobTitle", "ProjectName", "TeamName", "WorkspaceName", "EventName", "PlanName", "TaskTitle",
+              "Department", "Industry",
               "Url", "DomainName", "IpAddress", "MacAddress", "UserAgent", "Slug",
               "Title", "Description", "Bio", "Paragraph", "Sentence", "HtmlContent", "MarkdownContent",
               "ImageUrl", "AvatarUrl", "ThumbnailUrl", "FileUrl", "FileName", "MimeType", "FileSize",
@@ -128,7 +129,7 @@
               "CreatedAt", "UpdatedAt", "DeletedAt", "StartDate", "EndDate", "StartTime", "EndTime", "StartTimestamp", "EndTimestamp", "BirthDate", "DateOnly", "TimeOnly", "Timestamp",
               "PasswordHash", "Token", "ApiKey", "SecretKey",
               "Uuid", "AutoIncrement", "ExternalId", "Sku", "OrderNumber", "InvoiceNumber", "TrackingNumber",
-              "Status", "Role", "Priority", "Category", "Tag", "BooleanFlag", "EnumValue",
+              "Status", "OrderStatus", "PaymentStatus", "TaskStatus", "Role", "Priority", "Category", "Tag", "BooleanFlag", "EnumValue",
               "Quantity", "Rating", "Score", "Weight", "Height", "Age", "Duration", "SortOrder",
               "JsonData", "Color", "HexColor", "Locale", "Timezone",
               "Unknown"
