@@ -12,7 +12,8 @@
   <a href="https://seedkit.org"><strong>Documentation</strong></a> |
   <a href="https://seedkit.org/start/quick-start/">Quick start</a> |
   <a href="https://seedkit.org/reference/cli/">Commands</a> |
-  <a href="https://github.com/kclaka/seedkit/releases">Releases</a>
+  <a href="https://github.com/kclaka/seedkit/releases">Releases</a> |
+  <a href="https://github.com/kclaka/seedkit/discussions">Discussions</a>
 </p>
 
 <p align="center">
@@ -25,11 +26,13 @@
 
 ---
 
-SeedKit reads your database schema and generates rows that satisfy its foreign keys, unique and check constraints, and enum types, so the data loads on the first try. Replay a committed lock file to reproduce the same rows and timestamps on every machine.
+SeedKit reads your schema and generates related rows that respect foreign keys, unique constraints, checks, and enums. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
-```console
-$ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
-```
+<p align="center">
+  <img src="examples/sqlite/demo.gif" width="860" alt="SeedKit plans and inserts 500 users and 500 orders into SQLite. A join shows each order with its customer, status, and total. SeedKit then checks for schema drift.">
+</p>
+
+[Try the SQLite demo](examples/sqlite) with two tables and a foreign key. No database server required.
 
 ## Install
 
@@ -88,7 +91,7 @@ The full documentation is at **[seedkit.org](https://seedkit.org)**. Good places
 
 ## Contributing
 
-Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup and how to run the PostgreSQL and MySQL integration tests.
+Ask questions or share your setup in [GitHub Discussions](https://github.com/kclaka/seedkit/discussions). Bug reports and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers the development setup and how to run the PostgreSQL and MySQL integration tests.
 
 ## Support
 
