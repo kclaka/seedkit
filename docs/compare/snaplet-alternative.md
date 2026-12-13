@@ -52,7 +52,7 @@ Snapshot copied real rows and masked them. SeedKit's [production sampling](/guid
 
 ### Insert order and constraints
 
-SeedKit follows foreign keys and handles cycles with nullable references. It reads unique keys, supported `CHECK` expressions, enums and column lengths. [`seedkit plan`](/reference/cli/plan.md) can flag common conflicts before a load. The database still checks the final rows.
+SeedKit follows foreign keys and handles cycles with nullable references. It reads unique keys, supported `CHECK` expressions, enum labels and column lengths. [`seedkit plan`](/reference/cli/plan.md) can flag common conflicts before a load. The database still checks the final rows.
 
 ### One binary, three databases
 

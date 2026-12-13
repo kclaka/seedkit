@@ -9,7 +9,7 @@ myst:
 
 **Faker makes values. SeedKit makes databases.**
 
-Faker is a good library for single values: a name, an email, a sentence. To seed a database with it, you write a script around it that knows every table, inserts them in the right order, keeps keys unique, and copies your allowed values. SeedKit is that script, already written, and it reads everything it needs from your schema.
+Faker is a good library for single values: a name, an email, a sentence. To seed a database with it, you write a script around it that knows every table, inserts them in the right order, keeps keys unique, and copies your allowed values. SeedKit reads those relationships and supported constraints from your schema. You can configure the values your application expects.
 
 ::::{container} compare-grid
 :::{admonition} Choose SeedKit if
@@ -33,13 +33,13 @@ Faker is a good library for single values: a name, an email, a sentence. To seed
 
 ### No seed script to write
 
-SeedKit reads tables, columns, foreign keys, and constraints from your database or a schema file. For a five-table project tracker, the Faker script is 57 lines of Python. SeedKit needs one command and no configuration file. Both are in the [example](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison), so you can run them yourself.
+SeedKit reads tables, columns, foreign keys, and constraints from your database or a schema file. For a five-table project tracker, the Faker script is 57 lines of Python. The [example](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison) shows the equivalent `seedkit generate` command and the [settings for SeedKit 2.2.0](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison#seedkit-220).
 
 ### Insert order and constraints
 
 SeedKit follows foreign keys, handles cycles with nullable references, and reads unique keys, supported `CHECK` expressions, enum labels and column lengths. With Faker you encode those rules in the script. Run [`seedkit plan`](/reference/cli/plan.md) to spot common conflicts before inserting. The database still checks the final rows.
 
-In the SQLite tracker, `due_date` is a `TEXT` column. SeedKit recognizes the date by name. The table gives `name` its meaning too. In `users` it gets a person's name, while in `projects` it gets a label like `Orion Mobile Pilot`. See [semantic types](/reference/semantic-types.md).
+The SQLite tracker stores `tasks.due_date` as `TEXT`. In SeedKit 2.2.0, set its [semantic type](/reference/semantic-types.md) to `DateOnly` and use a pattern for `projects.name`. The newer `semantics-v5` generator recognizes both columns without configuration. It generates dates for tasks and names like `Orion Mobile Pilot` for projects.
 
 ### Rows that make sense together
 

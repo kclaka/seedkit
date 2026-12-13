@@ -5,7 +5,7 @@
 <h1 align="center">SeedKit</h1>
 
 <p align="center">
-  Realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.
+  Realistic seed data for PostgreSQL, MySQL, and SQLite.
 </p>
 
 <p align="center">
@@ -26,7 +26,7 @@
 
 ---
 
-SeedKit reads your schema and generates related rows that respect foreign keys, unique constraints, checks, and enums. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
+SeedKit uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
 <p align="center">
   <img src="examples/sqlite/demo.gif" width="860" alt="SeedKit plans and inserts 500 users and 500 orders into SQLite. A join shows each order with its customer, status, and total. SeedKit then checks for schema drift.">

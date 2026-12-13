@@ -1,10 +1,10 @@
 # SeedKit
 
-**Realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.**
+**Realistic seed data for PostgreSQL, MySQL, and SQLite.**
 
 [Documentation](https://seedkit.org) | [Quick start](https://seedkit.org/start/quick-start/) | [Commands](https://seedkit.org/reference/cli/) | [Source](https://github.com/kclaka/seedkit)
 
-SeedKit reads your database schema and generates rows that satisfy its foreign keys, unique and check constraints, and enum types, so the data loads on the first try. The same seed gives the same rows on every machine.
+SeedKit uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
 ```console
 $ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql

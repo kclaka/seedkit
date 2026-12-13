@@ -40,7 +40,7 @@ For a unique self-reference, SeedKit pairs each row with the next one and wraps 
 
 ## 3. Classify the columns
 
-SeedKit picks a [semantic type](/reference/semantic-types.md) from each column's name and database type. A native `TIME` column gets clock times. When the storage type is less specific, SeedKit uses names and table context. For instance, `due_date TEXT` gets dates, `projects.name` gets project names, and `users.name` gets people's names.
+SeedKit picks a [semantic type](/reference/semantic-types.md) from each column's name and database type. A native `TIME` column gets clock times. When the storage type is less specific, SeedKit uses names and table context. With the `semantics-v5` generator, `due_date TEXT` gets dates, `projects.name` gets project names, and `users.name` gets people's names. SeedKit 2.2.0 needs [column settings](/guides/column-generators.md) for the first two.
 
 You can change the result in three ways:
 
