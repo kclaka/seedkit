@@ -263,12 +263,35 @@ fn generate_temporal_range(
     let start = today + ChronoDuration::days(start_offset);
     let duration = rng.random_range(1..90);
     let end = start + ChronoDuration::days(duration);
+    // Draw clocks only for the new roles. Sequential locks must consume
+    // exactly the original two draws for a date range.
+    let start_clock = chrono::NaiveTime::from_num_seconds_from_midnight_opt;
+    let mut clocks = None;
 
     let mut values = Vec::new();
     for (col_name, st) in &plan.columns {
         let value = match st {
             SemanticType::StartDate => Value::Date(start),
             SemanticType::EndDate => Value::Date(end),
+            SemanticType::StartTime
+            | SemanticType::EndTime
+            | SemanticType::StartTimestamp
+            | SemanticType::EndTimestamp => {
+                let (from, to) = *clocks.get_or_insert_with(|| {
+                    let first = rng.random_range(0..86_399);
+                    let last = rng.random_range(first + 1..86_400);
+                    (
+                        start_clock(first, 0).unwrap(),
+                        start_clock(last, 0).unwrap(),
+                    )
+                });
+                match st {
+                    SemanticType::StartTime => Value::Time(from),
+                    SemanticType::EndTime => Value::Time(to),
+                    SemanticType::StartTimestamp => Value::Timestamp(start.and_time(from)),
+                    _ => Value::Timestamp(end.and_time(to)),
+                }
+            }
             _ => generate_value(*st, rng, 0, &[], base_time),
         };
         values.push((col_name.clone(), value));
@@ -292,6 +315,7 @@ mod tests {
     #[test]
     fn localized_people_keep_ascii_emails_and_usernames() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::PersonIdentity,
             columns: vec![
                 ("last_name".to_string(), SemanticType::LastName),
@@ -328,6 +352,7 @@ mod tests {
     #[test]
     fn test_address_correlation() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::Address,
             columns: vec![
                 ("city".to_string(), SemanticType::City),
@@ -348,6 +373,7 @@ mod tests {
     #[test]
     fn test_person_correlation() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::PersonIdentity,
             columns: vec![
                 ("first_name".to_string(), SemanticType::FirstName),
@@ -373,6 +399,7 @@ mod tests {
     #[test]
     fn test_temporal_determinism() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::Temporal,
             columns: vec![
                 ("created_at".to_string(), SemanticType::CreatedAt),
@@ -395,6 +422,7 @@ mod tests {
     #[test]
     fn test_unmatched_column_falls_back_to_provider() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::Address,
             columns: vec![
                 ("city".to_string(), SemanticType::City),
@@ -415,6 +443,7 @@ mod tests {
     #[test]
     fn test_username_minimum_length() {
         let plan = CorrelationGroupPlan {
+            stream_name: String::new(),
             group: CorrelationGroup::PersonIdentity,
             columns: vec![
                 ("first_name".to_string(), SemanticType::FirstName),

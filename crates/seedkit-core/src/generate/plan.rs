@@ -1,6 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-use crate::classify::rules::{normalize_column_name, revised_rule};
+use crate::classify::rules::{correlation_scope, normalize_column_name, revised_rule};
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
@@ -157,6 +157,8 @@ pub enum GenerationStrategy {
 #[derive(Debug, Clone)]
 pub struct CorrelationGroupPlan {
     pub group: CorrelationGroup,
+    /// Named once per plan. An unprefixed group retains its historical stream.
+    pub stream_name: String,
     pub columns: Vec<(String, SemanticType)>,
 }
 
@@ -443,8 +445,7 @@ impl GenerationPlan {
             let mut correlated_columns: HashMap<String, usize> = HashMap::new();
 
             // Group columns by their correlation group
-            let mut group_map: BTreeMap<CorrelationGroup, Vec<(String, SemanticType)>> =
-                BTreeMap::new();
+            let mut group_map = BTreeMap::new();
             let writable_columns = || table.columns.iter().filter(|(_, c)| !c.is_generated);
             // A configured `semantic` replaces the naming rules' choice.
             let semantic_of = |col_name: &String| {
@@ -460,21 +461,34 @@ impl GenerationPlan {
             for (col_name, _) in writable_columns() {
                 if let Some(st) = semantic_of(col_name).as_ref() {
                     if let Some(group) = st.correlation_group() {
+                        let scope = if generator_version.uses_semantics_v5() {
+                            correlation_scope(col_name, group)
+                        } else {
+                            None
+                        };
                         group_map
-                            .entry(group)
-                            .or_default()
+                            .entry((group, scope))
+                            .or_insert_with(Vec::new)
                             .push((col_name.clone(), *st));
                     }
                 }
             }
 
-            for (group, columns) in group_map {
+            for ((group, scope), columns) in group_map {
                 if columns.len() >= 2 {
                     let group_index = correlation_groups.len();
                     for (col_name, _) in &columns {
                         correlated_columns.insert(col_name.clone(), group_index);
                     }
-                    correlation_groups.push(CorrelationGroupPlan { group, columns });
+                    let stream_name = match scope {
+                        Some(prefix) => format!("{group}:{prefix}"),
+                        None => group.to_string(),
+                    };
+                    correlation_groups.push(CorrelationGroupPlan {
+                        group,
+                        stream_name,
+                        columns,
+                    });
                 }
             }
 

@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use crate::classify::rules::correlation_scope;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 
 /// A detected group of columns that should be generated together.
@@ -14,15 +15,17 @@ pub struct DetectedCorrelation {
 pub fn detect_correlations(
     classifications: &HashMap<(String, String), SemanticType>,
 ) -> Vec<DetectedCorrelation> {
-    // Group by (table_name, correlation_group)
-    let mut groups: HashMap<(String, CorrelationGroup), Vec<(String, SemanticType)>> =
-        HashMap::new();
+    let mut groups = HashMap::new();
 
     for ((table_name, col_name), semantic_type) in classifications {
         if let Some(group) = semantic_type.correlation_group() {
             groups
-                .entry((table_name.clone(), group))
-                .or_default()
+                .entry((
+                    table_name.clone(),
+                    group,
+                    correlation_scope(col_name, group),
+                ))
+                .or_insert_with(Vec::new)
                 .push((col_name.clone(), *semantic_type));
         }
     }
@@ -31,11 +34,13 @@ pub fn detect_correlations(
     groups
         .into_iter()
         .filter(|(_, cols)| cols.len() >= 2)
-        .map(|((table_name, group), columns)| DetectedCorrelation {
-            group,
-            table_name,
-            columns,
-        })
+        .map(
+            |((table_name, group, _scope), columns)| DetectedCorrelation {
+                group,
+                table_name,
+                columns,
+            },
+        )
         .collect()
 }
 

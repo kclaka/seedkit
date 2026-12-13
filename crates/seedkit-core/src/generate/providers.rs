@@ -212,7 +212,10 @@ pub fn generate_value(
         }
 
         // === Temporal ===
-        SemanticType::CreatedAt | SemanticType::Timestamp => {
+        SemanticType::CreatedAt
+        | SemanticType::Timestamp
+        | SemanticType::StartTimestamp
+        | SemanticType::EndTimestamp => {
             let days_ago = rng.random_range(1..365);
             let hours = rng.random_range(0..24);
             let minutes = rng.random_range(0..60);
@@ -252,7 +255,7 @@ pub fn generate_value(
             let base = base_time.date() + ChronoDuration::days(days_offset);
             Value::Date(base)
         }
-        SemanticType::TimeOnly => {
+        SemanticType::TimeOnly | SemanticType::StartTime | SemanticType::EndTime => {
             let hour = rng.random_range(0..24) as u32;
             let min = rng.random_range(0..60) as u32;
             let sec = rng.random_range(0..60) as u32;

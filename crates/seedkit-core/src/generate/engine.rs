@@ -403,7 +403,7 @@ fn generate_row_candidate(
             row_index,
             attempt,
             "group",
-            &group_plan.group.to_string(),
+            &group_plan.stream_name,
         );
         let group_values = crate::generate::correlated::generate_correlated_group(
             group_plan, row_index, rng, base_time, locale,

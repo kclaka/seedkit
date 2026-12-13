@@ -391,3 +391,63 @@ async fn unique_text_keys_scale_and_old_locks_keep_their_classifications() {
     fixture.insert(&["--rows", "500"]);
     assert_eq!(fixture.count("SELECT count(DISTINCT id) FROM entries WHERE json_valid(profile) AND time(start_time) = start_time").await, 500);
 }
+
+#[tokio::test]
+async fn dates_clocks_timestamps_and_integer_flags_have_valid_values() {
+    let fixture = Fixture::new(
+        "CREATE TABLE events(due_date TEXT NOT NULL CHECK (date(due_date) IS NOT NULL),
+        start_time TIME NOT NULL, end_time TIME NOT NULL, starts_at DATETIME NOT NULL,
+        ends_at DATETIME NOT NULL, enabled INTEGER NOT NULL, deleted INTEGER NOT NULL,
+        email_verified INTEGER NOT NULL, last_login_at TEXT NOT NULL);",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "200", "--as-of", "2025-01-01"]);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM events WHERE date(due_date) = due_date
+        AND time(start_time) = start_time AND time(end_time) = end_time AND start_time < end_time
+        AND datetime(starts_at) < datetime(ends_at) AND length(starts_at) > 10
+        AND datetime(last_login_at) IS NOT NULL AND enabled IN (0,1)
+        AND deleted IN (0,1) AND email_verified IN (0,1)"
+            )
+            .await,
+        200
+    );
+}
+
+#[tokio::test]
+async fn scoped_contacts_and_addresses_use_separate_streams() {
+    let fixture = Fixture::new(
+        "CREATE TABLE orders(customer_name TEXT NOT NULL, customer_email TEXT NOT NULL,
+        author_name TEXT NOT NULL, author_email TEXT NOT NULL,
+        shipping_city TEXT NOT NULL, shipping_zip TEXT NOT NULL,
+        billing_city TEXT NOT NULL, billing_zip TEXT NOT NULL, state TEXT NOT NULL,
+        payment_status TEXT NOT NULL CHECK(payment_status IN ('captured', 'pending')));",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "100"]);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM orders WHERE
+        instr(customer_email,lower(replace(customer_name,' ','.'))) = 1 AND
+        instr(author_email,lower(replace(author_name,' ','.'))) = 1 AND
+        length(shipping_zip) = 5 AND length(billing_zip) = 5 AND
+        payment_status IN ('captured','pending')"
+            )
+            .await,
+        100
+    );
+    assert!(
+        fixture
+            .count(
+                "SELECT count(*) FROM orders WHERE shipping_city <> billing_city
+        AND shipping_zip <> billing_zip AND customer_email <> author_email"
+            )
+            .await
+            > 80
+    );
+}
