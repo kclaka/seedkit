@@ -103,7 +103,7 @@ semantic = "CompanyName"
 semantic = "City"
 ```
 
-The [semantic types reference](/reference/semantic-types.md) lists all 85 with example values.
+The [semantic types reference](/reference/semantic-types.md) lists each type with example values. [Set up autocomplete](/guides/configuration.md#editor-support) to see the names as you type.
 
 ## NULL rate
 

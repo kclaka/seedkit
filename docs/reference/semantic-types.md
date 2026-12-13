@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    description: "The 85 kinds of data SeedKit recognizes, the column names that select each one, and example values."
+    description: "The semantic types SeedKit recognizes, the column names that select each one, and example values."
 ---
 
 # Semantic types

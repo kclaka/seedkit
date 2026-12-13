@@ -6,7 +6,7 @@ myst:
 
 # Configuration file
 
-Flags are fine for one-off runs. For a project, put the settings in a `seedkit.toml` next to your code so everyone on the team generates data the same way. SeedKit reads it from the current directory, and every key is optional.
+Flags are fine for one-off runs. For a project, put the settings in a `seedkit.toml` next to your code so everyone on the team generates data the same way. SeedKit reads it from the current directory. Include only the sections you need.
 
 ```{code-block} toml
 :caption: seedkit.toml
@@ -37,6 +37,18 @@ break_cycle_at = ["users.invited_by_id"]
 ```
 
 The [seedkit.toml reference](/reference/configuration.md) lists every key.
+
+## Editor support
+
+For autocomplete and inline errors in [Taplo](https://taplo.tamasfe.dev/configuration/directives.html) or VS Code with Even Better TOML, put this comment at the top of `seedkit.toml`.
+
+```toml
+#:schema https://seedkit.org/seedkit.schema.json
+```
+
+In other editors that support JSON Schema for TOML, associate [the SeedKit schema](https://seedkit.org/seedkit.schema.json) with `seedkit.toml`.
+
+Your editor can suggest semantic types and flag mistakes like setting both `values` and `range` on one column. SeedKit still checks rules that depend on other values or on your database, such as matching each weight to a value and checking that a column exists.
 
 ## Connecting to the database
 

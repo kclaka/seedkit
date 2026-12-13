@@ -16,6 +16,7 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 - The version shown comes from the workspace `Cargo.toml`.
 - `_templates/` holds the footer credit, the sponsor sidebar block, and the page metadata (author, structured data). `_static/custom.css` has the few changes to Alabaster.
 - `_static/og.png` is the preview card for shared links. Its source is `og/card.html`; regenerate it with a headless browser screenshot at 1200×630 (see the comment in that file).
+- `seedkit.schema.json` is served at the site root for TOML editors. Update it when changing `seedkit.toml` options. Run `.venv/bin/pip install jsonschema` and `.venv/bin/python docs/test_schema.py` to check it against the examples.
 
 ## Deploying
 

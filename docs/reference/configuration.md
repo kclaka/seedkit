@@ -6,7 +6,7 @@ myst:
 
 # seedkit.toml
 
-SeedKit reads `seedkit.toml` from the current directory. Every section and key is optional. Command-line flags take precedence over the file. See [Configuration file](/guides/configuration.md) for how the pieces fit together.
+SeedKit reads `seedkit.toml` from the current directory. All top-level sections are optional. Command-line flags take precedence over the file. See [Configuration file](/guides/configuration.md) for an example and [Editor support](/guides/configuration.md#editor-support) for autocomplete and inline validation.
 
 ## `[database]`
 
