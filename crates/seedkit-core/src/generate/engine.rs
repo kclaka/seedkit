@@ -250,6 +250,24 @@ pub(super) fn failed_check<'a>(table: &'a Table, row: &IndexMap<String, Value>) 
     })
 }
 
+// Base 36 stays distinct under case-insensitive collations. Keep the
+// low digits when bounded and left-pad for strict minimum-length checks.
+fn unique_text(index: usize, offset: u64, min: usize, max: Option<u32>) -> Value {
+    const DIGITS: &[u8; 36] = b"0123456789abcdefghijklmnopqrstuvwxyz";
+    let mut n = u128::from(offset) + index as u128;
+    let max = max.unwrap_or(u32::MAX) as usize;
+    let mut digits = [b'0'; 13]; // 13 digits cover u64::MAX plus the offset.
+    let mut width = 0;
+    while n != 0 && width < max {
+        width += 1;
+        digits[digits.len() - width] = DIGITS[(n % 36) as usize];
+        n /= 36;
+    }
+    let width = width.max(8).min(max);
+    let key = std::str::from_utf8(&digits[digits.len() - width..]).expect("ASCII digits");
+    Value::String(Cow::Owned(format!("{key:0>min$}")))
+}
+
 /// Generate a single row for a table, with full retry for composite unique
 /// constraint collisions.
 ///
@@ -468,6 +486,33 @@ fn generate_row_candidate(
                     });
             }
             match &col_plan.strategy {
+                GenerationStrategy::UniqueText {
+                    offset,
+                    min_length,
+                    max_length,
+                } => {
+                    if *min_length > max_length.unwrap_or(u32::MAX) as usize {
+                        return Err(SeedKitError::Config { message: format!(
+                            "{}.{} needs at least {min_length} characters, exceeding its declared length",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+                    }
+                    return Ok(unique_text(index, *offset, *min_length, *max_length));
+                }
+                GenerationStrategy::MySqlBirthDate => {
+                    // Birth dates are stored at midnight. The epoch itself is
+                    // reserved, so the first complete day is January 2, 1970.
+                    let first = chrono::NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
+                    let latest = base_time.date() - chrono::Months::new(18 * 12);
+                    if latest < first {
+                        return Err(SeedKitError::Config { message: format!(
+                            "No adult birth date fits MySQL TIMESTAMP for {}.{}. Choose a later --as-of or use DATE.",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+                    }
+                    let days = rng.random_range(0..=(latest - first).num_days());
+                    return Ok(Value::Date(first + chrono::Duration::days(days)));
+                }
                 GenerationStrategy::Typed(kind) => {
                     return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
                 }
@@ -591,6 +636,8 @@ fn generate_row_candidate(
                 fit_length(value, max_chars)
             }
             GenerationStrategy::SemanticProvider
+            | GenerationStrategy::MySqlBirthDate
+            | GenerationStrategy::UniqueText { .. }
             | GenerationStrategy::NumericFallback(_)
             | GenerationStrategy::Typed(_)
             | GenerationStrategy::Pattern(_)

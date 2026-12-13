@@ -197,3 +197,41 @@ async fn commands_that_need_a_database_say_so() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("--dialect"));
 }
+
+#[test]
+fn unchanged_native_roles_keep_simple_locks_and_introspection_can_show_replay() {
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let path = dir.join("schema.sql");
+    let lock = dir.join("seedkit.lock");
+    let generate = || {
+        ok(seedkit(
+            dir,
+            &[&["generate", "--rows", "4", "--seed", "42"][..], &FILE].concat(),
+        ))
+    };
+    fs::write(&path, "CREATE TABLE users(email TEXT, created_at TIMESTAMP, id UUID PRIMARY KEY, event_date DATE, metadata JSON);").unwrap();
+    generate();
+    let read = || serde_json::from_slice::<serde_json::Value>(&fs::read(&lock).unwrap()).unwrap();
+    assert_eq!(read()["generator_version"], "fields-v2");
+
+    fs::write(&path, "CREATE TABLE users(profile JSON, detail TEXT);").unwrap();
+    fs::write(
+        dir.join("seedkit.toml"),
+        "[columns.'users.detail']\nsemantic='Phone'",
+    )
+    .unwrap();
+    generate();
+    let mut old = read();
+    assert_eq!(old["generator_version"], "semantics-v5");
+    old["generator_version"] = "fields-v2".into();
+    fs::write(&lock, serde_json::to_vec(&old).unwrap()).unwrap();
+    let inspect = |opts: &[&str]| ok(seedkit(dir, &[&["introspect"][..], &FILE, opts].concat()));
+    assert!(inspect(&[]).contains("JsonData"));
+    let replay = inspect(&["--from-lock"]);
+    assert!(
+        replay.contains("AvatarUrl") && replay.contains("Phone"),
+        "{replay}"
+    );
+    assert_eq!(read(), old);
+}

@@ -10,11 +10,12 @@ myst:
 seedkit introspect [OPTIONS]
 ```
 
-Prints each table with its columns, keys, and the [semantic type](/reference/semantic-types.md) SeedKit will generate for each column. Use it to check the classification before generating, and to find columns that need a [column generator](/guides/column-generators.md).
+Prints each table with its columns, keys and inferred [semantic types](/reference/semantic-types.md). By default it shows the current rules for a fresh run. Use `--from-lock` to see the rules, AI classifications and semantic overrides stored for replay. SeedKit checks for schema drift first. Use it to check the classification before generating, and to find columns that need a [column generator](/guides/column-generators.md).
 
 ```sh
 seedkit introspect
 seedkit introspect --schema-file schema.sql --dialect postgres
+seedkit introspect --from-lock
 seedkit introspect --format json > schema.json
 ```
 
@@ -44,6 +45,7 @@ Foreign key columns show the table they reference. Their values always come from
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
 | `--schema-file PATH` | Read a SQL file instead of connecting. |
 | `--dialect DIALECT` | `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
+| `--from-lock` | Check the schema and show replay classifications in the table. |
 | `--format FORMAT` | `table` (default) or `json`. |
 
 `--format json` prints the schema as SeedKit sees it: tables, columns with types, nullability, defaults, lengths, keys, constraints, and enum labels. It doesn't include the classification.

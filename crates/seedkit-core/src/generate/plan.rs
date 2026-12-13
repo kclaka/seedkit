@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use crate::classify::rules::classification_changed;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
 use crate::generate::numeric::NumericFallback;
@@ -7,7 +8,7 @@ use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
 use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
-use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck};
+use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck, Table};
 
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
@@ -117,6 +118,14 @@ pub enum GenerationStrategy {
     },
     /// Use the semantic type's provider to generate a value.
     SemanticProvider,
+    /// Adult birthdays that fit the signed Unix timestamp range.
+    MySqlBirthDate,
+    /// A compact row key for otherwise unclassified unique text.
+    UniqueText {
+        offset: u64,
+        min_length: usize,
+        max_length: Option<u32>,
+    },
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
     /// Build a value in the syntax of an array, interval, XML, range, or point column.
@@ -159,13 +168,17 @@ pub struct CorrelationGroupPlan {
 
 /// Both live MySQL types and DDL map TIMESTAMP and DATETIME to Timestamp.
 /// Only the former stores seconds in the signed Unix timestamp range.
+fn mysql_timestamp(db: DatabaseType, col: &Column) -> bool {
+    db == DatabaseType::MySQL && col.raw_type.eq_ignore_ascii_case("timestamp")
+}
+
 pub fn time_range_error(
     db: DatabaseType,
     col: &Column,
     time: chrono::NaiveDateTime,
 ) -> Option<&'static str> {
     use chrono::Datelike;
-    if db == DatabaseType::MySQL && col.raw_type.eq_ignore_ascii_case("timestamp") {
+    if mysql_timestamp(db, col) {
         return (!(1..=i64::from(i32::MAX)).contains(&time.and_utc().timestamp())).then_some(
             "MySQL TIMESTAMP requires 1970-01-01T00:00:01Z through 2038-01-19T03:14:07Z",
         );
@@ -207,6 +220,17 @@ impl ColumnGenerationPlan {
                         .collect::<HashSet<_>>()
                         .len(),
                 )
+            }
+            GenerationStrategy::UniqueText {
+                min_length,
+                max_length: Some(width),
+                ..
+            } => {
+                if *min_length > *width as usize {
+                    Some(0)
+                } else {
+                    36usize.checked_pow(*width)
+                }
             }
             GenerationStrategy::EnumValue { values } => Some(values.len()),
             _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
@@ -377,6 +401,7 @@ impl GenerationPlan {
         let generator_version = locked_version.unwrap_or_else(|| {
             fresh_version(
                 schema,
+                classifications,
                 insertion_order,
                 &deferred_edges,
                 !ratio_lookup.is_empty(),
@@ -417,7 +442,9 @@ impl GenerationPlan {
                                     .unwrap_or(default_row_count);
                                 Some((sampled.scale(count), None))
                             }
-                            GeneratorVersion::RatiosV3 | GeneratorVersion::ConstraintsV4 => {
+                            GeneratorVersion::RatiosV3
+                            | GeneratorVersion::ConstraintsV4
+                            | GeneratorVersion::SemanticsV5 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))
@@ -580,6 +607,11 @@ impl GenerationPlan {
                     }
                 } else if let Some(&group_index) = correlated_columns.get(col_name) {
                     GenerationStrategy::Correlated { group_index }
+                } else if generator_version.uses_semantics_v5()
+                    && semantic_type == SemanticType::BirthDate
+                    && mysql_timestamp(schema.database_type, column)
+                {
+                    GenerationStrategy::MySqlBirthDate
                 } else {
                     GenerationStrategy::SemanticProvider
                 };
@@ -640,6 +672,35 @@ impl GenerationPlan {
                             | GenerationStrategy::EnumValue { .. }
                     ) {
                     GenerationStrategy::SemanticProvider
+                } else {
+                    strategy
+                };
+
+                let strategy = if generator_version.uses_semantics_v5()
+                    && semantic_type == SemanticType::Unknown
+                    && matches!(strategy, GenerationStrategy::SemanticProvider)
+                    && allowed_values.is_none()
+                    && unique_text(table, column)
+                {
+                    use rand::Rng;
+                    // Rotate the key space once per column. Adjacent rows stay
+                    // distinct even under a case-insensitive one-character index.
+                    let offset = RandomStreams::new(seed, generator_version)
+                        .stream(table_name, 0, 0, "unique-text", col_name)
+                        .random_range(0..36u64.pow(8));
+                    let min_length = check_constraints
+                        .iter()
+                        .filter_map(|check| match check {
+                            ParsedCheck::MinLength { min, .. } => Some(min.saturating_add(1)),
+                            _ => None,
+                        })
+                        .max()
+                        .unwrap_or(1);
+                    GenerationStrategy::UniqueText {
+                        offset,
+                        min_length,
+                        max_length: column.max_length,
+                    }
                 } else {
                     strategy
                 };
@@ -745,18 +806,49 @@ pub fn filter_insertion_order(
         .collect()
 }
 
+fn unique_text(table: &Table, column: &Column) -> bool {
+    column.data_type.is_string()
+        && (table
+            .primary_key
+            .as_ref()
+            .is_some_and(|pk| pk.columns.as_slice() == [column.name.as_str()])
+            || table
+                .unique_constraints
+                .iter()
+                .any(|u| u.columns.as_slice() == [column.name.as_str()]))
+}
+
 /// Keep simple locks readable by earlier clients. Check the selected tables
 /// before planning, since the version also determines column strategies.
 fn fresh_version(
     schema: &DatabaseSchema,
+    classifications: &BTreeMap<(String, String), SemanticType>,
     order: &[String],
     deferred: &[DeferredEdge],
     sampled_ratios: bool,
 ) -> GeneratorVersion {
-    if !deferred.is_empty() {
-        return GeneratorVersion::ConstraintsV4;
-    }
+    let mut constraints = !deferred.is_empty();
     for table in order.iter().filter_map(|name| schema.tables.get(name)) {
+        for col in table
+            .columns
+            .values()
+            .filter(|col| !col.is_generated && !col.is_auto_increment)
+        {
+            if classification_changed(table, col)
+                || (mysql_timestamp(schema.database_type, col)
+                    && classifications.get(&(table.name.clone(), col.name.clone()))
+                        == Some(&SemanticType::BirthDate))
+                || (unique_text(table, col)
+                    && classifications
+                        .get(&(table.name.clone(), col.name.clone()))
+                        .is_none_or(|st| *st == SemanticType::Unknown))
+            {
+                return GeneratorVersion::SemanticsV5;
+            }
+        }
+        if constraints {
+            continue;
+        }
         let row_checks = table.check_constraints.iter().any(|check| {
             matches!(
                 check.parsed,
@@ -781,10 +873,12 @@ fn fresh_version(
                 .local_foreign_keys()
                 .any(|fk| !order.contains(&fk.referenced_table))
         {
-            return GeneratorVersion::ConstraintsV4;
+            constraints = true;
         }
     }
-    if sampled_ratios {
+    if constraints {
+        GeneratorVersion::ConstraintsV4
+    } else if sampled_ratios {
         GeneratorVersion::RatiosV3
     } else {
         GeneratorVersion::FieldsV2

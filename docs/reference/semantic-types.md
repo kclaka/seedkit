@@ -6,14 +6,14 @@ myst:
 
 # Semantic types
 
-A semantic type is SeedKit's name for the kind of data a column holds. SeedKit picks one from the column's name, then its type, and generates values to match. To choose one yourself, set `semantic` in [`seedkit.toml`](/guides/column-generators.md#semantic-types):
+A semantic type is SeedKit's name for the kind of data a column holds. SeedKit uses the SQL type, table and column name to choose a generator. A native type like `UUID`, `JSON` or `TIME` takes precedence over a name that would produce an incompatible value. To choose one yourself, set `semantic` in [`seedkit.toml`](/guides/column-generators.md#semantic-types):
 
 ```toml
 [columns."accounts.employer"]
 semantic = "CompanyName"
 ```
 
-Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Columns that end in `_id` and match nothing else become ExternalId. Columns no rule matches are Unknown and get a short lorem string, or a value suited to the column's type.
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
 
 The examples below are real SeedKit output.
 
@@ -119,6 +119,8 @@ An enum column named `state` is treated as a Status instead.
 | `DateOnly` | any other `date` column | 2026-09-09 |
 | `TimeOnly` | any `time` column | 14:28:32 |
 
+MySQL `TIMESTAMP` columns store birthdays at midnight, so the earliest generated birthday is January 2, 1970. Use `DATE` or `DATETIME` for older birthdays.
+
 CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, and so are StartDate and EndDate.
 
 ## Security
@@ -138,7 +140,7 @@ These never contain real secrets.
 | --- | --- | --- |
 | `Uuid` | any `uuid` column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
 | `AutoIncrement` | serial and identity keys | left to the database |
-| `ExternalId` | `external_id`, `ref`, `reference_id`, or any other `*_id` | ext_SL73wCUzIPoW |
+| `ExternalId` | `external_id`, `ref`, `reference_id`, or another unmatched text `*_id` | ext_SL73wCUzIPoW |
 | `Sku` | `sku`, `product_code`, `item_code`, `part_number` | SKU-000001 |
 | `OrderNumber` | `order_number`, `order_no`, `order_ref` | ORD-00000001 |
 | `InvoiceNumber` | `invoice_number`, `invoice_no` | INV-00000001 |

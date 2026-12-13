@@ -355,3 +355,92 @@ async fn old_locks_keep_null_draws_numeric_providers_and_deferred_order() {
         assert_eq!(replay(), output);
     }
 }
+
+#[tokio::test]
+async fn unique_text_keys_scale_and_old_locks_keep_their_classifications() {
+    let fixture = Fixture::new(
+        "CREATE TABLE entries(id TEXT PRIMARY KEY NOT NULL, start_time TIME NOT NULL,
+         profile JSON NOT NULL, due_date TEXT NOT NULL, work_email TEXT NOT NULL, score REAL NOT NULL);
+         CREATE TABLE projects(name TEXT NOT NULL);", ""
+    ).await;
+    let fresh = fixture.run(&["--rows", "1", "--as-of", "2025-01-01", "--format", "json"]);
+    assert!(fresh.status.success());
+    let path = fixture.dir.path().join("seedkit.lock");
+    let mut lock: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    assert_eq!(lock["generator_version"], "semantics-v5");
+    let replay = || {
+        fixture
+            .generate(&["--from-lock", "--format", "json"])
+            .stdout
+    };
+    assert_eq!(replay(), fresh.stdout);
+
+    // Captured with the 2.2.0 binary, including the old incompatible name rules.
+    lock["generator_version"] = "constraints-v4".into();
+    std::fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let legacy: serde_json::Value = serde_json::from_slice(&replay()).unwrap();
+    assert_eq!(
+        legacy,
+        serde_json::json!({
+            "entries": [{"id":"nihil", "start_time":"2025-02-22", "profile":"https://api.dicebear.com/7.x/avataaars/svg?seed=0",
+                         "due_date":"non", "work_email":"ipsum", "score":4.8}],
+            "projects": [{"name":"libero"}]
+        })
+    );
+    fixture.insert(&["--rows", "500"]);
+    assert_eq!(fixture.count("SELECT count(DISTINCT id) FROM entries WHERE json_valid(profile) AND time(start_time) = start_time").await, 500);
+}
+
+#[tokio::test]
+async fn text_keys_honor_minimum_lengths_and_vary_across_seeds() {
+    let fixture = Fixture::new(
+        "CREATE TABLE keys(code TEXT PRIMARY KEY CHECK(length(code)>8),
+        handle_key TEXT NOT NULL UNIQUE CHECK(length(handle_key)>20));",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "200"]);
+    let again = fixture.generate(&["--seed", "43", "--rows", "200", "-o", "direct"]);
+    assert!(
+        again.status.success(),
+        "{}",
+        String::from_utf8_lossy(&again.stderr)
+    );
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM keys WHERE length(code)>8 AND length(handle_key)>20")
+            .await,
+        400
+    );
+}
+
+#[tokio::test]
+async fn composite_uniques_do_not_require_each_component_to_be_distinct() {
+    let fixture = Fixture::new(
+        "CREATE TABLE pairs(a TEXT NOT NULL, b TEXT NOT NULL, UNIQUE(a,b));",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "300"]);
+    assert!(fixture.count("SELECT count(DISTINCT a) FROM pairs").await < 300);
+}
+
+#[tokio::test]
+async fn timestamp_storage_keeps_expiration_and_birth_date_ranges() {
+    let fixture = Fixture::new(
+        "CREATE TABLE people(expires_at TIMESTAMP NOT NULL, birth_date TIMESTAMP NOT NULL);",
+        "",
+    )
+    .await;
+    fixture.insert(&["--rows", "200", "--as-of", "2025-01-01"]);
+    assert_eq!(
+        fixture
+            .count(
+                "SELECT count(*) FROM people WHERE date(expires_at) > '2025-01-01'
+        AND date(birth_date) BETWEEN '1933-01-01' AND '2007-01-01'"
+            )
+            .await,
+        200
+    );
+}

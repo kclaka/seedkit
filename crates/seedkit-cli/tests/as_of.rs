@@ -78,7 +78,9 @@ fn mysql_timestamp_bounds_apply_only_to_selected_generated_columns() {
     fs::write(
         dir.path().join("schema.sql"),
         "CREATE TABLE events(created_at TIMESTAMP(6) NOT NULL);
-         CREATE TABLE calendar(created_at DATETIME NOT NULL);",
+         CREATE TABLE calendar(created_at DATETIME NOT NULL);
+         CREATE TABLE people(birth_date TIMESTAMP(6) NOT NULL);
+         CREATE TABLE birthdays(birth_date DATETIME NOT NULL);",
     )
     .unwrap();
     let run = |cmd: &str, table: &str, time: &str| {
@@ -131,4 +133,16 @@ fn mysql_timestamp_bounds_apply_only_to_selected_generated_columns() {
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("MySQL TIMESTAMP"));
     assert!(run("generate", "calendar", "2040-01-01").status.success());
+
+    // Only one full day fits an adult birthday at this boundary.
+    let out = run("generate", "people", "1988-01-02");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    assert!(String::from_utf8_lossy(&out.stdout).contains("1970-01-02"));
+    let out = run("generate", "people", "1988-01-01");
+    assert!(String::from_utf8_lossy(&out.stderr).contains("No adult birth date"));
+    assert!(run("generate", "birthdays", "1988-01-01").status.success());
 }

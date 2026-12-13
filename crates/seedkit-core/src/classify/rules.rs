@@ -3,7 +3,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 
 use crate::classify::semantic::SemanticType;
-use crate::schema::types::DataType;
+use crate::generate::random::GeneratorVersion;
+use crate::schema::types::{Column, DataType, Table};
 
 /// A pre-compiled classification rule with ready-to-use regex patterns.
 struct CompiledRule {
@@ -60,6 +61,26 @@ pub fn classify_column(
     is_primary_key: bool,
     enum_values: Option<&[String]>,
 ) -> SemanticType {
+    classify(
+        GeneratorVersion::default(),
+        column_name,
+        data_type,
+        table_name,
+        is_auto_increment,
+        is_primary_key,
+        enum_values,
+    )
+}
+
+fn classify(
+    version: GeneratorVersion,
+    column_name: &str,
+    data_type: &DataType,
+    table_name: &str,
+    is_auto_increment: bool,
+    is_primary_key: bool,
+    enum_values: Option<&[String]>,
+) -> SemanticType {
     // Pre-check: auto-increment PK columns
     if is_auto_increment && is_primary_key {
         return SemanticType::AutoIncrement;
@@ -95,6 +116,16 @@ pub fn classify_column(
 
     let normalized = normalize_column_name(column_name);
 
+    if version.uses_semantics_v5() {
+        if let Some(semantic) = revised_rule(&normalized, data_type, table_name) {
+            return semantic;
+        }
+    }
+
+    legacy_rule(&normalized, data_type, table_name)
+}
+
+fn legacy_rule(normalized: &str, data_type: &DataType, table_name: &str) -> SemanticType {
     // Pass 1: Table-contextual rules (highest priority)
     for rule in COMPILED_TABLE_CONTEXT_RULES.iter() {
         if let Some(table_re) = &rule.table_pattern {
@@ -102,7 +133,7 @@ pub fn classify_column(
                 continue;
             }
         }
-        if rule.pattern.is_match(&normalized) {
+        if rule.pattern.is_match(normalized) {
             if let Some(types) = rule.type_constraint {
                 if !types.contains(data_type) {
                     continue;
@@ -114,7 +145,7 @@ pub fn classify_column(
 
     // Pass 2: General name-based rules
     for rule in COMPILED_GENERAL_RULES.iter() {
-        if rule.pattern.is_match(&normalized) {
+        if rule.pattern.is_match(normalized) {
             if let Some(types) = rule.type_constraint {
                 if !types.contains(data_type) {
                     continue;
@@ -126,6 +157,49 @@ pub fn classify_column(
 
     // Pass 3: Type-based fallbacks
     type_based_fallback(data_type)
+}
+
+/// A rule can recognize a type without changing the previous classification.
+/// In that case older clients can still replay the same plan.
+pub(crate) fn classification_changed(table: &Table, column: &Column) -> bool {
+    if column
+        .enum_values
+        .as_ref()
+        .is_some_and(|values| !values.is_empty())
+        || (column.data_type == DataType::Uuid
+            && table
+                .primary_key
+                .as_ref()
+                .is_some_and(|pk| pk.columns.contains(&column.name)))
+    {
+        return false;
+    }
+    let name = normalize_column_name(&column.name);
+    revised_rule(&name, &column.data_type, &table.name)
+        .is_some_and(|current| current != legacy_rule(&name, &column.data_type, &table.name))
+}
+
+/// Strongly typed scalars need a valid literal even when their names match
+/// a text provider. Keep date and timestamp roles where they are compatible.
+fn revised_rule(name: &str, ty: &DataType, table: &str) -> Option<SemanticType> {
+    use SemanticType::*;
+    Some(match ty {
+        DataType::Uuid
+        | DataType::Json
+        | DataType::Jsonb
+        | DataType::Inet
+        | DataType::MacAddr
+        | DataType::Time => type_based_fallback(ty),
+        DataType::Date => match legacy_rule(name, ty, table) {
+            role @ (StartDate | EndDate | BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
+            _ => DateOnly,
+        },
+        DataType::Timestamp | DataType::TimestampTz => match legacy_rule(name, ty, table) {
+            role @ (StartDate | EndDate | BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
+            _ => Timestamp,
+        },
+        _ => return None,
+    })
 }
 
 /// Normalize a column name for pattern matching:
@@ -721,6 +795,14 @@ static GENERAL_RULES: &[ClassificationRule] = &[
 pub fn classify_schema(
     schema: &crate::schema::types::DatabaseSchema,
 ) -> std::collections::BTreeMap<(String, String), SemanticType> {
+    classify_schema_for_version(schema, GeneratorVersion::default())
+}
+
+/// Resolve the rules before AI overrides and correlation groups are applied.
+pub fn classify_schema_for_version(
+    schema: &crate::schema::types::DatabaseSchema,
+    version: GeneratorVersion,
+) -> std::collections::BTreeMap<(String, String), SemanticType> {
     let mut result = std::collections::BTreeMap::new();
 
     for (table_name, table) in &schema.tables {
@@ -732,7 +814,8 @@ pub fn classify_schema(
 
         for (col_name, column) in &table.columns {
             let is_pk = pk_columns.contains(&col_name.as_str());
-            let semantic_type = classify_column(
+            let semantic_type = classify(
+                version,
                 col_name,
                 &column.data_type,
                 table_name,
@@ -990,9 +1073,9 @@ mod tests {
     }
 
     #[test]
-    fn test_unmapped_id_suffix_uuid_column() {
+    fn uuid_type_takes_precedence_over_id_suffix() {
         let st = classify_column("tenant_id", &DataType::Uuid, "invoices", false, false, None);
-        assert_eq!(st, SemanticType::ExternalId);
+        assert_eq!(st, SemanticType::Uuid);
     }
 
     #[test]

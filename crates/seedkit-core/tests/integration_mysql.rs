@@ -704,3 +704,47 @@ async fn introspection_keeps_every_check_constraint() {
         "{checks:?}"
     );
 }
+
+#[tokio::test]
+async fn native_types_win_over_incompatible_names() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE events (
+        start_time TIME NOT NULL, end_time TIME NOT NULL,
+        tags JSON NOT NULL, profile JSON NOT NULL, body JSON NOT NULL,
+        unmapped VARCHAR(2) NOT NULL UNIQUE
+    );
+    CREATE TABLE contacts (
+        code VARCHAR(32) PRIMARY KEY CHECK (length(code) > 8),
+        expires_at TIMESTAMP NOT NULL, birth_date TIMESTAMP NOT NULL
+    );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline_with_base_time(
+        &pool,
+        &extract_db_name(&url),
+        42,
+        200,
+        Some(fixed_base_time()),
+    )
+    .await;
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT unmapped) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 200);
+    let valid: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM contacts
+         WHERE expires_at > '2025-01-01' AND birth_date < '2008-01-01'
+         AND length(code) > 8",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(valid, 200);
+}

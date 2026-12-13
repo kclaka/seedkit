@@ -11,13 +11,19 @@ pub enum GeneratorVersion {
     /// Scale sampled ratios from each parent's resolved count.
     RatiosV3,
     /// Retain V3 counts and apply constraint-aware generation.
-    #[default]
     ConstraintsV4,
+    /// Match providers to storage types and use the expanded naming rules.
+    #[default]
+    SemanticsV5,
 }
 
 impl GeneratorVersion {
     pub fn uses_constraints(self) -> bool {
-        self == Self::ConstraintsV4
+        matches!(self, Self::ConstraintsV4 | Self::SemanticsV5)
+    }
+
+    pub fn uses_semantics_v5(self) -> bool {
+        self == Self::SemanticsV5
     }
 
     pub(crate) fn legacy() -> Self {

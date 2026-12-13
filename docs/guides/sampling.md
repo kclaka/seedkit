@@ -26,7 +26,7 @@ seedkit generate --rows 1000 --subset seedkit.distributions.json --output seed.s
 | Categorical | How often each label appears in enum columns, and in text columns you allow |
 | Foreign key ratios | Child rows per parent, such as 3.2 orders per user |
 
-Text columns are never read unless you name them with `--allow-text`, and known PII columns, such as names, emails, and phone numbers, are skipped even then.
+SeedKit skips text columns by default. With `--allow-text`, the profile stores the original labels and their frequencies. SeedKit blocks some column names such as `email` and `phone`, but the filter can miss personal data. For example, allowing `users.name` saves names verbatim. Only allow columns whose values are safe to share.
 
 ```sh
 seedkit sample --tables users,orders \
