@@ -34,13 +34,13 @@ Faker is a good library for single values: a name, an email, a sentence. To seed
 
 ### No seed script to write
 
-SeedKit reads tables, columns, foreign keys, and constraints from your database or a schema file. For a five-table project tracker, the Faker script is 57 lines of Python. The [example](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison) shows the equivalent `seedkit generate` command and the [settings for SeedKit 2.2.0](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison#seedkit-220).
+SeedKit reads tables, columns, foreign keys, and constraints from your database or a schema file. For a five-table project tracker, the Faker script is 57 lines of Python. SeedKit 2.3.0 fills the same five tables with one `seedkit generate` command and no configuration file. [Run the example](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison).
 
 ### Insert order and constraints
 
 SeedKit follows foreign keys, handles cycles with nullable references, and reads unique keys, supported `CHECK` expressions, enum labels and column lengths. With Faker you encode those rules in the script. Run [`seedkit plan`](/reference/cli/plan.md) to spot common conflicts before inserting. The database still checks the final rows.
 
-The SQLite tracker stores `tasks.due_date` as `TEXT`. In SeedKit 2.2.0, set its [semantic type](/reference/semantic-types.md) to `DateOnly` and use a pattern for `projects.name`. The newer `semantics-v5` generator recognizes both columns without configuration. It generates dates for tasks and names like `Orion Mobile Pilot` for projects.
+The SQLite tracker stores `tasks.due_date` as `TEXT`. SeedKit infers the [semantic type](/reference/semantic-types.md) from the column name and generates a date. It also recognizes `projects.name` and generates names like `Orion Mobile Pilot`. If you use SeedKit 2.2.0, add [these two settings](https://github.com/kclaka/seedkit/tree/main/examples/faker-comparison#seedkit-220).
 
 ### Rows that make sense together
 
