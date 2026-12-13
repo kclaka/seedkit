@@ -713,6 +713,7 @@ async fn native_types_win_over_incompatible_names() {
         &pool,
         "CREATE TABLE events (
         start_time TIME NOT NULL, end_time TIME NOT NULL,
+        starts_at TIMESTAMP NOT NULL, ends_at TIMESTAMP NOT NULL,
         tags JSON NOT NULL, profile JSON NOT NULL, body JSON NOT NULL,
         unmapped VARCHAR(2) NOT NULL UNIQUE
     );
@@ -733,7 +734,7 @@ async fn native_types_win_over_incompatible_names() {
     output::direct::insert_direct(&data, &schema, &url, None)
         .await
         .unwrap();
-    let count: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT unmapped) FROM events")
+    let count: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT unmapped) FROM events WHERE start_time < end_time AND starts_at < ends_at")
         .fetch_one(&pool)
         .await
         .unwrap();

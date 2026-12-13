@@ -73,6 +73,10 @@ pub enum SemanticType {
     DeletedAt,
     StartDate,
     EndDate,
+    StartTime,
+    EndTime,
+    StartTimestamp,
+    EndTimestamp,
     BirthDate,
     DateOnly,
     TimeOnly,
@@ -174,9 +178,12 @@ impl SemanticType {
                 Some(CorrelationGroup::Temporal)
             }
 
-            SemanticType::StartDate | SemanticType::EndDate => {
-                Some(CorrelationGroup::TemporalRange)
-            }
+            SemanticType::StartDate
+            | SemanticType::EndDate
+            | SemanticType::StartTime
+            | SemanticType::EndTime
+            | SemanticType::StartTimestamp
+            | SemanticType::EndTimestamp => Some(CorrelationGroup::TemporalRange),
 
             _ => None,
         }

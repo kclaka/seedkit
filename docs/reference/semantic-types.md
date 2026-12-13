@@ -23,7 +23,7 @@ The examples below are real SeedKit output.
 | --- | --- | --- |
 | `FirstName` | `first_name`, `given_name`, `fname` | Chaya |
 | `LastName` | `last_name`, `family_name`, `surname`, `lname` | Gislason |
-| `FullName` | `full_name`, `display_name`, `real_name`, or `name` in a people table | Chaya Gislason |
+| `FullName` | `full_name`, `display_name`, `real_name`, `author_name`, `customer_name` or `name` in a people table | Chaya Gislason |
 | `Username` | `username`, `login`, `handle`, `screen_name`, `nickname` | chaya.gislason0 |
 | `DisplayName` | | Nicklaus Rutherford |
 
@@ -31,8 +31,8 @@ The examples below are real SeedKit output.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `Email` | `email`, `mail`, `email_address` | chaya.gislason@example.com |
-| `Phone` | `phone`, `phone_number`, `telephone`, `mobile`, `cell`, `fax` | 585.629.9953 x7128 |
+| `Email` | `email`, `mail`, `email_address`, `work_email`, `customer_email` | chaya.gislason@example.com |
+| `Phone` | `phone`, `phone_number`, `telephone`, `mobile`, `mobile_number`, `contact_phone`, `cell`, `fax` | 585.629.9953 x7128 |
 | `PhoneCountryCode` | `phone_country_code`, `dial_code`, `calling_code` | +49 |
 
 ## Address
@@ -49,7 +49,9 @@ The examples below are real SeedKit output.
 | `Latitude` | `lat`, `latitude` | 39.192275 |
 | `Longitude` | `lng`, `lon`, `longitude` | -111.037971 |
 
-An enum column named `state` is treated as a Status instead.
+Billing and shipping addresses form separate groups. For example, `shipping_city`, `shipping_state` and `shipping_zip_code` share one location. Likewise, `author_name` and `author_email` describe the same person, independently of `customer_name` and `customer_email`. Without a matching prefixed name, a field such as `work_email` uses the row’s `first_name` and `last_name` when available. Extra email addresses for the same person get a tag such as `+2` before the `@`.
+
+SeedKit treats `state` as a status in orders, tasks, jobs, tickets, payments and invoices. For an address in these tables, use `shipping_state` or set `semantic = "State"`.
 
 ## Company
 
@@ -64,9 +66,9 @@ An enum column named `state` is treated as a Status instead.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `Url` | `url`, `link`, `href`, `website`, `homepage` | https://example-0.biz |
+| `Url` | `url`, `link`, `href`, `website`, `homepage`, `callback_url`, `webhook_url` | https://example-0.biz |
 | `DomainName` | `domain`, `domain_name`, `host`, `hostname` | gmail.com |
-| `IpAddress` | `ip`, `ip_address`, `remote_addr`, or an `inet` column | 78.201.6.190 |
+| `IpAddress` | `ip`, `ip_address`, `remote_addr`, `client_ip`, or an `inet` column | 78.201.6.190 |
 | `MacAddress` | `mac`, `mac_address`, `hw_addr`, or a `macaddr` column | 3F:ED:43:9D:35:2E |
 | `UserAgent` | `user_agent`, `ua` | Mozilla/5.0 (Macintosh; Intel Mac OS X 10_9_3) … |
 | `Slug` | `slug` | quis-aliquam |
@@ -87,7 +89,7 @@ An enum column named `state` is treated as a Status instead.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `ImageUrl` | `image`, `image_url`, `photo`, `picture`, `cover_image` | https://picsum.photos/seed/0/800/600 |
+| `ImageUrl` | `image`, `image_url`, `photo`, `picture`, `cover_image`, `logo_url`, `cover_image_url` | https://picsum.photos/seed/0/800/600 |
 | `AvatarUrl` | `avatar`, `avatar_url`, `profile_image`, `profile_pic` | https://api.dicebear.com/7.x/avataaars/svg?seed=0 |
 | `ThumbnailUrl` | `thumbnail`, `thumb`, `thumbnail_url` | https://picsum.photos/seed/0/200/200 |
 | `FileUrl` | `file`, `file_url`, `attachment`, `download_url` | https://cdn.example.com/files/file_0.pdf |
@@ -112,16 +114,20 @@ An enum column named `state` is treated as a Status instead.
 | `CreatedAt` | `created_at`, `created_on`, `date_created`, `inserted_at` | 2026-10-07 09:12:24 |
 | `UpdatedAt` | `updated_at`, `modified_at`, `last_modified`, `changed_at` | 2026-10-08 09:12:24 |
 | `DeletedAt` | `deleted_at`, `removed_at` | 2026-10-24 09:12:24 |
-| `StartDate` | `start_date`, `starts_at`, `begin_date`, `valid_from` | 2026-12-21 |
-| `EndDate` | `end_date`, `ends_at`, `valid_until`, `expires_at` | 2027-03-16 |
+| `StartDate` | `start_date`, `starts_on`, `begin_date`, `valid_from` | 2026-12-21 |
+| `EndDate` | `end_date`, `ends_on`, `valid_until` | 2027-03-16 |
+| `StartTime` | `start_time`, `from_time` | 09:30:00 |
+| `EndTime` | `end_time`, `to_time` | 15:45:00 |
+| `StartTimestamp` | `start_at`, `starts_at` | 2026-12-21 09:30:00 |
+| `EndTimestamp` | `end_at`, `ends_at`, `expires_at` | 2027-03-16 15:45:00 |
 | `BirthDate` | `birth_date`, `birthday`, `date_of_birth`, `dob` | 1990-10-13 |
-| `Timestamp` | any other `timestamp` column | 2026-10-01 20:12:24 |
-| `DateOnly` | any other `date` column | 2026-09-09 |
-| `TimeOnly` | any `time` column | 14:28:32 |
+| `Timestamp` | `due_at`, `last_login_at`, `completed_at`, `published_at`, other `timestamp` columns | 2026-10-01 20:12:24 |
+| `DateOnly` | `due_date`, `due_on`, `invoice_date`, other `date` columns | 2026-09-09 |
+| `TimeOnly` | `event_time`, other `time` columns | 14:28:32 |
 
 MySQL `TIMESTAMP` columns store birthdays at midnight, so the earliest generated birthday is January 2, 1970. Use `DATE` or `DATETIME` for older birthdays.
 
-CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, and so are StartDate and EndDate.
+CreatedAt, UpdatedAt, and DeletedAt in one table are generated in order, as are start and end pairs for dates, times and timestamps. SQLite text fields like `due_date` get dates, while `due_at` gets timestamps. A declared SQL type takes precedence.
 
 ## Security
 
@@ -138,7 +144,7 @@ These never contain real secrets.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `Uuid` | any `uuid` column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
+| `Uuid` | `uuid`, `user_uuid`, any native UUID column | b4351b6f-6512-4728-b0e9-6c7a5a79176d |
 | `AutoIncrement` | serial and identity keys | left to the database |
 | `ExternalId` | `external_id`, `ref`, `reference_id`, or another unmatched text `*_id` | ext_SL73wCUzIPoW |
 | `Sku` | `sku`, `product_code`, `item_code`, `part_number` | SKU-000001 |
@@ -150,12 +156,12 @@ These never contain real secrets.
 
 | Type | Column names | Example |
 | --- | --- | --- |
-| `Status` | `status`, `state` | active |
+| `Status` | `status`, `order_status`, `payment_status` | active |
 | `Role` | `role`, `user_role`, `account_type` | moderator |
 | `Priority` | `priority`, `urgency`, `severity` | high |
 | `Category` | `category`, `type`, `kind`, `group`, `class` | eveniet |
 | `Tag` | `tag`, `tags`, `label`, `labels` | molestiae |
-| `BooleanFlag` | `is_*`, `has_*`, `can_*`, `active`, `verified`, `published`, or any `boolean` column | true |
+| `BooleanFlag` | `is_*`, `has_*`, `can_*`, `active`, `verified`, `enabled`, `email_verified`, `published`, or any `boolean` column | true |
 | `EnumValue` | an enum column whose name matches nothing more specific | one of the enum's labels |
 
 When a column has an enum type or a `CHECK (... IN (...))` list, values always come from its labels, whatever its semantic type.

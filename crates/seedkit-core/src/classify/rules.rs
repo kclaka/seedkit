@@ -2,7 +2,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
-use crate::classify::semantic::SemanticType;
+use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::generate::random::GeneratorVersion;
 use crate::schema::types::{Column, DataType, Table};
 
@@ -184,20 +184,172 @@ pub(crate) fn classification_changed(table: &Table, column: &Column) -> bool {
 fn revised_rule(name: &str, ty: &DataType, table: &str) -> Option<SemanticType> {
     use SemanticType::*;
     Some(match ty {
-        DataType::Uuid
-        | DataType::Json
-        | DataType::Jsonb
-        | DataType::Inet
-        | DataType::MacAddr
-        | DataType::Time => type_based_fallback(ty),
-        DataType::Date => match legacy_rule(name, ty, table) {
-            role @ (StartDate | EndDate | BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
-            _ => DateOnly,
+        DataType::Uuid | DataType::Json | DataType::Jsonb | DataType::Inet | DataType::MacAddr => {
+            type_based_fallback(ty)
+        }
+        DataType::Time => match name {
+            "start" | "start_time" | "from_time" | "begin_time" => StartTime,
+            "end" | "end_time" | "to_time" | "finish_time" => EndTime,
+            _ => TimeOnly,
         },
-        DataType::Timestamp | DataType::TimestampTz => match legacy_rule(name, ty, table) {
-            role @ (StartDate | EndDate | BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
-            _ => Timestamp,
+        DataType::Date => match name {
+            "starts_on" | "starts_at" => StartDate,
+            "ends_on" | "ends_at" => EndDate,
+            _ => match legacy_rule(name, ty, table) {
+                role @ (StartDate | EndDate | BirthDate | CreatedAt | UpdatedAt | DeletedAt) => {
+                    role
+                }
+                _ => DateOnly,
+            },
         },
+        DataType::Timestamp | DataType::TimestampTz => match name {
+            "starts_at" | "starts_on" => StartTimestamp,
+            "ends_at" | "ends_on" => EndTimestamp,
+            _ => match legacy_rule(name, ty, table) {
+                role @ (BirthDate | CreatedAt | UpdatedAt | DeletedAt) => role,
+                StartDate => StartTimestamp,
+                EndDate => EndTimestamp,
+                _ => Timestamp,
+            },
+        },
+        DataType::SmallInt | DataType::Integer => match name {
+            "enabled"
+            | "deleted"
+            | "removed"
+            | "paid"
+            | "email_verified"
+            | "phone_verified"
+            | "onboarding_complete" => BooleanFlag,
+            "position" => SortOrder,
+            _ => return None,
+        },
+        _ if ty.is_string() => return text_rule(name, table),
+        _ => return None,
+    })
+}
+
+/// The prefix is also part of the correlation key. A shipping city belongs
+/// with the shipping ZIP, even if a billing address appears on the same row.
+fn scoped_field(name: &str) -> Option<(&str, SemanticType)> {
+    use SemanticType::*;
+    if let Some(prefix) = name
+        .strip_suffix("_email_address")
+        .or_else(|| name.strip_suffix("_email"))
+    {
+        return Some((prefix, Email));
+    }
+    let (prefix, field) = name.split_once('_')?;
+    let semantic = match prefix {
+        "billing" | "shipping" | "home" | "work" => {
+            let role = legacy_rule(field, &DataType::Text, "");
+            if role.correlation_group() == Some(CorrelationGroup::Address) {
+                return Some((prefix, role));
+            }
+            field
+        }
+        "author" | "contact" | "customer" | "client" | "owner" | "manager" | "sender"
+        | "recipient" => field,
+        _ => return None,
+    };
+    Some((
+        prefix,
+        match semantic {
+            "name" | "full_name" => FullName,
+            "first_name" => FirstName,
+            "last_name" => LastName,
+            _ => return None,
+        },
+    ))
+}
+
+pub(crate) fn correlation_scope(name: &str, group: CorrelationGroup) -> Option<String> {
+    if !matches!(
+        group,
+        CorrelationGroup::Address | CorrelationGroup::PersonIdentity
+    ) {
+        return None;
+    }
+    scoped_field(&normalize_column_name(name)).map(|(prefix, _)| prefix.to_owned())
+}
+
+/// Match the last whole word. For example, user_roles describes roles and
+/// the letters "tag" in "stages" have no special meaning.
+fn entity_rule(table: &str, name: &str) -> Option<SemanticType> {
+    use SemanticType::*;
+    let normalized = normalize_column_name(table);
+    let word = normalized.rsplit('_').next()?;
+    let entity = match word {
+        "companies" => "company",
+        "categories" => "category",
+        "business" | "businesses" => "business",
+        _ => word.strip_suffix('s').unwrap_or(word),
+    };
+    if name == "state" {
+        return matches!(
+            entity,
+            "order" | "task" | "job" | "ticket" | "payment" | "invoice"
+        )
+        .then_some(Status);
+    }
+    let role = match entity {
+        "user" | "people" | "person" | "member" | "employee" | "staff" | "contact" | "customer"
+        | "account" | "profile" | "client" | "author" | "student" | "manager" => {
+            if name == "title" {
+                JobTitle
+            } else {
+                FullName
+            }
+        }
+        _ if name == "title" => Title,
+        "company" | "business" | "org" | "organization" | "organisation" | "brand" | "vendor"
+        | "supplier" => CompanyName,
+        "product" | "item" | "good" | "catalog" | "category" | "tag" => Title,
+        "role" => Role,
+        "department" => Department,
+        _ if name == "display_name" => return None,
+        _ => Unknown,
+    };
+    (role != legacy_rule(name, &DataType::Text, table)).then_some(role)
+}
+
+fn text_rule(name: &str, table: &str) -> Option<SemanticType> {
+    use SemanticType::*;
+    if let Some((_, semantic)) = scoped_field(name) {
+        return Some(semantic);
+    }
+    Some(match name {
+        "name" | "display_name" | "title" | "state" => return entity_rule(table, name),
+        "start_time" | "begin_time" | "from_time" => StartTime,
+        "end_time" | "finish_time" | "to_time" => EndTime,
+        "start_at" | "starts_at" | "begin_at" => StartTimestamp,
+        "end_at" | "ends_at" | "finish_at" | "expires_at" => EndTimestamp,
+        "starts_on" | "start_on" => StartDate,
+        "ends_on" | "end_on" => EndDate,
+        "date" | "deadline" | "due_on" | "shipped_on" | "published_on" => DateOnly,
+        "time" | "event_time" | "opening_time" | "closing_time" => TimeOnly,
+        "timestamp" | "datetime" | "last_login" | "scheduled_for" => Timestamp,
+        "uuid" => Uuid,
+        "mobile_number" => Phone,
+        "logo_url" | "banner_url" | "cover_url" | "cover_image_url" => ImageUrl,
+        "original_filename" => FileName,
+        "html" | "html_content" | "body_html" => HtmlContent,
+        "markdown" | "markdown_content" => MarkdownContent,
+        _ if name.ends_with("_date") => {
+            return (legacy_rule(name, &DataType::Text, table) == Unknown).then_some(DateOnly)
+        }
+        "due_at" | "last_login_at" | "last_seen_at" | "last_active_at" | "last_sign_in_at"
+        | "last_access_at" | "sent_at" | "paid_at" | "event_at" | "deadline_at" | "last_run_at"
+        | "run_at" => Timestamp,
+        _ if name.ends_with("ed_at") => {
+            return (legacy_rule(name, &DataType::Text, table) == Unknown).then_some(Timestamp)
+        }
+        _ if name.ends_with("_uuid") => Uuid,
+        _ if name.ends_with("_status") => Status,
+        _ if name.ends_with("_ip") => IpAddress,
+        _ if name.ends_with("_phone") || name.ends_with("_phone_number") => Phone,
+        _ if name.ends_with("_url") => {
+            return (legacy_rule(name, &DataType::Text, table) == Unknown).then_some(Url)
+        }
         _ => return None,
     })
 }
@@ -1076,6 +1228,45 @@ mod tests {
     fn uuid_type_takes_precedence_over_id_suffix() {
         let st = classify_column("tenant_id", &DataType::Uuid, "invoices", false, false, None);
         assert_eq!(st, SemanticType::Uuid);
+    }
+
+    #[test]
+    fn text_aliases_keep_existing_specific_rules() {
+        use SemanticType::*;
+        for (table, name, expected) in [
+            ("tasks", "dueDate", DateOnly),
+            ("invoices", "invoice_date", DateOnly),
+            ("users", "last_login_at", Timestamp),
+            ("users", "email_verified_at", Timestamp),
+            ("users", "created_at", CreatedAt),
+            ("users", "birth_date", BirthDate),
+            ("users", "primary_email", Email),
+            ("posts", "author_email", Email),
+            ("contacts", "mobile_number", Phone),
+            ("contacts", "contact_phone", Phone),
+            ("sessions", "client_ip", IpAddress),
+            ("tasks", "webhook_url", Url),
+            ("teams", "logo_url", ImageUrl),
+            ("users", "avatar_url", AvatarUrl),
+            ("company", "name", CompanyName),
+            ("companies", "name", CompanyName),
+            ("category", "name", Title),
+            ("stages", "name", Unknown),
+            ("users", "uuid", Uuid),
+            ("users", "user_uuid", Uuid),
+            ("orders", "shipping_address", StreetAddress),
+            ("orders", "billing_zip", ZipCode),
+            ("orders", "shipping_state", State),
+            ("addresses", "state", State),
+            ("users", "look_at", Unknown),
+            ("users", "enabled", Unknown),
+        ] {
+            assert_eq!(
+                classify_column(name, &DataType::Text, table, false, false, None),
+                expected,
+                "{table}.{name}"
+            );
+        }
     }
 
     #[test]
