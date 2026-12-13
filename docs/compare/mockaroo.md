@@ -1,5 +1,5 @@
 ---
-og:description: &summary "Mockaroo designs test data files in the browser. SeedKit reads your database schema and fills every table locally. Compare limits, relationships and workflows."
+og:description: &summary "Mockaroo designs test data files in the browser. SeedKit reads your database schema and fills every related table on your machine, with no row limits or account."
 myst:
   html_meta:
     description: *summary
@@ -7,7 +7,9 @@ myst:
 
 # SeedKit vs Mockaroo
 
-[Mockaroo](https://www.mockaroo.com/) is a browser app for designing test data files and mock APIs, one schema at a time. SeedKit is a command-line tool that reads the schema your database already has and fills every table at once.
+**Mockaroo designs a file. SeedKit fills your database.**
+
+[Mockaroo](https://www.mockaroo.com/) is a browser app for designing test data files and mock APIs, one schema at a time. SeedKit is a command-line tool that reads the schema your database already has and fills every table at once, on your own machine.
 
 ::::{container} compare-grid
 :::{admonition} Choose SeedKit if
@@ -27,99 +29,40 @@ myst:
 :::
 ::::
 
-## At a glance
+## What SeedKit gives you that Mockaroo doesn't
 
-| | Mockaroo | SeedKit |
-| --- | --- | --- |
-| Where it runs | mockaroo.com; Enterprise plans can self-host it | Your machine or CI, as one binary |
-| Fields | Defined in the schema editor, or derived from example CSV, JSON, or XML | Read from your database or a schema file |
-| Relationships | Upload the parent's file as a [dataset](https://www.mockaroo.com/help/list), then pick a Dataset Column | Follows foreign keys |
-| Constraints | Choose types and lists that match each column | Reads unique, `CHECK`, enum, and length rules |
-| Rows | 1,000 per file free, 100,000 on the $60/year plan ([pricing](https://www.mockaroo.com/pricing)) | No limit |
-| Custom logic | Ruby [formulas](https://www.mockaroo.com/help/formulas) | Lists, ranges, and patterns per column; no formulas |
-| Mock HTTP API | [Yes](https://www.mockaroo.com/docs) | No |
-| Output | CSV, JSON, SQL, Excel, and more | SQL, PostgreSQL `COPY`, JSON, CSV, or direct inserts |
+### Your schema is the design
 
-Limits and prices are from Mockaroo's pricing page in December 2026.
+In Mockaroo, you define each field in the schema editor, or derive fields from example CSV, JSON, or XML. SeedKit reads tables, columns, and types from the database or a schema file, and works out what each column holds from its name: an `email` column gets email addresses, a `price` gets prices. There's nothing to set up for a new table.
 
-## Five related tables
+### Every table at once, already linked
 
-Take the project tracker from the [Faker comparison](/compare/faker.md#the-same-schema-both-ways): users, workspaces, memberships, projects, and tasks, saved as `schema.sql`.
+Mockaroo builds one file at a time. To link orders to customers, you download the customers, upload them as a [dataset](https://www.mockaroo.com/help/list), and point a field at it, once for each foreign key. SeedKit follows every foreign key across the whole schema, inserts parents first, and breaks circular references for you.
 
-### In Mockaroo
+### Constraints are respected without asking
 
-Build one schema per table and download the tables parents first:
+Unique columns, unique pairs, `CHECK` lists and ranges, enums, and column lengths come from the schema, so the rows load on the first try. In Mockaroo, you choose types and lists that match each rule yourself, and the database tells you if one doesn't.
 
-1. Create `users` with an ID, email, name, and timestamp field. Download it as CSV.
-2. Upload `users.csv` as a dataset. Create `workspaces`, set `owner_id` to **Dataset Column** on the users ID, and download it.
-3. Repeat for `memberships`, `projects`, and `tasks`, uploading each parent first. Set `role` and `status` to **Custom List** with the values from the `CHECK` constraints, and make sure no membership repeats a user and workspace pair.
-4. Load the five files into the database in the same order.
+### No row limits, no account
 
-That's five schemas and three dataset uploads. When a migration changes a column, update the schema that holds it and download again.
+Mockaroo's free plan makes up to 1,000 rows per file, and 100,000 costs $60 a year ([pricing](https://www.mockaroo.com/pricing), December 2026). SeedKit is free and open source under the MIT license. Generate as many rows as you need, with no sign-up.
 
-### In SeedKit
+### Your schema never leaves your machine
 
-[Install SeedKit](/start/installation.md). This works from the schema file alone, without a running database.
+SeedKit runs locally and offline, and in CI. Nothing is uploaded, which matters when your schema or data rules can't be pasted into a website. Mockaroo is hosted at mockaroo.com, with self-hosting on its Enterprise plan.
 
-```sh
-seedkit generate --schema-file schema.sql --dialect sqlite --rows 50 \
-  --table-rows workspaces=5,tasks=200 --seed 42 --output seed.sql
-sqlite3 app.db < schema.sql
-sqlite3 app.db < seed.sql
-```
+### Versioned with your code
 
-`seed.sql` inserts the tables parents first in one transaction, with unique emails, slugs, and membership pairs, and roles and statuses from the `CHECK` lists. For files instead, `--format csv --output exports/` writes one CSV per table. After a migration, run the same command again.
+`seedkit.toml` and `seedkit.lock` live in your repository and get reviewed in pull requests like any other change. After a migration, run the same command again, and `seedkit check` tells CI when the schema has moved. See [continuous integration](/guides/ci.md).
 
-## Reuse IDs that already exist
+### Straight into the database
 
-Suppose the database already has customers `7` and `42`, and you want orders that reference them.
+Write a SQL file, PostgreSQL `COPY`, JSON, or CSV, or insert directly into the database in one transaction. See [output formats](/guides/output-formats.md).
 
-In Mockaroo, upload a CSV of the customer IDs as a dataset and set `customer_id` to **Dataset Column**. If the list changes, refresh the dataset through the [API](https://www.mockaroo.com/docs).
+## Where Mockaroo is the better choice
 
-In SeedKit, name the foreign key as an [existing parent](/guides/existing-rows.md), and SeedKit reads the IDs from the database itself. To try it, save these two files in an empty directory:
+Mockaroo's [formulas](https://www.mockaroo.com/help/formulas) and [scenarios](https://www.mockaroo.com/help/scenarios) let one field shape another, for example a laptop priced differently from a cable. SeedKit sets a range or list per column, so that kind of rule doesn't carry over. Mockaroo also serves [mock HTTP APIs](https://www.mockaroo.com/docs) and exports Excel and XML, which SeedKit doesn't.
 
-```{code-block} sql
-:caption: shop.sql
+## Try it
 
-CREATE TABLE customers (id INTEGER PRIMARY KEY, code TEXT);
-INSERT INTO customers VALUES (7, 'ACME'), (42, 'DEMO');
-
-CREATE TABLE orders (
-  id INTEGER PRIMARY KEY,
-  customer_id INTEGER NOT NULL REFERENCES customers(id),
-  status TEXT NOT NULL CHECK (status IN ('paid', 'pending'))
-);
-```
-
-```{code-block} toml
-:caption: seedkit.toml
-
-[[existing_parents]]
-table = "orders"
-columns = ["customer_id"]
-```
-
-```sh
-sqlite3 shop.db < shop.sql
-seedkit generate --db sqlite://shop.db --include orders \
-  --rows 5 --seed 42 --format csv --output exports/
-```
-
-Here is `exports/orders.csv` from SeedKit 2.2.0. Exporting doesn't change the database: it still has two customers and no orders.
-
-```text
-customer_id,status
-42,pending
-7,paid
-42,paid
-7,pending
-42,pending
-```
-
-Existing parents need a live connection. With only a file of IDs, set `values = [7, 42]` on `orders.customer_id` instead. See [column generators](/guides/column-generators.md).
-
-## What doesn't carry over
-
-Mockaroo's [scenarios](https://www.mockaroo.com/help/scenarios) and formulas let one field shape another, for example a laptop priced differently from a cable. SeedKit sets one `range` per column, so that distinction is lost. SeedKit [scenarios](/guides/scenarios.md) control relationships instead, such as three orders per customer.
-
-Keep Mockaroo for conditional values and [mock HTTP endpoints](https://www.mockaroo.com/docs). If your recurring job is regenerating related tables after a migration, start with a [generation plan](/reference/cli/plan.md).
+[Install SeedKit](/start/installation.md) and follow the [quick start](/start/quick-start.md). If the parent rows already exist, such as customers you want new orders for, see [seeding existing rows](/guides/existing-rows.md).

@@ -108,7 +108,7 @@ seedkit generate --rows 100 --format csv --output seed/
 # seed/users.csv, seed/orders.csv, ...
 ```
 
-The [Mockaroo comparison](/compare/mockaroo.md) shows how to export orders as a CSV using customer IDs already in the database.
+To export child rows for parents already in the database, such as orders for existing customers, see [seeding existing rows](/guides/existing-rows.md).
 
 ## Direct insert
 

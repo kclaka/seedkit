@@ -135,3 +135,13 @@ div.body div.compare-grid div.highlight pre {
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
+
+/* Sample rows: keep emails and date ranges whole. */
+div.body div.sample-rows td,
+div.body div.sample-rows td p {
+    hyphens: manual;
+}
+
+div.body div.sample-rows td:last-child {
+    white-space: nowrap;
+}
