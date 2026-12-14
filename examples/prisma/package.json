@@ -1,6 +1,7 @@
 {
   "private": true,
   "devDependencies": {
+    "@seed-kit/cli": "2.4.0",
     "prisma": "7.10.1"
   }
 }
