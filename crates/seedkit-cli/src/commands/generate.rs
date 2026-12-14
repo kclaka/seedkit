@@ -631,6 +631,81 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     );
 
     pb3.set_message("Generating data...");
+    let is_direct = args.output.as_deref() == Some("direct");
+    let use_copy = args.copy
+        && schema.database_type == DatabaseType::PostgreSQL
+        && matches!(args.output_format(), OutputFormat::Sql);
+    if args.copy && !use_copy {
+        eprintln!("Warning: --copy applies only to PostgreSQL SQL output; ignoring it");
+    }
+
+    if is_direct && engine::can_stream(plan) {
+        pb3.set_style(
+            ProgressStyle::default_bar()
+                .template("{spinner:.cyan} [3–4/4] {msg} {bar:40.cyan/dim} {pos}/{len} ({eta})")?
+                .progress_chars("█▓░"),
+        );
+        pb3.set_message("Generating and inserting data...");
+        let progress = |current: usize, _total: usize| pb3.set_position(current as u64);
+        let copied = output::direct::insert_plan(plan, schema, db_url, use_copy, Some(&progress))
+            .await
+            .map_err(insert_error)?;
+        if use_copy && !copied {
+            eprintln!("Using INSERT to preserve key mapping, defaults or row security.");
+        }
+        pb3.finish_with_message(format!("Inserted ✓ ({total_rows} rows)"));
+        eprintln!(
+            "\n✓ Inserted {total_rows} rows across {} tables into {}",
+            plan.table_plans.len(),
+            schema.database_type
+        );
+        return prepared.write_lock();
+    }
+    if !is_direct
+        && csv_dir.is_none()
+        && (args.output.is_some() || total_rows > 1000)
+        && engine::can_stream(plan)
+    {
+        use output::ExportFormat;
+        let format = match args.output_format() {
+            OutputFormat::Sql if use_copy => ExportFormat::PostgresCopy,
+            OutputFormat::Sql => ExportFormat::Sql,
+            OutputFormat::Json => ExportFormat::Json,
+            OutputFormat::Csv => ExportFormat::Csv,
+        };
+        let write = |writer: &mut BufWriter<File>| {
+            output::write_plan(
+                writer,
+                plan,
+                schema,
+                format,
+                Some(&|_, count, _| pb3.set_position(count as u64)),
+            )?;
+            Ok(())
+        };
+        match args.output.as_deref() {
+            Some(path) => publish(Path::new(path), write)?,
+            None => {
+                // Don't leak half a script to a pipe on a late generation error.
+                use std::io::Seek;
+                let mut writer = BufWriter::new(tempfile::tempfile()?);
+                write(&mut writer)?;
+                writer.flush()?;
+                let file = writer.get_mut();
+                file.rewind()?;
+                std::io::copy(file, &mut std::io::stdout().lock())?;
+            }
+        }
+        pb3.finish_with_message(format!("Generating data... ✓ ({total_rows} rows)"));
+        if let Some(path) = &args.output {
+            eprintln!(
+                "\n✓ Generated {total_rows} rows across {} tables → {path}",
+                plan.table_plans.len()
+            );
+        }
+        return prepared.write_lock();
+    }
+
     let data = engine::execute_plan(
         plan,
         schema,
@@ -642,14 +717,6 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     pb3.finish_with_message(format!("Generating data... ✓ ({} rows)", total_rows));
 
     // Phase 4: Output
-    let is_direct = args.output.as_deref() == Some("direct");
-    let use_copy = args.copy
-        && schema.database_type == DatabaseType::PostgreSQL
-        && matches!(args.output_format(), OutputFormat::Sql);
-    if args.copy && !use_copy {
-        eprintln!("Warning: --copy applies only to PostgreSQL SQL output; ignoring it");
-    }
-
     if is_direct {
         // Direct database insertion
         let pb4 = ProgressBar::new(total_rows as u64);
@@ -713,11 +780,10 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             }
             Some(path) => {
                 pb4.set_message(format!("Writing to {}...", path));
-                let file = File::create(path)
-                    .with_context(|| format!("Failed to create output file: {}", path))?;
-                let mut writer = BufWriter::new(file);
-
-                write_output(&mut writer, args, &data, schema)?;
+                publish(Path::new(path), |writer| {
+                    write_output(writer, args, &data, schema, plan.sequence_offset)?;
+                    Ok(())
+                })?;
 
                 pb4.finish_with_message(format!("Writing to {}... ✓", path));
                 eprintln!(
@@ -733,7 +799,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 let stdout = std::io::stdout();
                 let mut writer = BufWriter::new(stdout.lock());
 
-                write_output(&mut writer, args, &data, schema)?;
+                write_output(&mut writer, args, &data, schema, plan.sequence_offset)?;
 
                 pb4.finish_with_message("Writing to stdout... ✓");
             }
@@ -868,17 +934,63 @@ pub(super) fn restore_ai_from_lock(
     (merged, lock_file.config.ai_classifications.clone())
 }
 
+/// Stage regular files in their destination directory. Preserve the behavior
+/// of symlinks, pipes and devices rather than replacing them with files.
+fn publish(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) -> Result<()> {
+    let metadata = match path.symlink_metadata() {
+        Ok(m) if !m.is_file() => {
+            let mut writer = BufWriter::new(File::create(path)?);
+            write(&mut writer)?;
+            return Ok(writer.flush()?);
+        }
+        Ok(m) => Some(m),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => None,
+        Err(e) => return Err(e.into()),
+    };
+    let parent = path
+        .parent()
+        .filter(|d| !d.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".seedkit-");
+    #[cfg(unix)]
+    if metadata.is_none() {
+        // Match File::create for new exports. Let the kernel apply the umask.
+        // Keep replacements private until we restore the destination mode.
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let (file, temp) = builder
+        .tempfile_in(parent)
+        .with_context(|| format!("Failed to create output file: {}", path.display()))?
+        .into_parts();
+    let mut writer = BufWriter::new(file);
+    write(&mut writer)?;
+    writer.flush()?;
+    if let Some(m) = metadata {
+        if m.permissions().readonly() {
+            bail!("Output file {} is read-only", path.display());
+        }
+        writer.get_ref().set_permissions(m.permissions())?;
+    }
+    drop(writer);
+    temp.persist(path)
+        .with_context(|| format!("Failed to replace {}", path.display()))?;
+    Ok(())
+}
+
 fn write_output<W: Write>(
     writer: &mut W,
     args: &GenerateArgs,
     data: &engine::GeneratedData,
     schema: &DatabaseSchema,
+    offset: u64,
 ) -> seedkit_core::error::Result<()> {
     match args.output_format() {
         OutputFormat::Sql if args.copy && schema.database_type == DatabaseType::PostgreSQL => {
-            output::sql::write_postgres_copy(writer, data, schema)
+            output::sql::write_postgres_copy_with_offset(writer, data, schema, offset)
         }
-        OutputFormat::Sql => output::sql::write_sql(writer, data, schema),
+        OutputFormat::Sql => output::sql::write_sql_with_offset(writer, data, schema, offset),
         OutputFormat::Json => output::json::write_json(writer, data),
         OutputFormat::Csv => output::csv::write_csv(writer, data),
     }?;
@@ -915,7 +1027,7 @@ mod output_tests {
         };
         let schema = DatabaseSchema::new(DatabaseType::SQLite, "test".into());
         let args = GenerateArgs::parse_from(["seedkit"]);
-        let err = write_output(&mut BufWriter::new(Broken), &args, &data, &schema).unwrap_err();
+        let err = write_output(&mut BufWriter::new(Broken), &args, &data, &schema, 0).unwrap_err();
         assert!(err.to_string().contains("flushing generated output"));
     }
 
@@ -936,7 +1048,7 @@ mod output_tests {
         };
         let schema = DatabaseSchema::new(DatabaseType::PostgreSQL, "test".into());
         let mut output = Vec::new();
-        write_output(&mut output, &args, &data, &schema).unwrap();
+        write_output(&mut output, &args, &data, &schema, 0).unwrap();
         let sql = String::from_utf8(output).unwrap();
         assert!(sql.contains("INSERT INTO \"roles\" DEFAULT VALUES;"));
         assert!(sql.contains("COPY \"members\" (\"role_id\") FROM stdin;"));

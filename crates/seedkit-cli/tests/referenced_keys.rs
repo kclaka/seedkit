@@ -94,3 +94,55 @@ async fn unique_composite_child_keys_can_use_the_entire_parent_pool() {
             .unwrap();
     assert_eq!(joined, 128);
 }
+
+#[tokio::test]
+async fn late_generation_failure_rolls_back_batches_and_preserves_the_previous_export() {
+    let dir = tempfile::tempdir().unwrap();
+    let pool = SqlitePoolOptions::new()
+        .connect_with(
+            SqliteConnectOptions::new()
+                .filename(dir.path().join("db"))
+                .create_if_missing(true),
+        )
+        .await
+        .unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE codes(code INTEGER NOT NULL UNIQUE CHECK(code BETWEEN 1 AND 1001));",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let file = dir.path().join("saved.sql");
+    std::fs::write(&file, "previous export").unwrap();
+    for dest in ["direct", "saved.sql"] {
+        let result = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+            .current_dir(dir.path())
+            .args([
+                "generate",
+                "--db",
+                "sqlite://db",
+                "--rows",
+                "1002",
+                "--seed",
+                "42",
+                "--output",
+                dest,
+            ])
+            .output()
+            .unwrap();
+        let msg = String::from_utf8_lossy(&result.stderr);
+        assert!(
+            !result.status.success() && msg.contains("row 1001"),
+            "{msg}"
+        );
+        assert_eq!(
+            sqlx::query_scalar::<_, i64>("SELECT count(*) FROM codes")
+                .fetch_one(&pool)
+                .await
+                .unwrap(),
+            0
+        );
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "previous export");
+        assert!(!dir.path().join("seedkit.lock").exists());
+    }
+}

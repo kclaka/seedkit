@@ -24,7 +24,7 @@ pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
         }
         writeln!(writer, "# Table: {name}")
             .with_context(|| format!("writing CSV table for {name}"))?;
-        write_rows(writer, rows, updates.get(name.as_str()))?;
+        write_rows(writer, rows, updates.get(name.as_str()), true)?;
         writeln!(writer).context("writing newline")?;
     }
     Ok(())
@@ -33,28 +33,31 @@ pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
 type Row = indexmap::IndexMap<String, Value>;
 
 pub fn write_csv_table<W: Write>(writer: &mut W, _table_name: &str, rows: &[Row]) -> Result<()> {
-    write_rows(writer, rows, None)
+    write_rows(writer, rows, None, true)
 }
 
-fn write_rows(
+pub(super) fn write_rows(
     writer: &mut impl Write,
     rows: &[Row],
     updates: Option<&HashMap<(usize, &str), &Value>>,
+    header: bool,
 ) -> Result<()> {
     let Some(first) = rows.first() else {
         return Ok(());
     };
     let columns = first.keys().collect::<Vec<_>>();
-    writeln!(
-        writer,
-        "{}",
-        columns
-            .iter()
-            .map(|col| csv_escape(col))
-            .collect::<Vec<_>>()
-            .join(",")
-    )
-    .context("writing CSV columns")?;
+    if header {
+        writeln!(
+            writer,
+            "{}",
+            columns
+                .iter()
+                .map(|col| csv_escape(col))
+                .collect::<Vec<_>>()
+                .join(",")
+        )
+        .context("writing CSV columns")?;
+    }
     for (i, row) in rows.iter().enumerate() {
         for (j, &col) in columns.iter().enumerate() {
             if j > 0 {

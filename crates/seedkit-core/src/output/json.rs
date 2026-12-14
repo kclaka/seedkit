@@ -20,58 +20,14 @@ pub fn write_json<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> 
     write_str(writer, "{\n")?;
 
     for (table_idx, (table_name, rows)) in data.tables.iter().enumerate() {
-        // Use serde_json for RFC 8259-compliant key escaping (not Rust's {:?} Debug format)
-        let safe_table_key = json_key(table_name)?;
-        write_str(writer, &format!("  {}: [\n", safe_table_key))?;
-
-        let keys = rows
-            .first()
-            .into_iter()
-            .flat_map(|row| row.keys())
-            .map(|name| Ok((name, json_key(name)?)))
-            .collect::<Result<Vec<_>>>()?;
-        for (row_idx, row) in rows.iter().enumerate() {
-            write_str(writer, "    {")?;
-
-            let col_count = row.len();
-            for (col_idx, (col_name, value)) in row.iter().enumerate() {
-                let fallback;
-                let key = if let Some((_, key)) =
-                    keys.get(col_idx).filter(|(name, _)| *name == col_name)
-                {
-                    key
-                } else {
-                    fallback = json_key(col_name)?;
-                    &fallback
-                };
-                write!(writer, "\n      {key}: ").context("writing JSON key")?;
-                match value {
-                    Value::Null => writer.write_all(b"null").context("writing null")?,
-                    Value::Bool(b) => write!(writer, "{b}").context("writing bool")?,
-                    Value::Int(n) => write!(writer, "{n}").context("writing integer")?,
-                    Value::String(s) => serde_json::to_writer(&mut *writer, s)
-                        .map_err(|e| SeedKitError::Other(e.to_string()))?,
-                    Value::Json(j) => serde_json::to_writer(&mut *writer, j)
-                        .map_err(|e| SeedKitError::Other(e.to_string()))?,
-                    _ => write_str(writer, &json_value(value)?)?,
-                }
-                if col_idx < col_count - 1 {
-                    write_str(writer, ",")?;
-                }
-            }
-
-            write_str(writer, "\n    }")?;
-            if row_idx < rows.len() - 1 {
-                write_str(writer, ",")?;
-            }
-            write_str(writer, "\n")?;
-        }
-
-        write_str(writer, "  ]")?;
-        if table_idx < total_keys - 1 {
-            write_str(writer, ",")?;
-        }
-        write_str(writer, "\n")?;
+        write_batch(
+            writer,
+            table_name,
+            rows,
+            true,
+            true,
+            table_idx + 1 < total_keys,
+        )?;
     }
 
     // Deferred updates for circular FK resolution
@@ -98,6 +54,71 @@ pub fn write_json<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> 
 
     write_str(writer, "}\n")?;
 
+    Ok(())
+}
+
+pub(super) fn write_batch(
+    writer: &mut impl Write,
+    table_name: &str,
+    rows: &[crate::generate::engine::Row],
+    first: bool,
+    last: bool,
+    comma: bool,
+) -> Result<()> {
+    if first {
+        // Use serde_json for RFC 8259-compliant key escaping (not Rust's {:?} Debug format)
+        let safe_table_key = json_key(table_name)?;
+        write_str(writer, &format!("  {}: [\n", safe_table_key))?;
+    }
+    let keys = rows
+        .first()
+        .into_iter()
+        .flat_map(|row| row.keys())
+        .map(|name| Ok((name, json_key(name)?)))
+        .collect::<Result<Vec<_>>>()?;
+    for (row_idx, row) in rows.iter().enumerate() {
+        write_str(writer, "    {")?;
+
+        let col_count = row.len();
+        for (col_idx, (col_name, value)) in row.iter().enumerate() {
+            let fallback;
+            let key =
+                if let Some((_, key)) = keys.get(col_idx).filter(|(name, _)| *name == col_name) {
+                    key
+                } else {
+                    fallback = json_key(col_name)?;
+                    &fallback
+                };
+            write!(writer, "\n      {key}: ").context("writing JSON key")?;
+            match value {
+                Value::Null => writer.write_all(b"null").context("writing null")?,
+                Value::Bool(b) => write!(writer, "{b}").context("writing bool")?,
+                Value::Int(n) => write!(writer, "{n}").context("writing integer")?,
+                Value::String(s) => serde_json::to_writer(&mut *writer, s)
+                    .map_err(|e| SeedKitError::Other(e.to_string()))?,
+                Value::Json(j) => serde_json::to_writer(&mut *writer, j)
+                    .map_err(|e| SeedKitError::Other(e.to_string()))?,
+                _ => write_str(writer, &json_value(value)?)?,
+            }
+            if col_idx < col_count - 1 {
+                write_str(writer, ",")?;
+            }
+        }
+
+        write_str(writer, "\n    }")?;
+        if row_idx + 1 < rows.len() || !last {
+            write_str(writer, ",")?;
+        }
+        write_str(writer, "\n")?;
+    }
+
+    if last {
+        write_str(writer, "  ]")?;
+        if comma {
+            write_str(writer, ",")?;
+        }
+        write_str(writer, "\n")?;
+    }
     Ok(())
 }
 
