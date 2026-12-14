@@ -50,9 +50,7 @@ Download the archive for Linux, macOS, or Windows from [GitHub Releases](https:/
 :::
 ::::
 
-Each option installs the same `seedkit` command. **Using Prisma?** Install it in your project with `npm install -D @seed-kit/cli` and follow the [Prisma guide](/guides/seed-prisma.md).
-
-**Using Drizzle?** Try the [Drizzle guide](/guides/seed-drizzle.md) and SQLite example with a development build.
+Each option installs the same `seedkit` command. **Using Drizzle or Prisma?** Install locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` to set up [`npm run db:seed` for Drizzle](/guides/seed-drizzle.md) or [`prisma db seed` for Prisma](/guides/seed-prisma.md).
 
 ## See it work
 

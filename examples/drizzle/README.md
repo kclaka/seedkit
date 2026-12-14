@@ -1,16 +1,14 @@
 # Seed a Drizzle project with SQLite
 
-This example uses the development version of SeedKit. You need Rust, Node.js 22.14 or newer, npm and the `sqlite3` shell. Start at the repository root with a fresh copy of this example.
+Use Node.js 22.14 or newer, npm and the `sqlite3` shell. From the repository root, install the pinned SeedKit and Drizzle packages and create a fresh SQLite database.
 
 ```sh
-cargo build -p seedkit
-export PATH="$PWD/target/debug:$PATH"
 cd examples/drizzle
-npm install
+npm install --no-package-lock
 npx drizzle-kit export | sqlite3 local.db
-seedkit init --dry-run
-seedkit init
-seedkit plan
+npx seedkit init --dry-run
+npx seedkit init
+npx seedkit plan
 npm run db:seed
 ```
 
@@ -30,8 +28,8 @@ sqlite3 -header -column local.db '
 Each account should have three articles and six comments. Try a different fixture without writing to the database.
 
 ```sh
-seedkit preview --root users --rows 2 --with articles=4,articles.comments=2 \
+npx seedkit preview --root users --rows 2 --with articles=4,articles.comments=2 \
   --pin email=owner@example.com
 ```
 
-Run `seedkit reset --locked --dry-run` to inspect the saved fixture. In this disposable database, `seedkit reset --locked` deletes all rows in the three tables and inserts the saved fixture again after confirmation.
+Run `npx seedkit reset --locked --dry-run` to inspect the saved fixture. In this disposable database, `npx seedkit reset --locked` deletes all rows in the three tables and inserts the saved fixture again after confirmation.

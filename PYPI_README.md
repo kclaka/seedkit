@@ -41,6 +41,8 @@ SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--d
 
 Using [Prisma](https://seedkit.org/guides/seed-prisma/)? With Node.js and the Prisma CLI installed in your project, run `seedkit preview --from prisma` to inspect related rows without connecting to a database.
 
+Using [Drizzle](https://seedkit.org/guides/seed-drizzle/)? With Node.js 22.14 or newer, Drizzle Kit and Drizzle ORM installed, run `seedkit preview --from drizzle` in a trusted project to preview related rows from your TypeScript schema.
+
 ## What it handles
 
 - **Foreign keys.** Parent rows are inserted before the rows that reference them, and circular references are completed with deferred `UPDATE`s.
