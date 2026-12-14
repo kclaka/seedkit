@@ -373,9 +373,8 @@ impl PostgresIntrospector {
             let constraint_name: String = row.get("constraint_name");
             let check_clause: String = row.get("check_clause");
 
-            let parsed = parse_check_constraint(&check_clause);
-
             if let Some(table) = tables.get_mut(&table_name) {
+                let parsed = parse_check_constraint(&check_clause, &table.columns);
                 table.check_constraints.push(CheckConstraint {
                     name: Some(constraint_name),
                     expression: check_clause,
@@ -463,8 +462,14 @@ impl SchemaIntrospector for PostgresIntrospector {
 }
 
 /// Parse simple CHECK constraint expressions into structured form.
-pub(super) fn parse_check_constraint(expr: &str) -> Option<ParsedCheck> {
-    super::checks::parse_check(&sqlparser::dialect::PostgreSqlDialect {}, expr)
+pub(super) fn parse_check_constraint(
+    expr: &str,
+    columns: &IndexMap<String, super::types::Column>,
+) -> Option<ParsedCheck> {
+    super::checks::parse_check(
+        super::checks::Scope::new(DatabaseType::PostgreSQL, columns),
+        expr,
+    )
 }
 
 #[cfg(test)]
@@ -473,7 +478,7 @@ mod tests {
 
     #[test]
     fn test_parse_check_gte() {
-        let parsed = parse_check_constraint("(price >= 0)");
+        let parsed = parse_check_constraint("(price >= 0)", &IndexMap::new());
         assert!(matches!(
             parsed,
             Some(ParsedCheck::GreaterThanOrEqual { ref column, value }) if column == "price" && value == 0.0
@@ -482,7 +487,7 @@ mod tests {
 
     #[test]
     fn test_parse_check_gt() {
-        let parsed = parse_check_constraint("quantity > 0");
+        let parsed = parse_check_constraint("quantity > 0", &IndexMap::new());
         assert!(matches!(
             parsed,
             Some(ParsedCheck::GreaterThan { ref column, value }) if column == "quantity" && value == 0.0
@@ -491,7 +496,7 @@ mod tests {
 
     #[test]
     fn test_parse_check_length() {
-        let parsed = parse_check_constraint("(length(name) > 0)");
+        let parsed = parse_check_constraint("(length(name) > 0)", &IndexMap::new());
         assert!(matches!(
             parsed,
             Some(ParsedCheck::MinLength { ref column, min }) if column == "name" && min == 0
@@ -500,7 +505,7 @@ mod tests {
 
     #[test]
     fn test_parse_check_column_lt() {
-        let parsed = parse_check_constraint("start_date < end_date");
+        let parsed = parse_check_constraint("start_date < end_date", &IndexMap::new());
         assert!(matches!(
             parsed,
             Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false, .. }) if left == "start_date" && right == "end_date"

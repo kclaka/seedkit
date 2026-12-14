@@ -87,11 +87,13 @@ fn plans_warn_when_seedkit_cannot_compare_the_values() {
     let guarded = "b IS NULL OR a < b";
     let text_values = "[columns.\"staff.a\"]\nvalues = [\"2025-06-01\"]\n\
                        [columns.\"staff.b\"]\nvalues = [\"2025-01-01\"]";
-    // (schema, seedkit.toml, whether SeedKit could still use domains-v6)
-    for (schema, config, v6) in [
-        (check("DATE", "TIMESTAMP", guarded), "", false),
-        (check("TIMESTAMP", "DATE", guarded), "", false),
+    let pg = "postgres";
+    // (dialect, schema, seedkit.toml, whether SeedKit could still use domains-v6)
+    for (dialect, schema, config, v6) in [
+        (pg, check("DATE", "TIMESTAMP", guarded), "", false),
+        (pg, check("TIMESTAMP", "DATE", guarded), "", false),
         (
+            pg,
             check(
                 "INTEGER",
                 "INTEGER",
@@ -100,22 +102,53 @@ fn plans_warn_when_seedkit_cannot_compare_the_values() {
             "",
             false,
         ),
+        // Casts that drop part of a value or wrap it change the order.
+        (
+            pg,
+            check(
+                "TIMESTAMP",
+                "TIMESTAMP",
+                "b IS NULL OR CAST(a AS TIME) < CAST(b AS TIME)",
+            ),
+            "",
+            false,
+        ),
+        (
+            pg,
+            check(
+                "NUMERIC",
+                "NUMERIC",
+                "CAST(a AS INTEGER) < CAST(b AS INTEGER)",
+            ),
+            "",
+            true,
+        ),
+        (
+            "mysql",
+            check(
+                "INTEGER",
+                "INTEGER",
+                "CAST(a AS UNSIGNED) < CAST(b AS UNSIGNED)",
+            ),
+            "",
+            true,
+        ),
         // Configured literals stay text, which the engine does not order.
-        (check("DATE", "DATE", guarded), text_values, true),
+        (pg, check("DATE", "DATE", guarded), text_values, true),
         // Released generators never compared these types either.
-        (check("DATE", "TIMESTAMP", "a < b"), "", false),
+        (pg, check("DATE", "TIMESTAMP", "a < b"), "", false),
     ] {
         let dir = tempfile::tempdir().unwrap();
         fs::write(dir.path().join("schema.sql"), &schema).unwrap();
         fs::write(dir.path().join("seedkit.toml"), config).unwrap();
         let plan = String::from_utf8(run(
             &dir,
-            "postgres",
+            dialect,
             &["plan", "--rows", "10", "--seed", "42"],
         ))
         .unwrap();
         assert!(plan.contains(WARNING), "{schema} {config}\n{plan}");
-        generate(&dir, "postgres", "json");
+        generate(&dir, dialect, "json");
         if !v6 {
             assert_ne!(lock(&dir)["generator_version"], "domains-v6", "{schema}");
         }
@@ -250,4 +283,30 @@ fn text_casts_are_left_to_the_database_and_reported() {
         let replay = plan(&["plan", "--from-lock"]);
         assert!(replay.contains(WARNING), "{dialect}: {replay}");
     }
+}
+
+#[test]
+fn postgres_quoted_guards_name_their_own_column() {
+    // "B" is a third column. With it NULL, PostgreSQL accepts a = 2, b = 1,
+    // so generating these values must not fail on `a < b`.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("schema.sql"),
+        r#"CREATE TABLE t (a INTEGER NOT NULL, b INTEGER NOT NULL, "B" INTEGER, CHECK ("B" IS NULL OR a < b));"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("seedkit.toml"),
+        "[columns.\"t.a\"]\nvalues = [2]\n[columns.\"t.b\"]\nvalues = [1]",
+    )
+    .unwrap();
+    let plan = String::from_utf8(run(
+        &dir,
+        "postgres",
+        &["plan", "--rows", "10", "--seed", "42"],
+    ))
+    .unwrap();
+    assert!(plan.contains("only the database can validate"), "{plan}");
+    let data: Value = serde_json::from_slice(&generate(&dir, "postgres", "json")).unwrap();
+    assert_eq!(data["t"].as_array().unwrap().len(), 100);
 }

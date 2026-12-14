@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 
+use super::checks::Scope;
 use indexmap::IndexMap;
 use sqlparser::ast::{
     AlterColumnOperation, AlterTableOperation, ColumnDef, ColumnOption, CreateIndex, CreateTable,
@@ -258,6 +259,8 @@ impl Builder {
         if self.schema.database_type == DatabaseType::PostgreSQL {
             table.schema_name = Some(self.namespace.clone());
         }
+        // A column's CHECK may compare it with columns declared after it.
+        let mut column_checks = Vec::new();
         for (index, def) in create.columns.iter().enumerate() {
             let column = self.column(def, index);
             for option in &def.options {
@@ -288,7 +291,7 @@ impl Builder {
                             fk.characteristics.as_ref().and_then(|c| c.deferrable),
                         ),
                     ),
-                    ColumnOption::Check(check) => table.check_constraints.push(check_constraint(
+                    ColumnOption::Check(check) => column_checks.push((
                         option
                             .name
                             .as_ref()
@@ -301,6 +304,12 @@ impl Builder {
             }
             table.columns.insert(column.name.clone(), column);
         }
+        let scope = Scope::new(self.schema.database_type, &table.columns);
+        let checks: Vec<_> = column_checks
+            .into_iter()
+            .map(|(name, expr)| check_constraint(name, expr, scope))
+            .collect();
+        table.check_constraints.extend(checks);
         for constraint in create.constraints {
             self.table_constraint(&mut table, constraint);
         }
@@ -485,9 +494,11 @@ impl Builder {
                 fk.on_update,
                 fk.characteristics.as_ref().and_then(|c| c.deferrable),
             )),
-            TableConstraint::Check(check) => table
-                .check_constraints
-                .push(check_constraint(check.name.map(|n| n.value), &check.expr)),
+            TableConstraint::Check(check) => {
+                let scope = Scope::new(self.schema.database_type, &table.columns);
+                let check = check_constraint(check.name.map(|n| n.value), &check.expr, scope);
+                table.check_constraints.push(check);
+            }
             _ => {}
         }
     }
@@ -728,11 +739,11 @@ fn enum_labels(members: &[EnumMember]) -> Vec<String> {
         .collect()
 }
 
-fn check_constraint(name: Option<String>, expr: &Expr) -> CheckConstraint {
+fn check_constraint(name: Option<String>, expr: &Expr, scope: Scope) -> CheckConstraint {
     let expression = expr.to_string();
     CheckConstraint {
         name,
-        parsed: super::checks::parse_check_expr(expr),
+        parsed: super::checks::parse_check_expr(expr, scope),
         expression,
     }
 }

@@ -1,11 +1,13 @@
+use indexmap::IndexMap;
 use sqlparser::ast::{
-    BinaryOperator, ColumnOption, Expr, InTarget, Statement, TableConstraint, UnaryOperator, Value,
+    BinaryOperator, ColumnOption, Expr, Ident, InTarget, Statement, TableConstraint, UnaryOperator,
+    Value,
 };
-use sqlparser::dialect::{Dialect, MySqlDialect, SQLiteDialect};
+use sqlparser::dialect::{Dialect, MySqlDialect, PostgreSqlDialect, SQLiteDialect};
 use sqlparser::parser::Parser;
 use sqlparser::tokenizer::{Token, Tokenizer};
 
-use super::types::{CheckConstraint, ParsedCheck};
+use super::types::{CheckConstraint, Column, DatabaseType, ParsedCheck};
 
 // PostgreSQL adds casts and parentheses when deparsing a literal IN list.
 fn inner(expr: &Expr) -> &Expr {
@@ -163,57 +165,179 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
     }
 }
 
-/// Whether a cast keeps the order of the values it converts: to a number, a
-/// date, a time or a timestamp. Text and other types can reorder them.
-fn keeps_order(target: &sqlparser::ast::DataType) -> bool {
-    use super::types::DataType;
-    let name = target.to_string().to_ascii_lowercase();
-    // MySQL casts integers to SIGNED or UNSIGNED.
-    if name.starts_with("signed") || name.starts_with("unsigned") {
-        return true;
-    }
-    let data_type = DataType::from_raw(&name);
-    data_type.is_numeric()
-        || matches!(
-            data_type,
-            DataType::Date | DataType::Time | DataType::Timestamp | DataType::TimestampTz
-        )
+/// What the parser knows about the table a CHECK belongs to: its database,
+/// which decides how names resolve, and its columns' types.
+#[derive(Clone, Copy)]
+pub(super) struct Scope<'a> {
+    pub database: DatabaseType,
+    pub columns: Option<&'a IndexMap<String, Column>>,
 }
 
-/// A compared column, through any parentheses and casts, and whether a cast
-/// can reorder its values. As text, '10' sorts before '9'.
-fn compared_column(expr: &Expr) -> Option<(String, bool)> {
-    match expr {
-        Expr::Nested(expr) => compared_column(expr),
-        Expr::Cast {
-            expr, data_type, ..
-        } => {
-            let (name, reordering) = compared_column(expr)?;
-            Some((name, reordering || !keeps_order(data_type)))
+impl<'a> Scope<'a> {
+    pub fn new(database: DatabaseType, columns: &'a IndexMap<String, Column>) -> Self {
+        Self {
+            database,
+            columns: Some(columns),
         }
-        Expr::Identifier(name) => Some((name.value.clone(), false)),
-        Expr::CompoundIdentifier(parts) => Some((parts.last()?.value.clone(), false)),
+    }
+
+    fn dialect(self) -> Box<dyn Dialect> {
+        match self.database {
+            DatabaseType::PostgreSQL => Box::new(PostgreSqlDialect {}),
+            DatabaseType::MySQL => Box::new(MySqlDialect {}),
+            DatabaseType::SQLite => Box::new(SQLiteDialect {}),
+        }
+    }
+
+    /// Whether two identifiers name the same column. PostgreSQL folds an
+    /// unquoted name to lower case and keeps a quoted one. MySQL and SQLite
+    /// compare column names ignoring case.
+    fn same_column(self, a: &Ident, b: &Ident) -> bool {
+        match self.database {
+            DatabaseType::PostgreSQL => folded(a) == folded(b),
+            DatabaseType::MySQL | DatabaseType::SQLite => a.value.eq_ignore_ascii_case(&b.value),
+        }
+    }
+
+    /// The column an identifier names, if the table declares it.
+    fn column(self, name: &Ident) -> Option<&'a Column> {
+        let columns = self.columns?;
+        if self.database == DatabaseType::PostgreSQL {
+            return columns.get(folded(name).as_ref());
+        }
+        columns.get(&name.value).or_else(|| {
+            let mut matches = columns
+                .values()
+                .filter(|c| c.name.eq_ignore_ascii_case(&name.value));
+            match (matches.next(), matches.next()) {
+                (Some(only), None) => Some(only),
+                _ => None,
+            }
+        })
+    }
+}
+
+/// A PostgreSQL identifier as the catalog stores it.
+fn folded(name: &Ident) -> std::borrow::Cow<'_, str> {
+    if name.quote_style.is_some() {
+        name.value.as_str().into()
+    } else {
+        name.value.to_ascii_lowercase().into()
+    }
+}
+
+/// Whether casting the column to `target` keeps the strict order of its
+/// values: the same type, or a widening that keeps every value distinct.
+/// Anything else, including a column of unknown type, is left to the database.
+fn keeps_order(scope: Scope, column: &Ident, target: &sqlparser::ast::DataType) -> bool {
+    use super::types::DataType::*;
+    let Some(source) = scope.column(column) else {
+        return false;
+    };
+    let target = target.to_string().to_ascii_lowercase();
+    let from = &source.data_type;
+    let unsigned = source.mysql_unsigned == Some(true);
+    if scope.database == DatabaseType::MySQL {
+        // MySQL converts to 64-bit integers. UNSIGNED wraps negative values.
+        if target.starts_with("signed") {
+            return from.is_integer() && !(unsigned && *from == BigInt);
+        }
+        if target.starts_with("unsigned") {
+            return from.is_integer() && unsigned;
+        }
+    }
+    // A length, precision or scale can round or truncate.
+    if target.contains('(') {
+        return false;
+    }
+    let to = super::types::DataType::from_raw(&target);
+    let widening = matches!(
+        (from, &to),
+        (SmallInt, SmallInt | Integer | BigInt)
+            | (Integer | Serial, Integer | BigInt)
+            | (BigInt | BigSerial, BigInt)
+            | (Float, Float | Double)
+            | (Double, Double)
+    );
+    widening
+        || match scope.database {
+            DatabaseType::PostgreSQL => matches!(
+                (from, &to),
+                (
+                    SmallInt | Integer | Serial | BigInt | BigSerial | Numeric,
+                    Numeric
+                ) | (SmallInt | Integer | Serial, Double)
+                    | (Date, Date | Timestamp)
+                    | (Time, Time)
+                    | (Timestamp, Timestamp)
+                    | (TimestampTz, TimestampTz)
+            ),
+            // DECIMAL means DECIMAL(10,0), and DATETIME and TIME round to
+            // whole seconds.
+            DatabaseType::MySQL => {
+                matches!(
+                    (from, &to),
+                    (SmallInt | Integer, Numeric | Double) | (Date, Date | Timestamp)
+                ) || (matches!((from, &to), (Timestamp, Timestamp) | (Time, Time))
+                    && !source.raw_type.contains('('))
+            }
+            // SQLite stores dates as text, which a numeric cast truncates.
+            DatabaseType::SQLite => false,
+        }
+}
+
+/// A compared column, through any parentheses and casts, and whether the
+/// casts can reorder its values. As text, '10' sorts before '9'.
+fn compared_column<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, bool)> {
+    let mut casts = Vec::new();
+    let mut expr = expr;
+    let column = loop {
+        match expr {
+            Expr::Nested(inner) => expr = inner,
+            Expr::Cast {
+                expr: inner,
+                data_type,
+                ..
+            } => {
+                casts.push(data_type);
+                expr = inner;
+            }
+            Expr::Identifier(name) => break name,
+            Expr::CompoundIdentifier(parts) => break parts.last()?,
+            _ => return None,
+        }
+    };
+    let reordering = casts
+        .iter()
+        .any(|target| !keeps_order(scope, column, target));
+    Some((column, reordering))
+}
+
+/// The columns of `left < right` or `right > left`, and whether a cast can
+/// reorder their values.
+fn order_operands<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, &'e Ident, bool)> {
+    let Expr::BinaryOp { left, op, right } = inner(expr) else {
+        return None;
+    };
+    let ((left, left_cast), (right, right_cast)) = (
+        compared_column(left, scope)?,
+        compared_column(right, scope)?,
+    );
+    match op {
+        BinaryOperator::Lt => Some((left, right, left_cast || right_cast)),
+        BinaryOperator::Gt => Some((right, left, left_cast || right_cast)),
         _ => None,
     }
 }
 
 /// `left < right` between two columns, such as `start_date < end_date`.
-fn column_order(expr: &Expr) -> Option<ParsedCheck> {
-    let Expr::BinaryOp { left, op, right } = inner(expr) else {
-        return None;
-    };
-    let ((left, left_cast), (right, right_cast)) =
-        (compared_column(left)?, compared_column(right)?);
-    let (left, right) = match op {
-        BinaryOperator::Lt => (left, right),
-        BinaryOperator::Gt => (right, left),
-        _ => return None,
-    };
+fn column_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
+    let (left, right, reordering_cast) = order_operands(expr, scope)?;
     Some(ParsedCheck::ColumnLessThan {
-        left,
-        right,
+        left: left.value.clone(),
+        right: right.value.clone(),
         null_guard: false,
-        reordering_cast: left_cast || right_cast,
+        reordering_cast,
     })
 }
 
@@ -240,10 +364,20 @@ fn disjuncts<'a>(expr: &'a Expr, terms: &mut Vec<&'a Expr>) {
     }
 }
 
+/// The column an `IS NULL` test names. A cast keeps NULL as NULL.
+fn tested_column(expr: &Expr) -> Option<&Ident> {
+    match expr {
+        Expr::Nested(expr) | Expr::Cast { expr, .. } => tested_column(expr),
+        Expr::Identifier(name) => Some(name),
+        Expr::CompoundIdentifier(parts) => parts.last(),
+        _ => None,
+    }
+}
+
 /// A column order with `IS NULL` guards on its own columns, such as
 /// `left_on IS NULL OR hired_on < left_on`. Any other disjunction can accept
 /// rows the order rejects, so the database alone validates it.
-fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
+fn guarded_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     let mut terms = Vec::new();
     disjuncts(expr, &mut terms);
     let (guards, orders): (Vec<_>, Vec<_>) = terms
@@ -254,29 +388,20 @@ fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
     };
     // Released generators never parsed guarded orders, so none relies on
     // a reordering cast. SeedKit could not honor one.
-    let Some(ParsedCheck::ColumnLessThan {
-        left,
-        right,
-        reordering_cast: false,
-        ..
-    }) = column_order(order)
-    else {
+    let (left, right, false) = order_operands(order, scope)? else {
         return None;
     };
-    // Match guards as the database resolves names: PostgreSQL folds unquoted
-    // names, and MySQL and SQLite columns ignore case. Should a quoted name
-    // differ, keeping the order still satisfies the check.
     guards
         .iter()
         .all(|guard| {
             matches!(guard, Expr::IsNull(operand)
-            if column_name(operand).is_some_and(|c| {
-                c.eq_ignore_ascii_case(&left) || c.eq_ignore_ascii_case(&right)
+            if tested_column(operand).is_some_and(|c| {
+                scope.same_column(c, left) || scope.same_column(c, right)
             }))
         })
-        .then_some(ParsedCheck::ColumnLessThan {
-            left,
-            right,
+        .then(|| ParsedCheck::ColumnLessThan {
+            left: left.value.clone(),
+            right: right.value.clone(),
             null_guard: true,
             reordering_cast: false,
         })
@@ -314,32 +439,32 @@ fn min_length(expr: &Expr) -> Option<ParsedCheck> {
 }
 
 /// Interpret a parsed CHECK expression, if generation can honor it.
-pub(super) fn parse_check_expr(expr: &Expr) -> Option<ParsedCheck> {
+pub(super) fn parse_check_expr(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     membership(expr)
         .or_else(|| range(expr))
-        .or_else(|| column_order(expr))
-        .or_else(|| guarded_order(expr))
+        .or_else(|| column_order(expr, scope))
+        .or_else(|| guarded_order(expr, scope))
         .or_else(|| min_length(expr))
 }
 
 /// Parse a CHECK expression as a database renders it.
-pub(super) fn parse_check(dialect: &dyn Dialect, clause: &str) -> Option<ParsedCheck> {
-    parse_check_expr(&parse_expression(dialect, clause)?)
+pub(super) fn parse_check(scope: Scope, clause: &str) -> Option<ParsedCheck> {
+    parse_check_expr(&parse_expression(scope.dialect().as_ref(), clause)?, scope)
 }
 
-pub(super) fn mysql_check(clause: &str) -> Option<ParsedCheck> {
-    let dialect = MySqlDialect {};
-    parse_check(&dialect, clause).or_else(|| {
+pub(super) fn mysql_check(clause: &str, columns: &IndexMap<String, Column>) -> Option<ParsedCheck> {
+    let scope = Scope::new(DatabaseType::MySQL, columns);
+    parse_check(scope, clause).or_else(|| {
         // MySQL 8.4's information_schema escapes the entire CHECK_CLAUSE as a
         // string literal, including its delimiters. Decode one layer with the
         // MySQL tokenizer so apostrophes and backslashes in labels survive.
-        let Expr::Value(value) = parse_expression(&dialect, &format!("'{clause}'"))? else {
+        let Expr::Value(value) = parse_expression(&MySqlDialect {}, &format!("'{clause}'"))? else {
             return None;
         };
         let Value::SingleQuotedString(decoded) = value.value else {
             return None;
         };
-        parse_check(&dialect, &decoded)
+        parse_check(scope, &decoded)
     })
 }
 
@@ -462,7 +587,7 @@ pub(super) fn sqlite_checks(
         .map(|(name, expr)| CheckConstraint {
             name: name.map(|n| n.value.clone()),
             expression: expr.to_string(),
-            parsed: parse_check_expr(expr),
+            parsed: parse_check_expr(expr, Scope::new(DatabaseType::SQLite, columns)),
         })
         .collect()
 }
@@ -470,17 +595,24 @@ pub(super) fn sqlite_checks(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use sqlparser::dialect::{MySqlDialect, PostgreSqlDialect, SQLiteDialect};
+
+    /// A scope without column types, where every cast is suspect.
+    fn bare(database: DatabaseType) -> Scope<'static> {
+        Scope {
+            database,
+            columns: None,
+        }
+    }
     #[test]
     fn parses_between_and_how_each_database_renders_it() {
-        let pg = PostgreSqlDialect {};
+        let pg = bare(DatabaseType::PostgreSQL);
         for (dialect, sql) in [
-            (&pg as &dyn Dialect, "age BETWEEN 3 AND 6"),
+            (pg, "age BETWEEN 3 AND 6"),
             // PostgreSQL stores BETWEEN as a conjunction.
-            (&pg, "((age >= 3) AND (age <= 6))"),
-            (&pg, "3 <= age AND age <= 6"),
-            (&MySqlDialect {}, "(`age` between 3 and 6)"),
-            (&SQLiteDialect {}, "age BETWEEN 3 AND 6"),
+            (pg, "((age >= 3) AND (age <= 6))"),
+            (pg, "3 <= age AND age <= 6"),
+            (bare(DatabaseType::MySQL), "(`age` between 3 and 6)"),
+            (bare(DatabaseType::SQLite), "age BETWEEN 3 AND 6"),
         ] {
             assert!(
                 matches!(parse_check(dialect, sql), Some(ParsedCheck::Between { ref column, low, high }) if column == "age" && low == 3.0 && high == 6.0),
@@ -489,57 +621,57 @@ mod tests {
         }
         // Exclusive bounds become the nearest inclusive ones.
         let Some(ParsedCheck::Between { low, high, .. }) =
-            parse_check(&pg, "(age > 3) AND (age < 6)")
+            parse_check(pg, "(age > 3) AND (age < 6)")
         else {
             panic!("exclusive range not parsed");
         };
         assert!(low > 3.0 && low < 3.001 && high < 6.0 && high > 5.999);
         // Not a single range on one column.
-        assert!(parse_check(&pg, "age NOT BETWEEN 3 AND 6").is_none());
-        assert!(parse_check(&pg, "age >= 3 AND height <= 6").is_none());
+        assert!(parse_check(pg, "age NOT BETWEEN 3 AND 6").is_none());
+        assert!(parse_check(pg, "age >= 3 AND height <= 6").is_none());
     }
 
     #[test]
     fn parses_comparisons_through_casts_and_in_either_order() {
-        let pg = PostgreSqlDialect {};
+        let pg = bare(DatabaseType::PostgreSQL);
         // PostgreSQL casts the literal when the column is numeric.
         assert!(
-            matches!(parse_check(&pg, "(price > (0)::numeric)"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "price" && value == 0.0)
+            matches!(parse_check(pg, "(price > (0)::numeric)"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "price" && value == 0.0)
         );
         assert!(
-            matches!(parse_check(&pg, "100 < age"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "age" && value == 100.0)
+            matches!(parse_check(pg, "100 < age"), Some(ParsedCheck::GreaterThan { ref column, value }) if column == "age" && value == 100.0)
         );
         assert!(
-            matches!(parse_check(&pg, "(balance >= (- 5))"), Some(ParsedCheck::GreaterThanOrEqual { value, .. }) if value == -5.0)
+            matches!(parse_check(pg, "(balance >= (- 5))"), Some(ParsedCheck::GreaterThanOrEqual { value, .. }) if value == -5.0)
         );
         assert!(
-            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false, .. }) if left == "start_date" && right == "end_date")
+            matches!(parse_check(pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false, .. }) if left == "start_date" && right == "end_date")
         );
         assert!(
-            matches!(parse_check(&pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
+            matches!(parse_check(pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
         );
     }
 
     #[test]
     fn null_guards_on_compared_columns_reduce_to_the_column_order() {
-        let pg = PostgreSqlDialect {};
-        let mysql = MySqlDialect {};
+        let pg = bare(DatabaseType::PostgreSQL);
+        let mysql = bare(DatabaseType::MySQL);
         for (dialect, sql) in [
-            (&pg as &dyn Dialect, "left_on IS NULL OR hired_on < left_on"),
+            (pg, "left_on IS NULL OR hired_on < left_on"),
             // pg_get_constraintdef parenthesizes every operand.
-            (&pg, "((left_on IS NULL) OR (hired_on < left_on))"),
-            (&mysql, "((`left_on` is null) or (`hired_on` < `left_on`))"),
-            (&pg, "hired_on < left_on OR left_on IS NULL"),
-            (&pg, "hired_on IS NULL OR hired_on < left_on"),
-            (&pg, "left_on IS NULL OR left_on > hired_on"),
+            (pg, "((left_on IS NULL) OR (hired_on < left_on))"),
+            (mysql, "((`left_on` is null) or (`hired_on` < `left_on`))"),
+            (pg, "hired_on < left_on OR left_on IS NULL"),
+            (pg, "hired_on IS NULL OR hired_on < left_on"),
+            (pg, "left_on IS NULL OR left_on > hired_on"),
             (
-                &pg,
+                pg,
                 "hired_on IS NULL OR left_on IS NULL OR hired_on < left_on",
             ),
             // Unquoted names fold in PostgreSQL. MySQL and SQLite columns
             // ignore case.
-            (&pg, "LEFT_ON IS NULL OR hired_on < left_on"),
-            (&mysql, "(`LEFT_ON` is null) or (`hired_on` < `left_on`)"),
+            (pg, "LEFT_ON IS NULL OR hired_on < left_on"),
+            (mysql, "(`LEFT_ON` is null) or (`hired_on` < `left_on`)"),
         ] {
             assert!(
                 matches!(
@@ -560,52 +692,200 @@ mod tests {
             "left_on IS NULL OR left_on IS NULL",
             "left_on IS NULL AND hired_on < left_on",
         ] {
-            assert!(parse_check(&pg, sql).is_none(), "{sql}");
+            assert!(parse_check(pg, sql).is_none(), "{sql}");
         }
     }
 
+    /// Columns with the given declared types. A trailing `unsigned` marks a
+    /// MySQL unsigned integer.
+    fn typed(columns: &[(&str, &str)]) -> IndexMap<String, Column> {
+        columns
+            .iter()
+            .map(|(name, raw)| {
+                let base = raw.strip_suffix(" unsigned");
+                let data_type = super::super::types::DataType::from_raw(base.unwrap_or(raw));
+                let mut column = Column::new(name.to_string(), data_type, raw.to_string());
+                column.mysql_unsigned = base.map(|_| true);
+                (name.to_string(), column)
+            })
+            .collect()
+    }
+
     #[test]
-    fn casts_that_can_reorder_values_are_marked() {
-        // As text, '10' sorts before '9'. Numeric and temporal casts keep the
-        // order. The renderings are PostgreSQL's and MySQL's catalog text.
-        let pg = PostgreSqlDialect {};
-        let mysql = MySqlDialect {};
-        for (dialect, sql, reordering) in [
+    fn casts_keep_order_only_for_known_conversions() {
+        use DatabaseType::*;
+        // (database, column types, check, whether a cast can reorder values)
+        // (name, declared type) pairs.
+        type Columns<'a> = &'a [(&'a str, &'a str)];
+        let cases: &[(DatabaseType, Columns, &str, bool)] = &[
+            // A time or a date drops part of a timestamp.
             (
-                &pg as &dyn Dialect,
-                "CAST(a AS TEXT) < CAST(b AS TEXT)",
+                PostgreSQL,
+                &[("a", "timestamp"), ("b", "timestamp")],
+                "CAST(a AS TIME) < CAST(b AS TIME)",
                 true,
             ),
-            (&pg, "((a)::text < (b)::text)", true),
-            (&mysql, "CAST(a AS CHAR) < CAST(b AS CHAR)", true),
-            (&pg, "((a)::numeric < b)", false),
-            (&pg, "((a)::timestamp without time zone < b)", false),
-            (&mysql, "(cast(`a` as signed) < cast(`b` as signed))", false),
-            (&pg, "((b IS NULL) OR ((a)::numeric < b))", false),
-        ] {
-            assert!(
-                matches!(
-                    parse_check(dialect, sql),
-                    Some(ParsedCheck::ColumnLessThan { ref left, ref right, reordering_cast, .. })
-                        if left == "a" && right == "b" && reordering_cast == reordering
-                ),
-                "{sql}: {:?}",
-                parse_check(dialect, sql)
-            );
+            (
+                PostgreSQL,
+                &[("a", "timestamp"), ("b", "timestamp")],
+                "CAST(a AS DATE) < CAST(b AS DATE)",
+                true,
+            ),
+            (
+                PostgreSQL,
+                &[("a", "date"), ("b", "timestamp")],
+                "((a)::timestamp without time zone < b)",
+                false,
+            ),
+            // Rounding to whole numbers or a declared scale.
+            (
+                PostgreSQL,
+                &[("a", "numeric"), ("b", "numeric")],
+                "CAST(a AS INTEGER) < CAST(b AS INTEGER)",
+                true,
+            ),
+            (
+                PostgreSQL,
+                &[("a", "numeric"), ("b", "numeric")],
+                "CAST(a AS NUMERIC(10,2)) < b",
+                true,
+            ),
+            (
+                PostgreSQL,
+                &[("a", "integer"), ("b", "numeric")],
+                "((a)::numeric < b)",
+                false,
+            ),
+            (
+                PostgreSQL,
+                &[("a", "integer"), ("b", "double precision")],
+                "((a)::double precision < b)",
+                false,
+            ),
+            // A double cannot hold every bigint.
+            (
+                PostgreSQL,
+                &[("a", "bigint"), ("b", "double precision")],
+                "((a)::double precision < b)",
+                true,
+            ),
+            (
+                PostgreSQL,
+                &[("a", "integer"), ("b", "integer")],
+                "((a)::text < (b)::text)",
+                true,
+            ),
+            // Without the column's type, a cast is suspect.
+            (PostgreSQL, &[("b", "numeric")], "((c)::numeric < b)", true),
+            // UNSIGNED wraps negative values. SIGNED keeps a signed integer.
+            (
+                MySQL,
+                &[("a", "int"), ("b", "int")],
+                "(cast(`a` as unsigned) < cast(`b` as unsigned))",
+                true,
+            ),
+            (
+                MySQL,
+                &[("a", "int unsigned"), ("b", "int unsigned")],
+                "(cast(`a` as unsigned) < cast(`b` as unsigned))",
+                false,
+            ),
+            (
+                MySQL,
+                &[("a", "int"), ("b", "int")],
+                "(cast(`a` as signed) < cast(`b` as signed))",
+                false,
+            ),
+            // MySQL's DECIMAL and DATETIME default to no fractional digits.
+            (
+                MySQL,
+                &[("a", "decimal(12,4)"), ("b", "decimal(12,4)")],
+                "CAST(a AS DECIMAL) < CAST(b AS DECIMAL)",
+                true,
+            ),
+            (
+                MySQL,
+                &[("a", "datetime(6)"), ("b", "datetime(6)")],
+                "CAST(a AS DATETIME) < CAST(b AS DATETIME)",
+                true,
+            ),
+            (
+                MySQL,
+                &[("a", "datetime"), ("b", "datetime")],
+                "CAST(a AS DATETIME) < CAST(b AS DATETIME)",
+                false,
+            ),
+            // SQLite stores dates as text, which a numeric cast truncates.
+            (
+                SQLite,
+                &[("a", "date"), ("b", "date")],
+                "CAST(a AS DATE) < CAST(b AS DATE)",
+                true,
+            ),
+            (
+                SQLite,
+                &[("a", "integer"), ("b", "integer")],
+                "CAST(a AS INTEGER) < CAST(b AS INTEGER)",
+                false,
+            ),
+        ];
+        for (database, columns, sql, reordering) in cases {
+            let columns = typed(columns);
+            let parsed = parse_check(Scope::new(*database, &columns), sql);
+            let found = match parsed {
+                Some(ParsedCheck::ColumnLessThan {
+                    reordering_cast, ..
+                }) => reordering_cast,
+                ref other => panic!("{sql}: {other:?}"),
+            };
+            assert_eq!(found, *reordering, "{database:?} {sql}");
         }
         // MySQL's catalog adds a character set the parser does not read, so
         // the database validates that rendering, as it did in v2.6.0.
         assert!(mysql_check(
-            "(cast(`a` as char charset latin1) < cast(`b` as char charset latin1))"
+            "(cast(`a` as char charset latin1) < cast(`b` as char charset latin1))",
+            &IndexMap::new()
         )
         .is_none());
         // A guarded order SeedKit could not honor stays with the database.
+        let timestamps = typed(&[("a", "timestamp"), ("b", "timestamp")]);
+        let pg = Scope::new(PostgreSQL, &timestamps);
         for sql in [
-            "b IS NULL OR CAST(a AS TEXT) < CAST(b AS TEXT)",
+            "b IS NULL OR CAST(a AS TIME) < CAST(b AS TIME)",
             "((b IS NULL) OR ((a)::text < (b)::text))",
             "b IS NULL OR lower(a) < lower(b)",
         ] {
-            assert!(parse_check(&pg, sql).is_none(), "{sql}");
+            assert!(parse_check(pg, sql).is_none(), "{sql}");
+        }
+        let mixed = typed(&[("a", "integer"), ("b", "numeric")]);
+        assert!(matches!(
+            parse_check(
+                Scope::new(PostgreSQL, &mixed),
+                "((b IS NULL) OR ((a)::numeric < b))"
+            ),
+            Some(ParsedCheck::ColumnLessThan {
+                null_guard: true,
+                reordering_cast: false,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn guards_resolve_names_as_their_database_does() {
+        use DatabaseType::*;
+        // PostgreSQL keeps a quoted name's case and folds the others, so "B"
+        // is another column. MySQL and SQLite ignore case in column names.
+        for (database, sql, guarded) in [
+            (PostgreSQL, r#""B" IS NULL OR a < b"#, false),
+            (PostgreSQL, r#"(("B" IS NULL) OR (a < b))"#, false),
+            (PostgreSQL, "B IS NULL OR a < b", true),
+            (PostgreSQL, r#""b" IS NULL OR a < b"#, true),
+            (MySQL, "(`B` is null) or (`a` < `b`)", true),
+            (SQLite, r#""B" IS NULL OR a < b"#, true),
+        ] {
+            let parsed = parse_check(bare(database), sql);
+            assert_eq!(parsed.is_some(), guarded, "{database:?} {sql}: {parsed:?}");
         }
     }
 
@@ -640,20 +920,20 @@ mod tests {
     fn decodes_escaped_mysql_catalog_text() {
         let catalog = r"(`status` in (_utf8mb4\'trialing\',_utf8mb4\'it\\\'s paused\'))";
         assert!(
-            matches!(mysql_check(catalog), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
+            matches!(mysql_check(catalog, &IndexMap::new()), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
         );
     }
 
     #[test]
     fn reads_database_renderings_and_skips_nonliteral_checks() {
-        let pg = PostgreSqlDialect {};
+        let pg = bare(DatabaseType::PostgreSQL);
         for (dialect, sql) in [
             (
-                &pg as &dyn Dialect,
+                pg,
                 r#"(("Status")::text = ANY ((ARRAY['a,b'::varchar, 'it''s ok'::varchar])::text[]))"#,
             ),
             (
-                &MySqlDialect {},
+                bare(DatabaseType::MySQL),
                 "(`Status` in (_utf8mb4'a,b',_utf8mb4'it''s ok'))",
             ),
         ] {
@@ -666,7 +946,7 @@ mod tests {
             "x IN (1, other_column)",
             "x IN (1,2) OR y = 3",
         ] {
-            assert!(parse_check(&pg, expr).is_none());
+            assert!(parse_check(pg, expr).is_none());
         }
     }
 }
