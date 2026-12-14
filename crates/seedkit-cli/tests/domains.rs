@@ -85,11 +85,7 @@ fn replay_byte_fixtures() {
                 "postgres",
                 &["generate", "--from-lock", "--format", fmt],
             ));
-            assert_eq!(
-                format!("{:x}", Sha256::digest(bytes)),
-                hash,
-                "{version} {fmt}"
-            );
+            assert_eq!(hex::encode(Sha256::digest(bytes)), hash, "{version} {fmt}");
         }
     }
 }

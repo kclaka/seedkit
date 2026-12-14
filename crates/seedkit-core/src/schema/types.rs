@@ -147,7 +147,7 @@ pub struct Column {
 impl Column {
     pub(crate) fn record_expression(&mut self, expression: &str) {
         use sha2::{Digest, Sha256};
-        self.expression_hash = Some(format!("{:x}", Sha256::digest(expression.as_bytes())));
+        self.expression_hash = Some(hex::encode(Sha256::digest(expression.as_bytes())));
     }
 
     pub fn new(name: String, data_type: DataType, raw_type: String) -> Self {

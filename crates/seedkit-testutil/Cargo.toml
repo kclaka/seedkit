@@ -11,5 +11,4 @@ publish = false
 [dependencies]
 seedkit-core = { path = "../seedkit-core" }
 sqlx.workspace = true
-tokio.workspace = true
 indexmap.workspace = true

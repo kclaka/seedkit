@@ -54,6 +54,18 @@ pub fn execute_plan(
     super::deferred::validate(plan, schema)?;
     let mut streams = RandomStreams::new(plan.seed, plan.generator_version);
     let mut fk_pool = ForeignKeyPool::new();
+    let mut consumers =
+        std::collections::HashMap::<&str, std::collections::BTreeSet<&[String]>>::new();
+    for source in &plan.table_plans {
+        if let Some(table) = schema.tables.get(&source.table_name) {
+            for fk in table.local_foreign_keys() {
+                consumers
+                    .entry(&fk.referenced_table)
+                    .or_default()
+                    .insert(&fk.referenced_columns);
+            }
+        }
+    }
     let mut unique_tracker = UniqueTracker::with_version(plan.generator_version);
     let mut generated = GeneratedData {
         tables: IndexMap::new(),
@@ -137,14 +149,14 @@ pub fn execute_plan(
         streams.prepare(table_plan);
         for row_idx in 0..table_plan.row_count {
             let row = generate_row(
-                table_plan,
                 &layout,
                 row_idx,
                 &mut streams,
                 &fk_pool,
                 &mut unique_tracker,
-                schema,
                 RowSettings {
+                    schema,
+                    table_plan,
                     base_time: plan.base_time,
                     locale: plan.locale,
                     version: plan.generator_version,
@@ -166,7 +178,10 @@ pub fn execute_plan(
         }
 
         if let Some(table) = schema.tables.get(&table_plan.table_name) {
-            fk_pool.record_table(table, &table_rows, schema, plan.sequence_offset);
+            if let Some(keys) = consumers.get(table.name.as_str()) {
+                fk_pool.record_table(table, &table_rows, keys, plan.sequence_offset);
+            }
+            unique_tracker.release(&table.name);
         }
         generated
             .tables
@@ -186,7 +201,9 @@ pub fn execute_plan(
 
 /// Settings shared by every row of a run.
 #[derive(Clone, Copy)]
-struct RowSettings {
+struct RowSettings<'a> {
+    schema: &'a DatabaseSchema,
+    table_plan: &'a TableGenerationPlan,
     version: GeneratorVersion,
     /// Pinned timestamp that temporal values are derived from.
     base_time: chrono::NaiveDateTime,
@@ -284,6 +301,7 @@ struct Field<'a> {
     ticks: Option<super::numeric::Ticks>,
     bounds: Option<(f64, f64)>,
     sequence: Option<Sequence>,
+    weights: Vec<f64>,
 }
 
 /// Only advance after accepting the complete row. A retry, pinned record
@@ -421,7 +439,17 @@ impl<'a> Layout<'a> {
             } else {
                 None
             };
+            let weights = match &c.strategy {
+                GenerationStrategy::ValueList {
+                    weights: Some(w), ..
+                } => cumulative(w.iter().copied()),
+                GenerationStrategy::Distribution {
+                    distribution: ColumnDistribution::Categorical { values },
+                } => cumulative(values.iter().map(|(_, w)| *w)),
+                _ => Vec::new(),
+            };
             fields.push(Field {
+                weights,
                 column,
                 unique,
                 ticks,
@@ -457,28 +485,26 @@ impl<'a> Layout<'a> {
 ///
 /// The outer loop retries the entire row if a composite constraint fires.
 /// Single-column unique constraints are retried at the column level (cheaper).
-#[allow(clippy::too_many_arguments)]
 fn generate_row(
-    table_plan: &TableGenerationPlan,
     layout: &Layout,
     row_index: usize,
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
-    schema: &DatabaseSchema,
     settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
+    let RowSettings {
+        schema, table_plan, ..
+    } = settings;
     let composite_constraints = &layout.composite_constraints;
     let mut attempts = 0;
     loop {
         let row = generate_row_candidate(
-            table_plan,
             layout,
             (row_index, attempts),
             streams,
             fk_pool,
             unique_tracker,
-            schema,
             settings,
         )?;
 
@@ -546,19 +572,143 @@ fn generate_row(
     }
 }
 
+/// Resolve the plan's typed provider, including the legacy lock paths.
+fn generate_field(
+    settings: RowSettings,
+    col_plan: &ColumnGenerationPlan,
+    field: &Field,
+    rng: &mut RandomStreams,
+    index: usize,
+    max_chars: Option<usize>,
+) -> Result<Value> {
+    let RowSettings {
+        table_plan,
+        locale,
+        version,
+        base_time,
+        ..
+    } = settings;
+
+    if let Some(allowed) = &col_plan.allowed_values {
+        use rand::prelude::IndexedRandom;
+        return allowed
+            .choose(rng)
+            .cloned()
+            .or_else(|| col_plan.nullable.then_some(Value::Null))
+            .ok_or_else(|| SeedKitError::Config {
+                message: format!(
+                    "No value satisfies the CHECK lists for {}.{}",
+                    table_plan.table_name, col_plan.column_name
+                ),
+            });
+    }
+    match &col_plan.strategy {
+        GenerationStrategy::ClientId(id) => {
+            return Ok(super::client_id::generate(*id, rng, base_time))
+        }
+        GenerationStrategy::UniqueText {
+            offset,
+            min_length,
+            max_length,
+        } => {
+            if *min_length > max_length.unwrap_or(u32::MAX) as usize {
+                return Err(SeedKitError::Config { message: format!(
+                            "{}.{} needs at least {min_length} characters, exceeding its declared length",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+            }
+            // Preserve the row number when fitting a generated label to a short column.
+            if col_plan.semantic_type.is_label() {
+                let suffix = format!(" {}", offset % 100_000 + index as u64 + 1);
+                if max_chars.is_none_or(|width| width > suffix.len()) {
+                    let label = generate_localized(
+                        locale,
+                        col_plan.semantic_type,
+                        rng,
+                        index,
+                        &[],
+                        base_time,
+                    );
+                    if let Value::String(label) =
+                        fit_length(label, max_chars.map(|width| width - suffix.len()))
+                    {
+                        let mut text = label.into_owned();
+                        text.push_str(&suffix);
+                        if text.chars().count() >= *min_length {
+                            return Ok(Value::String(Cow::Owned(text)));
+                        }
+                    }
+                }
+            }
+            return Ok(unique_text(index, *offset, *min_length, *max_length));
+        }
+        GenerationStrategy::MySqlBirthDate => {
+            // Birth dates are stored at midnight. The epoch itself is
+            // reserved, so the first complete day is January 2, 1970.
+            let first = chrono::NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
+            let latest = base_time.date() - chrono::Months::new(18 * 12);
+            if latest < first {
+                return Err(SeedKitError::Config { message: format!(
+                            "No adult birth date fits MySQL TIMESTAMP for {}.{}. Choose a later --as-of or use DATE.",
+                            table_plan.table_name, col_plan.column_name
+                        ) });
+            }
+            let days = rng.random_range(0..=(latest - first).num_days());
+            return Ok(Value::Date(first + chrono::Duration::days(days)));
+        }
+        GenerationStrategy::Typed(kind) => {
+            return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
+        }
+        GenerationStrategy::Pattern(pattern) => {
+            return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
+        }
+        GenerationStrategy::Range { .. } if version == GeneratorVersion::DomainsV6 => {
+            return Ok(field.ticks.expect("validated range").sample(rng))
+        }
+        GenerationStrategy::Range { min, max, decimals } => {
+            return Ok(sample_range(rng, *min, *max, *decimals))
+        }
+        _ => {}
+    }
+    if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
+        kind.sample(rng, &col_plan.check_constraints)
+            .ok_or_else(|| SeedKitError::Config {
+                message: format!(
+                    "No representable numeric value for {}.{} within its checks",
+                    table_plan.table_name, col_plan.column_name
+                ),
+            })
+    } else {
+        Ok(fit_length(
+            generate_localized(
+                locale,
+                col_plan.semantic_type,
+                rng,
+                index,
+                if version == GeneratorVersion::DomainsV6 {
+                    &[]
+                } else {
+                    &col_plan.check_constraints
+                },
+                base_time,
+            ),
+            max_chars,
+        ))
+    }
+}
+
 /// Generate a single candidate row (columns only, no composite unique check).
-#[allow(clippy::too_many_arguments)]
 fn generate_row_candidate(
-    table_plan: &TableGenerationPlan,
     layout: &Layout,
     (row_index, attempt): (usize, usize),
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
-    schema: &DatabaseSchema,
     settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
     let RowSettings {
+        schema,
+        table_plan,
         base_time,
         locale,
         version,
@@ -672,112 +822,16 @@ fn generate_row_candidate(
             other => other,
         };
         let provider_value = |rng: &mut RandomStreams, index| {
-            if let Some(allowed) = &col_plan.allowed_values {
-                use rand::prelude::IndexedRandom;
-                return allowed
-                    .choose(rng)
-                    .cloned()
-                    .or_else(|| col_plan.nullable.then_some(Value::Null))
-                    .ok_or_else(|| SeedKitError::Config {
-                        message: format!(
-                            "No value satisfies the CHECK lists for {}.{}",
-                            table_plan.table_name, col_plan.column_name
-                        ),
-                    });
-            }
-            match &col_plan.strategy {
-                GenerationStrategy::ClientId(id) => {
-                    return Ok(super::client_id::generate(*id, rng, base_time))
-                }
-                GenerationStrategy::UniqueText {
-                    offset,
-                    min_length,
-                    max_length,
-                } => {
-                    if *min_length > max_length.unwrap_or(u32::MAX) as usize {
-                        return Err(SeedKitError::Config { message: format!(
-                            "{}.{} needs at least {min_length} characters, exceeding its declared length",
-                            table_plan.table_name, col_plan.column_name
-                        ) });
-                    }
-                    // Preserve the row number when fitting a generated label to a short column.
-                    if col_plan.semantic_type.is_label() {
-                        let suffix = format!(" {}", offset % 100_000 + index as u64 + 1);
-                        if max_chars.is_none_or(|width| width > suffix.len()) {
-                            let label = generate_localized(
-                                locale,
-                                col_plan.semantic_type,
-                                rng,
-                                index,
-                                &[],
-                                base_time,
-                            );
-                            if let Value::String(label) =
-                                fit_length(label, max_chars.map(|width| width - suffix.len()))
-                            {
-                                let mut text = label.into_owned();
-                                text.push_str(&suffix);
-                                if text.chars().count() >= *min_length {
-                                    return Ok(Value::String(Cow::Owned(text)));
-                                }
-                            }
-                        }
-                    }
-                    return Ok(unique_text(index, *offset, *min_length, *max_length));
-                }
-                GenerationStrategy::MySqlBirthDate => {
-                    // Birth dates are stored at midnight. The epoch itself is
-                    // reserved, so the first complete day is January 2, 1970.
-                    let first = chrono::NaiveDate::from_ymd_opt(1970, 1, 2).unwrap();
-                    let latest = base_time.date() - chrono::Months::new(18 * 12);
-                    if latest < first {
-                        return Err(SeedKitError::Config { message: format!(
-                            "No adult birth date fits MySQL TIMESTAMP for {}.{}. Choose a later --as-of or use DATE.",
-                            table_plan.table_name, col_plan.column_name
-                        ) });
-                    }
-                    let days = rng.random_range(0..=(latest - first).num_days());
-                    return Ok(Value::Date(first + chrono::Duration::days(days)));
-                }
-                GenerationStrategy::Typed(kind) => {
-                    return Ok(kind.sample(rng, col_plan.semantic_type, index, base_time, locale))
-                }
-                GenerationStrategy::Pattern(pattern) => {
-                    return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
-                }
-                GenerationStrategy::Range { .. } if version == GeneratorVersion::DomainsV6 => {
-                    return Ok(field.ticks.expect("validated range").sample(rng))
-                }
-                GenerationStrategy::Range { min, max, decimals } => {
-                    return Ok(sample_range(rng, *min, *max, *decimals))
-                }
-                _ => {}
-            }
-            if let GenerationStrategy::NumericFallback(kind) = &col_plan.strategy {
-                kind.sample(rng, &col_plan.check_constraints)
-                    .ok_or_else(|| SeedKitError::Config {
-                        message: format!(
-                            "No representable numeric value for {}.{} within its checks",
-                            table_plan.table_name, col_plan.column_name
-                        ),
-                    })
-            } else {
-                Ok(storage_value(fit_length(
-                    generate_localized(
-                        locale,
-                        col_plan.semantic_type,
-                        rng,
-                        index,
-                        if version == GeneratorVersion::DomainsV6 {
-                            &[]
-                        } else {
-                            &col_plan.check_constraints
-                        },
-                        base_time,
-                    ),
-                    max_chars,
-                )))
-            }
+            let value = generate_field(settings, col_plan, field, rng, index, max_chars)?;
+            Ok::<_, SeedKitError>(
+                if matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
+                    && col_plan.allowed_values.is_none()
+                {
+                    storage_value(value)
+                } else {
+                    value
+                },
+            )
         };
         if let Some(seq) = &field.sequence {
             let n = seq.value().ok_or_else(|| SeedKitError::UniqueExhausted {
@@ -893,12 +947,13 @@ fn generate_row_candidate(
             | GenerationStrategy::Typed(_)
             | GenerationStrategy::Pattern(_)
             | GenerationStrategy::Range { .. } => provider_value(rng, row_index)?,
-            GenerationStrategy::ValueList { values, weights } => {
-                pick_literal(values, weights.as_deref(), rng)
+            GenerationStrategy::ValueList { values, .. } => {
+                pick_literal(values, &field.weights, rng)
             }
-            GenerationStrategy::Distribution { ref distribution } => {
-                fit_length(generate_from_distribution(distribution, rng), max_chars)
-            }
+            GenerationStrategy::Distribution { ref distribution } => fit_length(
+                sample_distribution(distribution, &field.weights, rng),
+                max_chars,
+            ),
         };
 
         let value = match col_plan.strategy {
@@ -971,8 +1026,8 @@ fn generate_row_candidate(
                         });
                     }
                     value = match &col_plan.strategy {
-                        GenerationStrategy::ValueList { values, weights } => {
-                            pick_literal(values, weights.as_deref(), rng)
+                        GenerationStrategy::ValueList { values, .. } => {
+                            pick_literal(values, &field.weights, rng)
                         }
                         GenerationStrategy::SharedPrimaryKey {
                             referenced_table,
@@ -993,7 +1048,7 @@ fn generate_row_candidate(
                             if version == GeneratorVersion::DomainsV6 =>
                         {
                             storage_value(fit_length(
-                                generate_from_distribution(distribution, rng),
+                                sample_distribution(distribution, &field.weights, rng),
                                 max_chars,
                             ))
                         }
@@ -1040,6 +1095,42 @@ fn generate_row_candidate(
         row.insert(col_plan.column_name.clone(), value);
     }
 
+    assign_composite(
+        &mut row,
+        settings,
+        streams,
+        fk_pool,
+        unique_tracker,
+        row_index,
+        attempt,
+    )?;
+    for col in &table_plan.column_plans {
+        if let (Some(allowed), Some(value)) = (&col.allowed_values, row.get(&col.column_name)) {
+            if !value.is_null() && !allowed.contains(value) {
+                return Err(SeedKitError::Config {
+                    message: format!(
+                        "Value for {}.{} is outside its CHECK list on row {row_index}",
+                        table_plan.table_name, col.column_name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(row)
+}
+
+fn assign_composite(
+    row: &mut IndexMap<String, Value>,
+    settings: RowSettings,
+    streams: &mut RandomStreams,
+    fk_pool: &ForeignKeyPool,
+    unique_tracker: &UniqueTracker,
+    row_index: usize,
+    attempt: usize,
+) -> Result<()> {
+    let RowSettings {
+        table_plan, schema, ..
+    } = settings;
     if table_plan
         .column_plans
         .iter()
@@ -1109,19 +1200,7 @@ fn generate_row_candidate(
             }
         }
     }
-    for col in &table_plan.column_plans {
-        if let (Some(allowed), Some(value)) = (&col.allowed_values, row.get(&col.column_name)) {
-            if !value.is_null() && !allowed.contains(value) {
-                return Err(SeedKitError::Config {
-                    message: format!(
-                        "Value for {}.{} is outside its CHECK list on row {row_index}",
-                        table_plan.table_name, col.column_name
-                    ),
-                });
-            }
-        }
-    }
-    Ok(row)
+    Ok(())
 }
 
 /// Shorten generated text to a bounded column's character limit. PostgreSQL
@@ -1168,73 +1247,50 @@ fn sample_range(rng: &mut impl Rng, min: f64, max: f64, decimals: Option<u32>) -
     }
 }
 
-fn pick_literal(values: &[FixtureValue], weights: Option<&[f64]>, rng: &mut impl Rng) -> Value {
+// Match the historical sum order, strict upper bound, and RNG consumption.
+fn cumulative(weights: impl Iterator<Item = f64>) -> Vec<f64> {
+    weights
+        .scan(0.0, |sum, w| {
+            *sum += w.max(0.0);
+            Some(*sum)
+        })
+        .collect()
+}
+
+fn weighted_index(prefix: &[f64], len: usize, rng: &mut impl Rng) -> usize {
+    let Some(&total) = prefix.last().filter(|&&w| w > 0.) else {
+        return rng.random_range(0..len);
+    };
+    let roll = rng.random::<f64>() * total;
+    prefix.partition_point(|v| *v <= roll).min(len - 1)
+}
+
+fn pick_literal(values: &[FixtureValue], prefix: &[f64], rng: &mut impl Rng) -> Value {
     if values.is_empty() {
         return Value::Null;
     }
-    match weights {
-        Some(weights) => weighted_pick(values, weights, rng),
-        None => values[rng.random_range(0..values.len())].to_value(),
-    }
-}
-
-/// Weighted random selection from a value list.
-///
-/// Uses cumulative distribution for O(n) selection.
-/// Edge cases:
-/// - All weights zero → uniform fallback
-/// - Negative weights → clamped to zero
-/// - Single value → always returns it
-fn weighted_pick(values: &[FixtureValue], weights: &[f64], rng: &mut impl Rng) -> Value {
-    if values.len() == 1 {
+    if values.len() == 1 && !prefix.is_empty() {
         return values[0].to_value();
     }
-
-    // Clamp negative weights to zero
-    let clamped: Vec<f64> = weights.iter().map(|w| w.max(0.0)).collect();
-    let total: f64 = clamped.iter().sum();
-
-    if total <= 0.0 {
-        // All weights are zero — uniform fallback
-        let idx = rng.random_range(0..values.len());
-        return values[idx].to_value();
-    }
-
-    let roll: f64 = rng.random::<f64>() * total;
-    let mut cumulative = 0.0;
-    for (i, w) in clamped.iter().enumerate() {
-        cumulative += w;
-        if roll < cumulative {
-            return values[i].to_value();
-        }
-    }
-
-    // Floating-point edge case — return last value
-    values.last().unwrap().to_value()
+    values[weighted_index(prefix, values.len(), rng)].to_value()
 }
 
-/// Generate a value from a sampled production distribution profile.
-fn generate_from_distribution(distribution: &ColumnDistribution, rng: &mut impl Rng) -> Value {
+fn sample_distribution(
+    distribution: &ColumnDistribution,
+    prefix: &[f64],
+    rng: &mut impl Rng,
+) -> Value {
     match distribution {
         ColumnDistribution::Categorical { values } => {
             if values.is_empty() {
                 return Value::Null;
             }
-            // Weighted selection from (value, frequency) pairs
-            let total: f64 = values.iter().map(|(_, f)| f.max(0.0)).sum();
-            if total <= 0.0 {
-                let idx = rng.random_range(0..values.len());
-                return Value::String(Cow::Owned(values[idx].0.clone()));
-            }
-            let roll: f64 = rng.random::<f64>() * total;
-            let mut cumulative = 0.0;
-            for (val, freq) in values {
-                cumulative += freq.max(0.0);
-                if roll < cumulative {
-                    return Value::String(Cow::Owned(val.clone()));
-                }
-            }
-            Value::String(Cow::Owned(values.last().unwrap().0.clone()))
+            Value::String(
+                values[weighted_index(prefix, values.len(), rng)]
+                    .0
+                    .clone()
+                    .into(),
+            )
         }
         ColumnDistribution::Numeric {
             min,
@@ -1270,6 +1326,9 @@ fn box_muller_normal(rng: &mut impl Rng) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn generate_from_distribution(dist: &ColumnDistribution, rng: &mut impl Rng) -> Value {
+        sample_distribution(dist, &[], rng)
+    }
     use crate::schema::types::*;
     use rand::rngs::StdRng;
     use rand::SeedableRng;
@@ -1466,13 +1525,13 @@ mod tests {
     #[test]
     fn test_weighted_pick_all_zeros_uniform_fallback() {
         let values = vec!["a".into(), "b".into(), "c".into()];
-        let weights = vec![0.0, 0.0, 0.0];
+        let weights = cumulative([0.0, 0.0, 0.0].into_iter());
         let mut rng = StdRng::seed_from_u64(42);
 
         // Should not panic — falls back to uniform
         let mut results = std::collections::HashSet::new();
         for _ in 0..100 {
-            if let Value::String(s) = weighted_pick(&values, &weights, &mut rng) {
+            if let Value::String(s) = pick_literal(&values, &weights, &mut rng) {
                 results.insert(s.to_string());
             }
         }
@@ -1483,12 +1542,12 @@ mod tests {
     #[test]
     fn test_weighted_pick_negative_weights_clamped() {
         let values = vec!["a".into(), "b".into()];
-        let weights = vec![-1.0, 1.0];
+        let weights = cumulative([-1.0, 1.0].into_iter());
         let mut rng = StdRng::seed_from_u64(42);
 
         // Negative weight clamped to 0, so only "b" should ever appear
         for _ in 0..50 {
-            if let Value::String(s) = weighted_pick(&values, &weights, &mut rng) {
+            if let Value::String(s) = pick_literal(&values, &weights, &mut rng) {
                 assert_eq!(s.as_ref(), "b", "Negative weight should be clamped to 0");
             }
         }

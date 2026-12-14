@@ -85,7 +85,7 @@ pub fn compute_schema_hash(schema: &DatabaseSchema) -> String {
     let serialized = serde_json::to_string(&normalized).unwrap_or_default();
     let mut hasher = Sha256::new();
     hasher.update(serialized.as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex::encode(hasher.finalize())
 }
 
 /// Both check and replay compare only the properties the lock format recorded.

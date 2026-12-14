@@ -12,6 +12,21 @@ use crate::graph::topo::DeferredEdge;
 use crate::sample::stats::{ColumnDistribution, DistributionProfile};
 use crate::schema::types::{Column, DataType, DatabaseSchema, DatabaseType, ParsedCheck, Table};
 
+/// Schema, settings and optional replay inputs for a generation run.
+pub struct PlanInputs<'a> {
+    pub schema: &'a DatabaseSchema,
+    pub classifications: &'a BTreeMap<(String, String), SemanticType>,
+    pub insertion_order: &'a [String],
+    pub deferred_edges: Vec<DeferredEdge>,
+    pub default_row_count: usize,
+    pub table_row_overrides: &'a BTreeMap<String, usize>,
+    pub seed: u64,
+    pub base_time: Option<chrono::NaiveDateTime>,
+    pub column_overrides: &'a BTreeMap<String, ColumnConfig>,
+    pub distribution_profiles: Option<&'a [DistributionProfile]>,
+    pub locked_version: Option<GeneratorVersion>,
+}
+
 /// The complete generation plan for all tables.
 #[derive(Debug, Clone)]
 pub struct GenerationPlan {
@@ -377,6 +392,37 @@ impl GenerationPlan {
         distribution_profiles: Option<&[DistributionProfile]>,
         locked_version: Option<GeneratorVersion>,
     ) -> Self {
+        Self::compile(PlanInputs {
+            schema,
+            classifications,
+            insertion_order,
+            deferred_edges,
+            default_row_count,
+            table_row_overrides,
+            seed,
+            base_time,
+            column_overrides,
+            distribution_profiles,
+            locked_version,
+        })
+    }
+
+    /// Build a plan from named inputs. Existing positional constructors are
+    /// retained for consumers of the library.
+    pub fn compile(inputs: PlanInputs<'_>) -> Self {
+        let PlanInputs {
+            schema,
+            classifications,
+            insertion_order,
+            deferred_edges,
+            default_row_count,
+            table_row_overrides,
+            seed,
+            base_time,
+            column_overrides,
+            distribution_profiles,
+            locked_version,
+        } = inputs;
         let deferred_columns: HashMap<(&str, &str), bool> = deferred_edges
             .iter()
             .flat_map(|e| {

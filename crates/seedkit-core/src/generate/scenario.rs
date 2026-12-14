@@ -90,7 +90,18 @@ pub struct TableRules {
 impl Scenario {
     /// Resolve names and counts before generating any rows. Process table sizes
     /// in dependency order so nested per-parent counts compose exactly.
-    pub fn apply(&self, plan: &mut GenerationPlan, schema: &DatabaseSchema) -> Result<()> {
+    pub fn apply(
+        &self,
+        plan: &mut GenerationPlan,
+        schema: &DatabaseSchema,
+    ) -> crate::error::Result<()> {
+        self.apply_inner(plan, schema)
+            .map_err(|e| crate::error::SeedKitError::Config {
+                message: e.to_string(),
+            })
+    }
+
+    fn apply_inner(&self, plan: &mut GenerationPlan, schema: &DatabaseSchema) -> Result<()> {
         let mut rules: BTreeMap<String, TableRules> = BTreeMap::new();
         for name in self.rows.keys().chain(self.records.keys()) {
             ensure!(

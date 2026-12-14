@@ -69,7 +69,7 @@ pub fn load_profiles_with_hash(path: &Path) -> Result<(Vec<stats::DistributionPr
     for profile in &profiles {
         profile.validate()?;
     }
-    Ok((profiles, format!("{:x}", Sha256::digest(&contents))))
+    Ok((profiles, hex::encode(Sha256::digest(&contents))))
 }
 
 #[cfg(test)]

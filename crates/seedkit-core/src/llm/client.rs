@@ -175,7 +175,7 @@ impl LlmProvider {
             hash.update((part.len() as u64).to_le_bytes());
             hash.update(part.as_bytes());
         }
-        format!("{:x}", hash.finalize())
+        hex::encode(hash.finalize())
     }
 
     /// Send a prompt to the LLM and return the raw response text.
