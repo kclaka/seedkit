@@ -17,7 +17,7 @@ SeedKit reads `seedkit.toml` from the current directory. All top-level sections 
 
 ## `[source]` and `[fixtures.<name>]`
 
-Set `from = "prisma"` or `from = "drizzle"` to read a project's models. The optional `schema` is the path to a Prisma schema file or directory, or a Drizzle Kit config such as `drizzle.config.ts`. Paths are relative to the project. Fixtures use model names or TypeScript table exports for the root, relation names for child paths and field names for first-row pins. See [Drizzle fixtures](/guides/seed-drizzle.md) for a TypeScript example.
+Set `from = "prisma"` or `from = "drizzle"` to read a project's models. The optional `schema` is the path to a Prisma 5–7 schema file or directory, a [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts) config or a Drizzle Kit config such as `drizzle.config.ts`. Paths are relative to the project. Fixtures use model names or TypeScript table exports for the root, relation names for child paths and field names for first-row pins. See [Drizzle fixtures](/guides/seed-drizzle.md) for a TypeScript example.
 
 ```toml
 [source]

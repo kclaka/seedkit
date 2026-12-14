@@ -30,7 +30,11 @@ async function setup() {
     const text = JSON.stringify(pkg,null,indent).replace(/\n/g, original.includes("\r\n") ? "\r\n" : "\n") + (original.endsWith("\n") ? "\n" : "");
     changes.push({file:"package.json",before:original,text});
   }
-  if (process.argv[2] === "Drizzle") {
+  const prisma = process.argv[2] === "Prisma";
+  const packagePath = prisma && require.resolve("prisma/package.json");
+  const major = prisma ? Number(require(packagePath).version.split(".")[0]) : undefined;
+  // Prisma 8 removed db seed. Use the project-local npm command as for Drizzle.
+  if (!prisma || major === 8) {
     const seed = pkg.scripts?.["db:seed"];
     const integrated = seed == null || seed === "seedkit seed";
     if (seed == null) {
@@ -41,11 +45,10 @@ async function setup() {
     } else if (!integrated) {
       notes.push("Kept your existing db:seed script. Use npx seedkit seed to run this fixture separately.");
     }
-    console.log(JSON.stringify({schema: process.argv[1],changes,notes,integrated}));
+    const schema = process.argv[1] || "prisma.config.ts";
+    console.log(JSON.stringify({schema,major,changes,notes,integrated}));
     return;
   }
-  const packagePath = require.resolve("prisma/package.json");
-  const major = Number(require(packagePath).version.split(".")[0]);
   if (![5, 6, 7].includes(major)) throw Error("Unsupported Prisma version");
   const local = require("node:module").createRequire(packagePath);
   // Prisma 5 and early Prisma 6 keep their settings in package.json.

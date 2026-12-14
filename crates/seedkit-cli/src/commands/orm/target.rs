@@ -58,15 +58,25 @@ fn schema_env(var: &str, base: &Path) -> Result<String> {
 
 impl Models {
     fn configured_url(&self) -> Result<String> {
-        if self.source == SourceKind::Drizzle {
-            let url = self.literal_url.as_deref().filter(|s| !s.is_empty())
-                .context("Set dbCredentials.url in the Drizzle config or specify --db with a direct connection URL.")?;
+        if self.prisma_major == 8 || self.source == SourceKind::Drizzle {
+            let setting = if self.prisma_major == 8 {
+                "orm.db.connection in prisma.config.ts"
+            } else {
+                "dbCredentials.url in the Drizzle config"
+            };
+            let url = self
+                .literal_url
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .with_context(|| {
+                    format!("Set {setting} or specify --db with a direct connection URL.")
+                })?;
             if self.provider == "sqlite" && !url.contains("://") && !url.starts_with("file:") {
                 return resolve_file(&format!("file:{url}"), Path::new("."));
             }
             return resolve_file(url, Path::new("."));
         }
-        if self.v7 {
+        if self.prisma_major == 7 {
             let out = Command::new("node")
                 .args(["-e", CONFIG])
                 .arg(self.package.join("package.json"))

@@ -24,6 +24,7 @@ async fn main() {
         .with_target(false)
         .init();
 
+    let seeding = matches!(cli.command, Command::Seed(_));
     let result = match cli.command {
         Command::Init(ref args) => commands::init(args).await,
         Command::Seed(options) => {
@@ -47,6 +48,13 @@ async fn main() {
 
     if let Err(err) = result {
         eprintln!("Error: {:#}", err);
+        if err.is::<commands::generate::LockDrift>() {
+            if seeding {
+                eprintln!("\nAfter reviewing the changes, run `seedkit seed --locked --force` to insert rows and update the lock.");
+            } else {
+                eprintln!("\nAfter reviewing the changes, run `seedkit generate --from-lock --force` to update the lock.");
+            }
+        }
         std::process::exit(1);
     }
 }

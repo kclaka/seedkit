@@ -51,6 +51,9 @@ async fn check_fails_whenever_lock_replay_would_refuse() {
         "replay rejects the changed schema"
     );
 
+    assert!(
+        String::from_utf8_lossy(&replay.stderr).contains("seedkit generate --from-lock --force")
+    );
     let check = seedkit(dir, &["check"]);
     let report = String::from_utf8_lossy(&check.stdout);
     assert_eq!(check.status.code(), Some(1), "{report}");
