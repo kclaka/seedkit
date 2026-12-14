@@ -951,7 +951,17 @@ fn publish(path: &Path, write: impl FnOnce(&mut BufWriter<File>) -> Result<()>) 
         .parent()
         .filter(|d| !d.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let (file, temp) = tempfile::NamedTempFile::new_in(parent)
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(".seedkit-");
+    #[cfg(unix)]
+    if metadata.is_none() {
+        // Match File::create for new exports. Let the kernel apply the umask.
+        // Keep replacements private until we restore the destination mode.
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o666));
+    }
+    let (file, temp) = builder
+        .tempfile_in(parent)
         .with_context(|| format!("Failed to create output file: {}", path.display()))?
         .into_parts();
     let mut writer = BufWriter::new(file);
