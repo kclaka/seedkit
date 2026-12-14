@@ -41,6 +41,7 @@ Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` 
 | Key | Type | Meaning |
 | --- | --- | --- |
 | `rows` | integer | Rows per table. Default: 100. |
+| `as_of` | string | Reference date in UTC (`"2025-01-01"`) or RFC 3339 timestamp with a time zone. `--as-of` overrides it. Replay uses the lock. |
 | `seed` | integer | Random seed. Default: random, recorded in the lock. |
 | `locale` | string | `en`, `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, or `zh_TW`. See [Locales](/guides/localized-fake-data.md). |
 | `ai` | boolean | Classify unrecognized columns with an LLM, as `--ai` does. |

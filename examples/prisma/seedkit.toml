@@ -4,6 +4,7 @@ from = "prisma"
 [generate]
 fixture = "blog"
 seed = 42
+as_of = "2025-01-01"
 
 [fixtures.blog]
 root = "User"

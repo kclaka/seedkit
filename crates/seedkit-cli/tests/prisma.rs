@@ -174,7 +174,13 @@ async fn prisma_models_to_related_rows_and_replay() {
         sql,
         ok(run(dir, &["generate", "--from", "prisma", "--from-lock"]))
     );
-    assert_eq!(sql, ok(run(dir, &["generate", "--as-of", "2025-01-01"])));
+    let lock = dir.join("seedkit.lock");
+    let saved = fs::read(&lock).unwrap();
+    assert_eq!(sql, ok(run(dir, &["generate"])));
+    assert_eq!(fs::read(&lock).unwrap(), saved);
+    assert_ne!(sql, ok(run(dir, &["generate", "--fixture", "small"])));
+    assert_ne!(fs::read(&lock).unwrap(), saved);
+    assert_eq!(sql, ok(run(dir, &["generate"])));
     fs::write(
         dir.join("seedkit.toml"),
         "[source]\nfrom='prisma'\n[generate]\nfixture='small'\n",

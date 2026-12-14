@@ -119,6 +119,9 @@ pub struct GenerateConfig {
     pub rows: Option<usize>,
     /// Fixed random seed for deterministic generation.
     pub seed: Option<u64>,
+    /// Reference date for deterministic timestamps on fresh runs.
+    #[serde(deserialize_with = "deserialize_as_of")]
+    pub as_of: Option<chrono::NaiveDateTime>,
     /// Whether to enable AI-enhanced classification by default.
     pub ai: Option<bool>,
     /// Tables to include (empty = all).
@@ -127,6 +130,34 @@ pub struct GenerateConfig {
     pub exclude: Option<Vec<String>>,
     /// Locale for names, places, companies, and phone numbers (e.g. "de_DE").
     pub locale: Option<crate::generate::locale::Locale>,
+}
+
+/// Parse both the CLI flag and the TOML setting with identical UTC and year bounds.
+pub fn parse_as_of(value: &str) -> std::result::Result<chrono::NaiveDateTime, String> {
+    use chrono::Datelike;
+    // Chrono also accepts signed years and unpadded month/day fields.
+    let time = if value.len() == 10 {
+        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
+            .ok()
+            .filter(|date| date.to_string() == value)
+            .map(|date| date.and_time(chrono::NaiveTime::MIN))
+    } else {
+        chrono::DateTime::parse_from_rfc3339(value)
+            .ok()
+            .filter(|time| (1..=9999).contains(&time.year()))
+            .map(|time| time.naive_utc())
+    };
+    time.filter(|time| (1..=9999).contains(&time.year()))
+        .ok_or_else(|| "expected YYYY-MM-DD or an RFC 3339 timestamp with a time zone, in years 0001–9999 before and after conversion to UTC".into())
+}
+
+fn deserialize_as_of<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> std::result::Result<Option<chrono::NaiveDateTime>, D::Error> {
+    let value = String::deserialize(deserializer)?;
+    parse_as_of(&value)
+        .map(Some)
+        .map_err(serde::de::Error::custom)
 }
 
 /// Per-table configuration override.
