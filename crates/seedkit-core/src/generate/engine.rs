@@ -780,11 +780,11 @@ fn generate_row_candidate(
             }
         };
         if let Some(seq) = &field.sequence {
-            let n = seq.value().ok_or_else(|| SeedKitError::Config {
-                message: format!(
-                    "No unused unique values remain for {}.{} at row {row_index}",
-                    table_plan.table_name, col_plan.column_name
-                ),
+            let n = seq.value().ok_or_else(|| SeedKitError::UniqueExhausted {
+                table: table_plan.table_name.clone(),
+                column: col_plan.column_name.clone(),
+                row_index,
+                max_retries: 0,
             })?;
             let value = match &col_plan.strategy {
                 GenerationStrategy::EnumValue { values } => {
