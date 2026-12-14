@@ -575,3 +575,192 @@ model Item {
         assert!(ok(run(dir, &["init", "--yes"])).contains("No changes needed"));
     }
 }
+
+// Load real v8 contracts and create the SQLite database with Prisma's own CLI.
+#[tokio::test]
+async fn prisma8_reads_source_without_emit_and_keeps_the_contract_signature() {
+    let Some(project) = std::env::var_os("TEST_PRISMA8_DIR") else {
+        return;
+    };
+    let tmp = tempfile::tempdir_in(project).unwrap();
+    let dir = tmp.path();
+    let pkg = dir.join("package.json");
+    let config = dir.join("prisma.config.ts");
+    let schema = dir.join("contract.prisma");
+    fs::write(&pkg, r#"{"type":"module","scripts":{"test":"test-app"}}"#).unwrap();
+    let source = r#"import {definePrismaConfig} from 'prisma/config';
+import {defineConfig} from '@prisma/orm-sqlite/config';
+export default definePrismaConfig({orm:defineConfig({
+  contract:"./contract.prisma", db:{connection:"./dev.db"}
+})});"#;
+    fs::write(&config, source).unwrap();
+    let blog = r#"// use prisma-8
+model User {
+  id Int @id @default(autoincrement())
+  email String @unique @map("login")
+  posts Post[]
+  @@map("users")
+}
+model Post {
+  id Int @id @default(autoincrement())
+  authorId Int @map("author_id")
+  author User @relation(fields: [authorId], references: [id])
+  createdAt DateTime @default(now()) @onCreate(now())
+  updatedAt temporal.UpdatedAt
+  @@map("posts")
+}
+"#;
+    fs::write(&schema, blog).unwrap();
+    let dry = ok(run(dir, &["init", "--dry-run"]));
+    assert!(
+        dry.contains("Prisma 8") && dry.contains("posts · 9 rows") && dry.contains("db:seed"),
+        "{dry}"
+    );
+    assert_eq!(dir.read_dir().unwrap().count(), 3);
+    ok(run(dir, &["init", "--yes"]));
+    assert!(ok(run(dir, &["init", "--yes"])).contains("No changes needed"));
+    let manifest: serde_json::Value = serde_json::from_slice(&fs::read(&pkg).unwrap()).unwrap();
+    assert_eq!(manifest["scripts"]["db:seed"], "seedkit seed");
+    assert_eq!(manifest["scripts"]["test"], "test-app");
+    assert!(manifest["scripts"]["db:refresh"].is_null());
+    assert_eq!(fs::read_to_string(&config).unwrap(), source);
+    assert!(!dir.join("dev.db").exists() && !dir.join("contract.json").exists());
+    let prisma = |args: &[&str]| {
+        ok(Command::new("node")
+            .current_dir(dir)
+            .arg("../node_modules/prisma/dist/prisma.js")
+            .args(args)
+            .env("DO_NOT_TRACK", "1")
+            .env_remove("DATABASE_URL")
+            .output()
+            .unwrap())
+    };
+    prisma(&["contract", "emit"]);
+    prisma(&["db", "init", "--no-advance-ref"]);
+    ok(run(
+        dir,
+        &[
+            "seed",
+            "--root",
+            "User",
+            "--rows",
+            "2",
+            "--with",
+            "posts=4",
+            "--pin",
+            "email=owner@example.com",
+        ],
+    ));
+    let lock = fs::read(dir.join("seedkit.lock")).unwrap();
+    let dry = ok(run(dir, &["reset", "--locked", "--dry-run"]));
+    assert!(dry.contains("prisma_ledger") && dry.contains("prisma_signatures"));
+    ok(run(dir, &["reset", "--locked", "--yes"]));
+    prisma(&["db", "verify"]);
+    let db = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new().filename(dir.join("dev.db")),
+    )
+    .await
+    .unwrap();
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM users u JOIN posts p ON p.author_id=u.id WHERE login='owner@example.com'",
+    )
+    .fetch_one(&db)
+    .await
+    .unwrap();
+    assert_eq!(count, 4);
+    fs::write(&schema, blog.replace("users", "prisma_ledger")).unwrap();
+    let blocked = run(dir, &["reset", "--locked", "--dry-run"]);
+    assert!(!blocked.status.success());
+    assert!(String::from_utf8_lossy(&blocked.stderr).contains("control tables"));
+    // Leave the emitted artifact stale. Replay must still see the edited source.
+    fs::write(&schema, blog.replace("login", "user_email")).unwrap();
+    assert!(!run(dir, &["check"]).status.success());
+    assert!(!run(dir, &["seed", "--locked"]).status.success());
+    assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), lock);
+    fs::write(
+        &config,
+        "console.log('private-token'); throw Error('private-token')",
+    )
+    .unwrap();
+    let out = run(dir, &["plan", "--format", "json"]);
+    assert!(!out.status.success());
+    assert!(!String::from_utf8_lossy(&out.stdout).contains("private-token"));
+    assert!(!String::from_utf8_lossy(&out.stderr).contains("private-token"));
+}
+
+#[test]
+fn prisma8_postgres_from_prisma7_and_mysql_typescript_contracts() {
+    let Some(project) = std::env::var_os("TEST_PRISMA8_DIR") else {
+        return;
+    };
+    let tmp = tempfile::tempdir_in(project).unwrap();
+    let dir = tmp.path();
+    let pkg = r#"{"type":"module","scripts":{"db:seed":"my-seeder"}}"#;
+    fs::write(dir.join("package.json"), pkg).unwrap();
+    fs::write(
+        dir.join("schema.prisma"),
+        include_str!("../../../examples/prisma/schema.prisma").replace("sqlite", "postgresql"),
+    )
+    .unwrap();
+    let config = dir.join("prisma.config.ts");
+    fs::write(
+        &config,
+        r#"import {definePrismaConfig} from "prisma/config";
+import {defineConfig, postgres16, postgresDriver, prisma7Schema} from "@prisma/orm-postgres/config";
+export default definePrismaConfig({orm:defineConfig({
+  contract:prisma7Schema("schema.prisma",{requiredCapabilities:[...postgres16,...postgresDriver]}),
+  output:"src/prisma", db:{connection:process.env.DATABASE_URL}
+})});"#,
+    )
+    .unwrap();
+    let out = ok(run(dir, &["init", "--yes"]));
+    assert!(
+        out.contains("Kept your existing db:seed") && out.contains("comments · 18 rows"),
+        "{out}"
+    );
+    assert_eq!(fs::read_to_string(dir.join("package.json")).unwrap(), pkg);
+    ok(run(
+        dir,
+        &[
+            "generate",
+            "--from",
+            "prisma",
+            "--prisma-schema",
+            "schema.prisma",
+            "--root",
+            "User",
+            "--pin",
+            "role=owner",
+            "--rows",
+            "2",
+            "--with",
+            "posts=3",
+            "-o",
+            "seed.sql",
+        ],
+    ));
+    let lock = fs::read_to_string(dir.join("seedkit.lock")).unwrap();
+    assert!(lock.contains("posts.author_id") && !lock.contains("example.invalid"));
+    let sql = fs::read_to_string(dir.join("seed.sql")).unwrap();
+    assert!(sql.contains("owner") && sql.contains("login"));
+    fs::write(
+        &config,
+        r#"import {definePrismaConfig} from "prisma/config";
+import {defineConfig} from "@prisma/orm-mysql/config";
+export default definePrismaConfig({orm:defineConfig({contract:"./contract.ts"})});"#,
+    )
+    .unwrap();
+    fs::write(
+        dir.join("contract.ts"),
+        r#"import {defineContract} from "@prisma/orm-mysql/contract-builder";
+export const contract = defineContract({}, ({model,field,type}) => ({
+  models:{Account:model("Account",{fields:{id:field.column(type.Int()).id(),email:field.column(type.String()).unique()}})}
+}));"#,
+    )
+    .unwrap();
+    let report = ok(run(dir, &["plan", "--root", "Account", "--rows", "3"]));
+    assert!(
+        report.contains("Account") && report.contains("3 rows"),
+        "{report}"
+    );
+}

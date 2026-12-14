@@ -13,7 +13,7 @@
       "required": ["from"],
       "properties": {
         "from": { "type": "string", "enum": ["prisma", "drizzle"] },
-        "schema": { "type": "string", "description": "Path to the Prisma schema file, directory or Drizzle Kit config file." }
+        "schema": { "type": "string", "description": "Path to a Prisma 5–7 schema file or directory, Prisma 8 config or Drizzle Kit config." }
       }
     },
     "fixtures": {

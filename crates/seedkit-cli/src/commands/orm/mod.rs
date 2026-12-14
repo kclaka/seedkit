@@ -32,7 +32,7 @@ pub(super) struct Models {
     #[serde(skip)]
     package: PathBuf,
     #[serde(skip)]
-    v7: bool,
+    prisma_major: u8,
     #[serde(skip)]
     namespace: String,
     /// Only the relationships added after parsing the DDL can be absent in SQL.
@@ -122,24 +122,19 @@ fn schema_text(path: &Path) -> Result<String> {
     Ok(schema)
 }
 
-// Prisma runs on a private copy, without invoking application generators.
-fn prisma(path: Option<&Path>) -> Result<(String, Models)> {
-    let path = path
-        .or_else(|| {
-            ["prisma/schema.prisma", "schema.prisma"]
-                .into_iter()
-                .map(Path::new)
-                .find(|p| p.is_file())
-        })
-        .context("No Prisma schema found. Run in your project or pass --prisma-schema PATH")?;
-    let source = schema_text(path)?;
+// Prisma 5–7 run on a private copy. Prisma 8 loads the configured contract.
+fn prisma(path: Option<&Path>, namespace: &str) -> Result<(String, Models)> {
     let cwd = std::env::current_dir()?;
-    let absolute = cwd.join(path);
+    let conventional = ["prisma/schema.prisma", "schema.prisma"]
+        .into_iter()
+        .map(Path::new)
+        .find(|p| p.is_file());
+    let absolute = cwd.join(path.or(conventional).unwrap_or(Path::new(".")));
     let package = absolute
         .ancestors()
         .chain(cwd.ancestors())
         .map(|dir| dir.join("node_modules/prisma"))
-        .find(|dir| dir.join("build/index.js").is_file())
+        .find(|dir| dir.join("package.json").is_file())
         .context(
             "Prisma CLI not found. Install prisma in this project with npm install -D prisma",
         )?;
@@ -148,14 +143,29 @@ fn prisma(path: Option<&Path>) -> Result<(String, Models)> {
     let version = manifest["version"]
         .as_str()
         .context("Missing Prisma CLI version")?;
-    let target = match version.split('.').next() {
-        Some("5" | "6") => "--to-schema-datamodel",
-        Some("7") => "--to-schema",
+    let major = version
+        .split('.')
+        .next()
+        .and_then(|v| v.parse::<u8>().ok())
+        .context("Invalid Prisma CLI version")?;
+    let target = match major {
+        8 => {
+            let config = path.unwrap_or(Path::new("prisma.config.ts"));
+            let (sql, mut models) =
+                project_export("Prisma 8", include_str!("prisma8.cjs"), config, namespace)?;
+            models.prisma_major = 8;
+            return Ok((sql, models));
+        }
+        5 | 6 => "--to-schema-datamodel",
+        7 => "--to-schema",
         _ => bail!(
-            "Unsupported Prisma CLI {version}. Use Prisma 5, 6 or 7, or export SQL with --schema-file"
+            "Unsupported Prisma CLI {version}. Use Prisma 5–8 or export SQL with --schema-file"
         ),
     };
-
+    let path = path
+        .or(conventional)
+        .context("No Prisma schema found. Run in your project or pass --prisma-schema PATH")?;
+    let source = schema_text(path)?;
     let mut temp = tempfile::Builder::new();
     #[cfg(unix)]
     {
@@ -215,8 +225,8 @@ fn prisma(path: Option<&Path>) -> Result<(String, Models)> {
             .context("Prisma did not return model metadata")?,
     )?;
     models.package = package.clone();
-    models.path = absolute;
-    models.v7 = target == "--to-schema";
+    models.path = cwd.join(path);
+    models.prisma_major = major;
     let sql = String::from_utf8(run(&[
         "migrate",
         "diff",
@@ -275,15 +285,20 @@ pub(super) fn source_path<'a>(
     Ok(path)
 }
 
-fn drizzle(path: &Path, namespace: &str) -> Result<(String, Models)> {
+fn project_export(
+    label: &str,
+    script: &str,
+    path: &Path,
+    namespace: &str,
+) -> Result<(String, Models)> {
     // stdout may also contain application logging. Only consume the final
     // record. Neither project diagnostics nor credentials go into errors.
     let out = Command::new("node")
-        .args(["-e", include_str!("drizzle.cjs"), "--"])
+        .args(["-e", script, "--"])
         .arg(path)
         .arg(namespace)
         .output()
-        .context("Drizzle requires Node.js 22.14 or newer on PATH")?;
+        .with_context(|| format!("{label} requires Node.js on PATH"))?;
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum Export {
@@ -296,9 +311,9 @@ fn drizzle(path: &Path, namespace: &str) -> Result<(String, Models)> {
         .and_then(|line| serde_json::from_str::<Export>(line).ok());
     match result {
         Some(Export::Schema { sql, metadata }) if out.status.success() => Ok((sql, *metadata)),
-        Some(Export::Error { error }) => bail!("Drizzle: {error}"),
+        Some(Export::Error { error }) => bail!("{label}: {error}"),
         _ => bail!(
-            "Unable to read {}. Check Node.js and your local drizzle-kit and drizzle-orm versions.",
+            "Unable to read {}. Check Node.js and your local {label} packages.",
             path.display()
         ),
     }
@@ -310,8 +325,10 @@ pub(super) fn load(
     namespace: &str,
 ) -> Result<(DatabaseSchema, Models)> {
     let (sql, mut models) = match kind {
-        SourceKind::Prisma => prisma(path)?,
-        SourceKind::Drizzle => drizzle(
+        SourceKind::Prisma => prisma(path, namespace)?,
+        SourceKind::Drizzle => project_export(
+            "Drizzle",
+            include_str!("drizzle.cjs"),
             path.context("No Drizzle config found. Pass --from drizzle --drizzle-config PATH")?,
             namespace,
         )?,
@@ -405,7 +422,7 @@ impl Models {
 
     /// Keep application relationships even when there is no SQL constraint.
     fn enrich(&self, schema: &mut DatabaseSchema, namespace: &str) -> Result<()> {
-        if self.source == SourceKind::Prisma {
+        if self.source == SourceKind::Prisma && self.prisma_major < 8 {
             self.implicit_joins(schema, namespace)?;
         }
         for model in self.models.values() {
@@ -418,7 +435,8 @@ impl Models {
             if let Some(expected) = model.foreign_key_count {
                 ensure!(
                     expected == table.foreign_keys.len(),
-                    "Could not read all Drizzle foreign keys on {}",
+                    "Could not read all {} foreign keys on {}",
+                    self.source,
                     model.table
                 );
             }

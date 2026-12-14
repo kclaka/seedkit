@@ -66,7 +66,7 @@ pub struct InitArgs {
     /// Drizzle Kit configuration (defaults to drizzle.config.ts or .js)
     #[arg(long, value_name = "PATH", conflicts_with = "prisma_schema")]
     pub drizzle_config: Option<std::path::PathBuf>,
-    /// Prisma schema file or directory
+    /// Prisma 5–7 schema file or directory, or Prisma 8 config file
     #[arg(long, value_name = "PATH")]
     pub prisma_schema: Option<std::path::PathBuf>,
     /// Choose the starter model instead of using the suggested one
@@ -101,7 +101,7 @@ pub struct GenerateArgs {
 /// Alternate schema inputs that do not require a live database.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct SchemaSource {
-    /// Read prisma or drizzle models offline. Drizzle executes the project's config and schema modules.
+    /// Read prisma or drizzle models offline. Prisma 8 and Drizzle execute project configuration and schema modules.
     #[arg(long, value_parser = parse_source, conflicts_with = "schema_file")]
     pub from: Option<SourceKind>,
 
@@ -114,7 +114,7 @@ pub struct SchemaSource {
     )]
     pub drizzle_config: Option<std::path::PathBuf>,
 
-    /// Prisma schema file or directory (defaults to prisma/schema.prisma or schema.prisma)
+    /// Prisma 5–7 schema file or directory, or Prisma 8 configuration (default prisma.config.ts)
     #[arg(long, requires = "from", value_name = "PATH")]
     pub prisma_schema: Option<std::path::PathBuf>,
 

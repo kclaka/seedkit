@@ -57,7 +57,7 @@ digraph dependencies {
 | `--from drizzle` | Run the local [Drizzle configuration and schema modules](/guides/seed-drizzle.md) to read tables and relations. Use trusted projects only. |
 | `--drizzle-config PATH` | Custom Drizzle Kit config. Requires `--from drizzle`. |
 | `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
-| `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
+| `--prisma-schema PATH` | Custom Prisma 5–7 schema file or directory, or config for the [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts). Requires `--from prisma`. |
 | `--schema-file PATH` | Read a SQL file instead of connecting. |
 | `--dialect DIALECT` | `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 | `--format FORMAT` | `mermaid` (default) or `dot`. |

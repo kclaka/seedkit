@@ -8,7 +8,7 @@ myst:
 # Seed a Prisma project
 
 ```{note}
-Requires SeedKit 2.4.0 or later and a local Prisma 5, 6 or 7 CLI. To try the workflow in a separate project, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
+SeedKit 2.4.0 and later support the Prisma 5, 6 and 7 workflow below. If you use the Prisma 8 release candidate, see [Prisma 8 contracts](#prisma-8-contracts). To try the workflow in a separate project, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 ```
 
 In a Prisma project with a migrated, empty development database, run these commands from the directory containing `package.json`.
@@ -24,6 +24,46 @@ npx prisma db seed
 The last command **inserts rows** through the configured seed command. Check your datasource first. If you already have a seed script, SeedKit keeps it. Run `npx seedkit seed` separately in that case.
 
 Commit `seedkit.toml` and `seedkit.lock` after the first seed. The starter saves both the seed and the setup date in UTC. When teammates seed fresh databases with the same schema and fixture, their generated timestamps agree and the lock stays untouched. Editing the fixture changes the next run. For strict replay, use [locked seeding in CI](#replay-in-ci).
+
+## Prisma 8 contracts
+
+```{note}
+Prisma 8 support is in development and is absent from SeedKit 2.5.0. This section uses a build from source with Prisma 8 support. Tests use `prisma@8.0.0-rc.43` and `@prisma/orm-*` packages at `8.0.0-rc.28` on Node.js 24.
+```
+
+[Prisma 8 removes `prisma db seed`](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql). SeedKit uses `npm run db:seed` for these projects. Keep the Prisma CLI and the database package installed in the project. Use a trusted project because loading `prisma.config.ts` and TypeScript contracts runs application code, even during a dry run.
+
+Build the CLI from the repository root and put the new binary on your shell's path. Use a project without an older local SeedKit installation, since npm scripts prefer local binaries.
+
+```sh
+cargo build -p seedkit
+export PATH="$PWD/target/debug:$PATH"
+```
+
+In your Prisma 8 project, inspect the proposed fixture before applying it.
+
+```sh
+seedkit init --dry-run
+seedkit init
+seedkit plan
+seedkit preview
+```
+
+SeedKit loads the contract source from `prisma.config.ts` and plans the SQL schema in memory. It supports native Prisma schema files, TypeScript contracts and PostgreSQL projects that use `prisma7Schema(...)`. It reads your latest edits even when the emitted `contract.json` is stale. It leaves Prisma's configuration, generated files and migrations alone.
+
+After preparing an empty development database with your usual Prisma 8 workflow, run the following.
+
+```sh
+npm run db:seed
+seedkit check
+seedkit reset --locked --dry-run
+```
+
+If `db:seed` already exists, SeedKit keeps it. Use `seedkit seed` to run the fixture directly. On a fresh CI database, use `seedkit seed --locked`. The reset dry run shows the impact of deleting every row in the selected tables. It leaves the database unchanged.
+
+- **Connections** come from `orm.db.connection` or an explicit `--db`. Relative SQLite filenames resolve from the working directory. Use a direct URL for PostgreSQL or MySQL.
+- **Fixtures** use model and relation names from the contract. For mapped enums, use the stored labels in `pin`. Keep `schema = "prisma.config.ts"` under `[source]` or supply a custom config with `--prisma-schema PATH`. Stay within a single SQL namespace.
+- **Upgrading** from an earlier Prisma installation can change the rendered SQL schema. Review `seedkit check` before replacing an old lock. SeedKit leaves existing scripts in place, including any older `db:refresh` script. Use Prisma 8's own migration commands to prepare the database.
 
 ## Inspect the setup first
 
@@ -152,7 +192,7 @@ Add `owner` to the file created by `init` and run `npx seedkit preview --fixture
 
 ## How SeedKit reads your project
 
-Use a trusted project with Node.js and a locally installed Prisma 5, 6 or 7 CLI. SeedKit supports PostgreSQL, MySQL and SQLite.
+The following notes apply to trusted projects with Node.js and a locally installed Prisma 5, 6 or 7 CLI. SeedKit supports PostgreSQL, MySQL and SQLite.
 
 - **Model input.** SeedKit uses a temporary schema copy, a dedicated metadata generator and [Prisma Migrate](https://www.prisma.io/docs/cli/v7/migrate/diff). It skips application generators. `npx seedkit introspect` suggests relation paths and `npx seedkit graph --format mermaid` shows the dependencies.
 - **Datasource.** Prisma 7 uses `datasource.url` from the project configuration. Setup and Prisma 7 connection discovery can run project code. For SQLite, relative files resolve from the schema on Prisma 5 and 6 and from the configuration file on 7.

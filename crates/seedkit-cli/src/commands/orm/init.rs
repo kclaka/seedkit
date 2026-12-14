@@ -240,7 +240,7 @@ pub async fn run(args: &InitArgs) -> Result<()> {
             edit.apply()?;
         }
     }
-    let command = if setup.integrated && kind == SourceKind::Drizzle {
+    let command = if setup.integrated && (kind == SourceKind::Drizzle || setup.major == Some(8)) {
         "npm run db:seed"
     } else if setup.integrated {
         "npx prisma db seed"

@@ -15,6 +15,7 @@ Reads the schema and generates rows for every selected table. `seedkit seed` is 
 With Prisma or Drizzle input, `--db` sets the live target. SeedKit still reads the schema from the project. Before inserting, SeedKit checks the selected tables, columns, primary keys and relationships against the live database. Run migrations first.
 
 - [Drizzle](/guides/seed-drizzle.md) uses `dbCredentials.url` unless you specify `--db`. Loading the schema runs the project configuration and schema modules.
+- The [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts) runs the project config and loads the contract for every schema read. Writes use `orm.db.connection` or `--db`.
 - Prisma 7 loads the project configuration for writes and reset inspection.
 - Prisma 5 and 6 use `directUrl` when configured and `url` otherwise. A missing direct variable stops the write. SeedKit looks in the process environment and project `.env`, then beside the schema and in `prisma/.env`.
 - For `prisma+postgres://` or `prisma://`, provide a direct database connection string with `--db`. Also use `--db` for a literal server `url` in a Prisma 5 or 6 schema.
@@ -38,7 +39,7 @@ For [Prisma](/guides/seed-prisma.md) or [Drizzle](/guides/seed-drizzle.md) proje
 | `--from drizzle` | Run the local [Drizzle configuration and schema modules](/guides/seed-drizzle.md) to read tables and relations. Use trusted projects only. |
 | `--drizzle-config PATH` | Custom Drizzle Kit config. Requires `--from drizzle`. |
 | `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
-| `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
+| `--prisma-schema PATH` | Custom Prisma 5–7 schema file or directory, or config for the [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts). Requires `--from prisma`. |
 | `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/generate-data-from-sql-schema.md). |
 | `--dialect DIALECT` | SQL dialect of `--schema-file`: `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 
