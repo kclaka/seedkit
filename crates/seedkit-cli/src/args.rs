@@ -21,6 +21,9 @@ pub enum Command {
     /// Generate seed data for a database
     Generate(GenerateArgs),
 
+    /// Generate rows and insert them into the configured database
+    Seed(GenerationOptions),
+
     /// Introspect a database schema and display analysis
     Introspect(IntrospectArgs),
 
@@ -101,7 +104,7 @@ pub enum Dialect {
 pub struct GenerationOptions {
     /// Database connection URL (postgres://, mysql://, sqlite://)
     /// Falls back to DATABASE_URL env var or .env file
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Number of rows to generate per table
@@ -169,8 +172,8 @@ pub struct GenerationOptions {
     #[arg(long)]
     pub model: Option<String>,
 
-    /// Regenerate from a lock file
-    #[arg(long)]
+    /// Regenerate from the recorded lock instead of reading fresh fixture settings
+    #[arg(long, visible_alias = "locked")]
     pub from_lock: bool,
 
     /// Force regeneration even if schema has changed

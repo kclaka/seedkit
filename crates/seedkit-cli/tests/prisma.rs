@@ -21,11 +21,10 @@ fn ok(out: Output) -> String {
 }
 
 #[test]
-fn rejects_mixed_sources_writes_and_incomplete_fixtures_before_running_prisma() {
+fn rejects_mixed_sources_and_incomplete_fixtures_before_running_prisma() {
     let tmp = tempfile::tempdir().unwrap();
     for args in [
-        &["generate", "--from", "prisma", "--output", "direct"][..],
-        &["reset", "--from", "prisma", "--yes"],
+        &["seed", "--schema-file", "test.sql", "--dialect", "sqlite"][..],
         &[
             "plan",
             "--from",
@@ -191,6 +190,58 @@ async fn prisma_models_to_related_rows_and_replay() {
         .await
         .unwrap();
     assert_eq!(owners, 1);
+    let file = dir.join("unused.db");
+    let live = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&file)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(&format!("{ddl}\nCREATE TABLE _prisma_migrations (id INTEGER PRIMARY KEY); INSERT INTO _prisma_migrations VALUES(77);")).execute(&live).await.unwrap();
+    let locked = fs::read(dir.join("seedkit.lock")).unwrap();
+    ok(run(dir, &["seed", "--locked"]));
+    assert!(!run(dir, &["seed", "--locked"]).status.success());
+    let dry = ok(run(
+        dir,
+        &["reset", "--locked", "--dry-run", "--format", "json"],
+    ));
+    let report: serde_json::Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(report["total_delete_rows"], 39);
+    assert!(report["preserved_tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n == "_prisma_migrations"));
+    ok(run(dir, &["reset", "--locked", "--yes"]));
+    assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), locked);
+    let untouched: i64 = sqlx::query_scalar("SELECT id FROM _prisma_migrations")
+        .fetch_one(&live)
+        .await
+        .unwrap();
+    assert_eq!(untouched, 77);
+    sqlx::raw_sql("CREATE TABLE audit (actor TEXT REFERENCES users(id) ON DELETE CASCADE)")
+        .execute(&live)
+        .await
+        .unwrap();
+    let blocked = run(dir, &["reset", "--locked", "--yes"]);
+    assert!(
+        !blocked.status.success() && String::from_utf8_lossy(&blocked.stderr).contains("audit")
+    );
+    sqlx::raw_sql("ALTER TABLE users RENAME COLUMN login TO username")
+        .execute(&live)
+        .await
+        .unwrap();
+    let mismatch = run(dir, &["seed", "--locked"]);
+    assert!(
+        !mismatch.status.success()
+            && String::from_utf8_lossy(&mismatch.stderr).contains("Missing column 'login'")
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&live)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 3);
     assert_eq!(fs::read_to_string(&path).unwrap(), schema);
     fs::write(&path, schema.replace("cuid()", "uuid()")).unwrap();
     let drift = run(dir, &["check", "--from", "prisma", "--format", "json"]);

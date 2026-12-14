@@ -10,7 +10,9 @@ myst:
 seedkit generate [OPTIONS]
 ```
 
-Reads the schema, generates rows for every selected table, writes them, and then writes `seedkit.lock`.
+Reads the schema and generates rows for every selected table. `seedkit seed` is shorthand for `seedkit generate --output direct`. It accepts the generation options without the output flags.
+
+With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 6 reads the schema's URL environment variable or a local SQLite file. Use `--db` for a literal server URL in Prisma 6. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
 
 ```sh
 seedkit generate --rows 1000 --output seed.sql
@@ -59,7 +61,7 @@ For MySQL, choose a reference time that fits the columns you generate. `TIMESTAM
 
 | Option | Meaning |
 | --- | --- |
-| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
+| `--from-lock`, `--locked` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
 
 ## Output
@@ -75,4 +77,4 @@ See [Output formats](/guides/output-formats.md) for examples of each.
 ## Files
 
 - Reads `seedkit.toml` and `.env` from the current directory, if present.
-- Writes `seedkit.lock` to the current directory after every successful run.
+- Writes `seedkit.lock` to the current directory after fresh generation or forced replay. Ordinary replay leaves the lock unchanged.

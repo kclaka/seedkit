@@ -32,7 +32,12 @@ function metadata({ datasources, dmmf: { datamodel } }) {
       }])),
     },
   ]));
-  return { provider: datasources[0].provider, models };
+  const { provider, url } = datasources[0];
+  return {
+    provider, models,
+    url_env: url?.fromEnvVar,
+    sqlite_file: provider === "sqlite" && url?.value?.startsWith("file:") ? url.value.slice(5) : undefined,
+  };
 }
 
 createInterface({ input: process.stdin }).on("line", line => {

@@ -2,6 +2,7 @@
 //! Work on a private copy so neither project configuration nor application
 //! generators run, and no generated clients or migrations are written.
 mod fixture;
+mod target;
 pub(super) use fixture::selection;
 
 use std::collections::BTreeMap;
@@ -21,6 +22,19 @@ use serde::Deserialize;
 #[derive(Deserialize)]
 pub(super) struct Models {
     provider: String,
+    url_env: Option<String>,
+    sqlite_file: Option<String>,
+    #[serde(skip)]
+    path: PathBuf,
+    #[serde(skip)]
+    package: PathBuf,
+    #[serde(skip)]
+    v7: bool,
+    #[serde(skip)]
+    namespace: String,
+    /// Only the relationships added after parsing the DDL can be absent in SQL.
+    #[serde(skip)]
+    physical_fk_counts: BTreeMap<String, usize>,
     models: BTreeMap<String, Model>,
 }
 
@@ -195,6 +209,10 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
         &fs::read(temp.path().join("metadata.json"))
             .context("Prisma did not return model metadata")?,
     )?;
+    models.package = package.clone();
+    models.path = absolute;
+    models.v7 = target == "--to-schema";
+    models.namespace = namespace.to_owned();
     let db = match models.provider.as_str() {
         "postgresql" => DatabaseType::PostgreSQL,
         "mysql" => DatabaseType::MySQL,
@@ -218,6 +236,11 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
     );
     let mut schema = seedkit_core::schema::ddl::parse_schema(&sql, db, "prisma", namespace)
         .with_context(|| format!("Reading Prisma SQL from {}", path.display()))?;
+    models.physical_fk_counts = schema
+        .tables
+        .iter()
+        .map(|(name, t)| (name.clone(), t.foreign_keys.len()))
+        .collect();
     models.enrich(&mut schema, namespace)?;
     models.models.retain(|_, m| {
         m.schema.as_deref().is_none_or(|ns| ns == namespace) && schema.tables.contains_key(&m.table)

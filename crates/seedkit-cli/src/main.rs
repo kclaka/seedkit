@@ -24,15 +24,24 @@ async fn main() {
         .with_target(false)
         .init();
 
-    let result = match &cli.command {
-        Command::Generate(args) => commands::generate::run(args).await,
-        Command::Introspect(args) => commands::introspect::run(args).await,
-        Command::Plan(args) => commands::plan::run(args).await,
-        Command::Preview(args) => commands::preview::run(args).await,
-        Command::Check(args) => commands::check::run(args).await,
-        Command::Graph(args) => commands::graph::run(args).await,
-        Command::Sample(args) => commands::sample::run(args).await,
-        Command::Reset(args) => commands::reset::run(args).await,
+    let result = match cli.command {
+        Command::Seed(options) => {
+            commands::generate::run(&args::GenerateArgs {
+                options,
+                output: Some("direct".into()),
+                format: None,
+                copy: false,
+            })
+            .await
+        }
+        Command::Generate(ref args) => commands::generate::run(args).await,
+        Command::Introspect(ref args) => commands::introspect::run(args).await,
+        Command::Plan(ref args) => commands::plan::run(args).await,
+        Command::Preview(ref args) => commands::preview::run(args).await,
+        Command::Check(ref args) => commands::check::run(args).await,
+        Command::Graph(ref args) => commands::graph::run(args).await,
+        Command::Sample(ref args) => commands::sample::run(args).await,
+        Command::Reset(ref args) => commands::reset::run(args).await,
     };
 
     if let Err(err) = result {

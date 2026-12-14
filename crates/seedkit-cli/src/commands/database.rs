@@ -10,7 +10,7 @@ use crate::args::{Dialect, SchemaSource};
 /// Message for commands that need a live connection.
 pub fn needs_database(action: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "{action} writes to or reads from a database, so it can't be used with --schema-file or --from prisma"
+        "{action} writes to or reads from a database, so it can't be used with --schema-file"
     )
 }
 

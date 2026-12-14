@@ -31,6 +31,8 @@ pub(super) struct Prepared {
     pub skipped_ai: bool,
     pub schema: DatabaseSchema,
     db_url: String,
+    prisma: Option<super::prisma::Models>,
+    target: Option<DatabaseSchema>,
     original_schema: Option<DatabaseSchema>,
     parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
     lock_config: LockConfig,
@@ -38,14 +40,32 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
+    pub(super) fn target_schema(&self) -> &DatabaseSchema {
+        self.target.as_ref().unwrap_or(&self.schema)
+    }
     pub(super) fn db_url(&self) -> &str {
         &self.db_url
+    }
+
+    /// Keep live catalog details out of the lock, which describes the Prisma input.
+    pub(super) async fn connect(&mut self, args: &GenerationOptions) -> Result<()> {
+        if let Some(models) = &self.prisma {
+            let (url, live) = models
+                .target(args.db.as_deref(), &self.schema, &self.plan)
+                .await?;
+            self.db_url = url;
+            self.target = Some(live);
+        }
+        Ok(())
     }
 
     /// The schema as introspected, before `[[existing_parents]]` detached
     /// any relationships.
     pub(super) fn introspected(&self) -> &DatabaseSchema {
-        self.original_schema.as_ref().unwrap_or(&self.schema)
+        self.target
+            .as_ref()
+            .or(self.original_schema.as_ref())
+            .unwrap_or(&self.schema)
     }
 
     /// Write `seedkit.lock` so teammates can reproduce this run.
@@ -460,6 +480,8 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         schema,
         db_url,
         original_schema,
+        prisma,
+        target: None,
         parent_locks,
         lock_config,
         scenario,
@@ -522,9 +544,7 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
-    if args.output.as_deref() == Some("direct")
-        && (args.options.source.schema_file.is_some() || args.options.source.from.is_some())
-    {
+    if args.output.as_deref() == Some("direct") && args.options.source.schema_file.is_some() {
         return Err(super::database::needs_database("--output direct"));
     }
     let csv_dir = args.csv_directory();
@@ -536,9 +556,9 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             );
         }
     }
-    let prepared = prepare(&args.options).await?;
-    if args.output.as_deref() == Some("direct") && prepared.db_url().is_empty() {
-        return Err(super::database::needs_database("--output direct"));
+    let mut prepared = prepare(&args.options).await?;
+    if args.output.as_deref() == Some("direct") {
+        prepared.connect(&args.options).await?;
     }
     let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
@@ -656,8 +676,9 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         }
     }
 
-    // Write lock file (always, so teammates can reproduce)
-    prepared.write_lock()?;
+    if !args.options.from_lock || args.options.force {
+        prepared.write_lock()?;
+    }
 
     Ok(())
 }
