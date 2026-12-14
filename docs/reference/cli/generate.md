@@ -84,7 +84,7 @@ When you read PostgreSQL directly, SeedKit 2.6.0 excludes the synthetic `IS NOT 
 | --- | --- |
 | `-o`, `--output PATH` | A `.sql`, `.json`, or `.csv` file, a directory for one CSV per table, or `direct` to insert into the database. Default: SQL to stdout. |
 | `--format FORMAT` | `sql`, `json`, or `csv`, when the extension doesn't say. |
-| `--copy` | Write PostgreSQL `COPY` blocks instead of `INSERT` statements. |
+| `--copy` | Write PostgreSQL `COPY` blocks or use `COPY FROM STDIN` for compatible `--output direct` loads. |
 
 See [Output formats](/guides/output-formats.md) for examples of each.
 

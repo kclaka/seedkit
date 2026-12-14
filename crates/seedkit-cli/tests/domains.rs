@@ -240,3 +240,40 @@ fn enum_collisions_stay_within_declared_labels() {
     labels.sort();
     assert_eq!(labels, ["aa", "bb", "cc", "dd", "ee"]);
 }
+
+#[test]
+fn cycles_without_primary_keys_need_an_export_that_preserves_the_relationship() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"),"CREATE TABLE cats(code INTEGER UNIQUE NOT NULL, parent_code INTEGER REFERENCES cats(code));").unwrap();
+    for copy in [false, true] {
+        let mut args = vec!["generate", "--rows", "20", "--seed", "42"];
+        if copy {
+            args.push("--copy");
+        }
+        let out = run(&dir, "postgres", &args);
+        assert!(!out.status.success());
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("primary key"),
+            "{out:?}"
+        );
+    }
+    let csv = String::from_utf8(ok(run(
+        &dir,
+        "postgres",
+        &[
+            "generate", "--rows", "20", "--seed", "42", "--format", "csv",
+        ],
+    )))
+    .unwrap();
+    let rows = csv
+        .lines()
+        .skip(2)
+        .filter_map(|l| l.split_once(','))
+        .collect::<Vec<_>>();
+    assert!(rows.iter().any(|(_, parent)| !parent.is_empty()), "{csv}");
+    assert!(
+        rows.iter()
+            .all(|(_, parent)| parent.is_empty() || rows.iter().any(|(id, _)| id == parent)),
+        "{csv}"
+    );
+}

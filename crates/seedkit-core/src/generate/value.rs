@@ -28,68 +28,76 @@ pub enum Value {
     Array(Vec<Value>),
 }
 
-impl Value {
-    /// Convert to a SQL literal string suitable for INSERT statements.
-    pub fn to_sql_literal(&self, db_type: &crate::schema::types::DatabaseType) -> String {
-        match self {
-            Value::Null => "NULL".to_string(),
-            Value::Bool(b) => match db_type {
-                crate::schema::types::DatabaseType::MySQL => {
-                    if *b {
-                        "1".to_string()
-                    } else {
-                        "0".to_string()
-                    }
-                }
-                _ => {
-                    if *b {
-                        "TRUE".to_string()
-                    } else {
-                        "FALSE".to_string()
-                    }
-                }
-            },
-            Value::Int(i) => i.to_string(),
-            Value::Float(f) => {
-                if f.is_nan() {
-                    "'NaN'".to_string()
-                } else if f.is_infinite() {
-                    if f.is_sign_positive() {
-                        "'Infinity'".to_string()
-                    } else {
-                        "'-Infinity'".to_string()
-                    }
+use crate::schema::types::DatabaseType;
+use std::fmt::{self, Display, Formatter};
+
+pub(crate) struct SqlLiteral<'a>(&'a Value, DatabaseType);
+
+fn quoted(f: &mut Formatter<'_>, s: &str) -> fmt::Result {
+    f.write_str("'")?;
+    let mut parts = s.split('\'');
+    f.write_str(parts.next().unwrap_or_default())?;
+    for part in parts {
+        f.write_str("''")?;
+        f.write_str(part)?;
+    }
+    f.write_str("'")
+}
+
+impl Display for SqlLiteral<'_> {
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        let Self(value, db) = *self;
+        match value {
+            Value::Null => f.write_str("NULL"),
+            Value::Bool(b) if db == DatabaseType::MySQL => f.write_str(if *b { "1" } else { "0" }),
+            Value::Bool(b) => f.write_str(if *b { "TRUE" } else { "FALSE" }),
+            Value::Int(i) => Display::fmt(i, f),
+            Value::Float(v) if v.is_nan() => f.write_str("'NaN'"),
+            Value::Float(v) if v.is_infinite() => f.write_str(if v.is_sign_positive() {
+                "'Infinity'"
+            } else {
+                "'-Infinity'"
+            }),
+            Value::Float(v) => Display::fmt(v, f),
+            Value::String(s) if db == DatabaseType::MySQL && s.contains(['\\', '\0']) => {
+                write!(f, "CONVERT(X'{}' USING utf8mb4)", hex::encode(s.as_bytes()))
+            }
+            Value::String(s) if db == DatabaseType::SQLite && s.contains('\0') => {
+                write!(f, "CAST(X'{}' AS TEXT)", hex::encode(s.as_bytes()))
+            }
+            Value::String(s) => quoted(f, s),
+            Value::Timestamp(ts) => write!(f, "'{}'", ts.format("%Y-%m-%d %H:%M:%S")),
+            Value::Date(d) => write!(f, "'{}'", d.format("%Y-%m-%d")),
+            Value::Time(t) => write!(f, "'{}'", t.format("%H:%M:%S")),
+            Value::Uuid(u) => write!(f, "'{u}'"),
+            Value::Json(j) => {
+                let text = j.to_string();
+                if db == DatabaseType::MySQL && text.contains('\\') {
+                    write!(
+                        f,
+                        "CONVERT(X'{}' USING utf8mb4)",
+                        hex::encode(text.as_bytes())
+                    )
                 } else {
-                    format!("{}", f)
+                    quoted(f, &text)
                 }
             }
-            Value::String(s)
-                if *db_type == crate::schema::types::DatabaseType::MySQL
-                    && (s.contains('\\') || s.contains('\0')) =>
-            {
-                format!("CONVERT(X'{}' USING utf8mb4)", hex_encode(s.as_bytes()))
+            Value::Array(items) => quoted(f, &pg_array_text(items)),
+            Value::Bytes(b) if db == DatabaseType::PostgreSQL => {
+                write!(f, "'\\x{}'", hex::encode(b))
             }
-            Value::String(s)
-                if *db_type == crate::schema::types::DatabaseType::SQLite && s.contains('\0') =>
-            {
-                format!("CAST(X'{}' AS TEXT)", hex_encode(s.as_bytes()))
-            }
-            Value::String(s) => format!("'{}'", s.replace('\'', "''")),
-            Value::Timestamp(ts) => format!("'{}'", ts.format("%Y-%m-%d %H:%M:%S")),
-            Value::Date(d) => format!("'{}'", d.format("%Y-%m-%d")),
-            Value::Time(t) => format!("'{}'", t.format("%H:%M:%S")),
-            Value::Uuid(u) => format!("'{}'", u),
-            Value::Json(j) => format!("'{}'", j.to_string().replace('\'', "''")),
-            Value::Array(items) => format!("'{}'", pg_array_text(items).replace('\'', "''")),
-            Value::Bytes(b) => match db_type {
-                crate::schema::types::DatabaseType::PostgreSQL => {
-                    format!("'\\x{}'", hex_encode(b))
-                }
-                _ => {
-                    format!("X'{}'", hex_encode(b))
-                }
-            },
+            Value::Bytes(b) => write!(f, "X'{}'", hex::encode(b)),
         }
+    }
+}
+
+impl Value {
+    pub(crate) fn literal(&self, db: DatabaseType) -> SqlLiteral<'_> {
+        SqlLiteral(self, db)
+    }
+
+    pub fn to_sql_literal(&self, db: &DatabaseType) -> String {
+        self.literal(*db).to_string()
     }
 
     /// Convert to a CSV-friendly string.
@@ -105,7 +113,7 @@ impl Value {
             Value::Time(t) => t.format("%H:%M:%S").to_string(),
             Value::Uuid(u) => u.to_string(),
             Value::Json(j) => j.to_string(),
-            Value::Bytes(b) => hex_encode(b),
+            Value::Bytes(b) => hex::encode(b),
             Value::Array(items) => pg_array_text(items),
         }
     }
@@ -124,7 +132,7 @@ impl Value {
             Value::Time(t) => t.to_string(),
             Value::Uuid(u) => u.to_string(),
             Value::Json(j) => j.to_string(),
-            Value::Bytes(b) => hex_encode(b),
+            Value::Bytes(b) => hex::encode(b),
             Value::Array(items) => pg_array_text(items),
         }
     }
@@ -161,7 +169,7 @@ impl std::fmt::Display for Value {
             Value::Time(t) => write!(f, "{}", t),
             Value::Uuid(u) => write!(f, "{}", u),
             Value::Json(j) => write!(f, "{}", j),
-            Value::Bytes(b) => write!(f, "{}", hex_encode(b)),
+            Value::Bytes(b) => write!(f, "{}", hex::encode(b)),
             Value::Array(items) => write!(f, "{}", pg_array_text(items)),
         }
     }
@@ -185,10 +193,6 @@ pub(crate) fn pg_array_text(items: &[Value]) -> String {
         })
         .collect();
     format!("{{{}}}", elements.join(","))
-}
-
-fn hex_encode(bytes: &[u8]) -> String {
-    bytes.iter().map(|b| format!("{:02x}", b)).collect()
 }
 
 #[cfg(test)]

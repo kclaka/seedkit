@@ -93,7 +93,7 @@ pub struct GenerateArgs {
     #[arg(long)]
     pub format: Option<OutputFormat>,
 
-    /// Use PostgreSQL COPY format for output (faster for large datasets)
+    /// Use PostgreSQL COPY for SQL exports or compatible direct inserts
     #[arg(long)]
     pub copy: bool,
 }

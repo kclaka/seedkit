@@ -11,85 +11,70 @@ use crate::generate::value::Value;
 /// Write generated data as CSV files (one section per table).
 /// Tables are separated by a comment header line.
 pub fn write_csv<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> {
-    for (table_name, rows) in &data.tables {
+    let mut updates = HashMap::<&str, HashMap<(usize, &str), &Value>>::new();
+    for update in &data.deferred_updates {
+        updates
+            .entry(&update.table_name)
+            .or_default()
+            .insert((update.row_index, &update.column_name), &update.value);
+    }
+    for (name, rows) in &data.tables {
         if rows.is_empty() {
             continue;
         }
-
-        // Table header
-        writeln!(writer, "# Table: {}", table_name)
-            .with_context(|| format!("writing CSV header for {}", table_name))?;
-
-        // Column headers
-        let columns: Vec<&String> = rows[0].keys().collect();
-        writeln!(
-            writer,
-            "{}",
-            columns
-                .iter()
-                .map(|c| csv_escape(c))
-                .collect::<Vec<_>>()
-                .join(",")
-        )
-        .with_context(|| format!("writing CSV columns for {}", table_name))?;
-
-        // Data rows
-        for row in rows {
-            let values: Vec<String> = columns
-                .iter()
-                .map(|col| {
-                    row.get(*col)
-                        .map(|v| csv_escape(&v.to_csv_string()))
-                        .unwrap_or_default()
-                })
-                .collect();
-
-            writeln!(writer, "{}", values.join(","))
-                .with_context(|| format!("writing CSV row for {}", table_name))?;
-        }
-
+        writeln!(writer, "# Table: {name}")
+            .with_context(|| format!("writing CSV table for {name}"))?;
+        write_rows(writer, rows, updates.get(name.as_str()))?;
         writeln!(writer).context("writing newline")?;
     }
-
     Ok(())
 }
 
-/// Write CSV for a single table to a writer.
-pub fn write_csv_table<W: Write>(
-    writer: &mut W,
-    table_name: &str,
-    rows: &[indexmap::IndexMap<String, Value>],
-) -> Result<()> {
-    if rows.is_empty() {
-        return Ok(());
-    }
+type Row = indexmap::IndexMap<String, Value>;
 
-    let columns: Vec<&String> = rows[0].keys().collect();
+pub fn write_csv_table<W: Write>(writer: &mut W, _table_name: &str, rows: &[Row]) -> Result<()> {
+    write_rows(writer, rows, None)
+}
+
+fn write_rows(
+    writer: &mut impl Write,
+    rows: &[Row],
+    updates: Option<&HashMap<(usize, &str), &Value>>,
+) -> Result<()> {
+    let Some(first) = rows.first() else {
+        return Ok(());
+    };
+    let columns = first.keys().collect::<Vec<_>>();
     writeln!(
         writer,
         "{}",
         columns
             .iter()
-            .map(|c| csv_escape(c))
+            .map(|col| csv_escape(col))
             .collect::<Vec<_>>()
             .join(",")
     )
-    .with_context(|| format!("writing CSV columns for {}", table_name))?;
-
-    for row in rows {
-        let values: Vec<String> = columns
-            .iter()
-            .map(|col| {
-                row.get(*col)
-                    .map(|v| csv_escape(&v.to_csv_string()))
-                    .unwrap_or_default()
-            })
-            .collect();
-
-        writeln!(writer, "{}", values.join(","))
-            .with_context(|| format!("writing CSV row for {}", table_name))?;
+    .context("writing CSV columns")?;
+    for (i, row) in rows.iter().enumerate() {
+        for (j, &col) in columns.iter().enumerate() {
+            if j > 0 {
+                writer.write_all(b",").context("writing CSV delimiter")?;
+            }
+            let value = updates
+                .and_then(|u| u.get(&(i, col.as_str())).copied())
+                .or_else(|| row.get(col));
+            match value {
+                None | Some(Value::Null) => continue,
+                Some(Value::Int(n)) => write!(writer, "{n}"),
+                Some(Value::Float(f)) => write!(writer, "{f}"),
+                Some(Value::Bool(b)) => write!(writer, "{b}"),
+                Some(Value::String(s)) => writer.write_all(csv_escape(s).as_bytes()),
+                Some(v) => writer.write_all(csv_escape(&v.to_csv_string()).as_bytes()),
+            }
+            .context("writing CSV field")?;
+        }
+        writeln!(writer).context("writing CSV row")?;
     }
-
     Ok(())
 }
 
@@ -165,11 +150,11 @@ fn file_name(table: &str) -> String {
 }
 
 /// Escape a string for CSV: quote if it contains comma, quote, or newline.
-fn csv_escape(s: &str) -> String {
+fn csv_escape(s: &str) -> std::borrow::Cow<'_, str> {
     if s.contains(',') || s.contains('"') || s.contains('\n') || s.contains('\r') {
-        format!("\"{}\"", s.replace('"', "\"\""))
+        format!("\"{}\"", s.replace('"', "\"\"")).into()
     } else {
-        s.to_string()
+        s.into()
     }
 }
 
