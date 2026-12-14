@@ -4,7 +4,7 @@ use crate::classify::correlations::group_columns;
 use crate::classify::rules::classification_changed;
 use crate::classify::semantic::{CorrelationGroup, SemanticType};
 use crate::config::ColumnConfig;
-use crate::generate::numeric::NumericFallback;
+use crate::generate::numeric::{NumericFallback, Ticks};
 use crate::generate::providers::{ORDER_STATUSES, PAYMENT_STATUSES, TASK_STATUSES};
 use crate::generate::random::{GeneratorVersion, RandomStreams};
 use crate::generate::value::Value;
@@ -132,6 +132,8 @@ pub enum GenerationStrategy {
     },
     /// Generate an unclassified numeric column within its storage type.
     NumericFallback(NumericFallback),
+    /// Walk the full legal integer interval once, starting at a seeded offset.
+    UniqueInteger { domain: Option<Ticks>, offset: u64 },
     /// Build a value in the syntax of an array, interval, XML, range, or point column.
     Typed(crate::generate::typed::TypedFallback),
     /// Pick from a fixed list of enum values.
@@ -238,6 +240,9 @@ impl ColumnGenerationPlan {
                     36usize.checked_pow(*width)
                 }
             }
+            GenerationStrategy::UniqueInteger { domain, .. } => {
+                domain.map_or(Some(0), |d| usize::try_from(d.count()).ok())
+            }
             GenerationStrategy::EnumValue { values } => Some(values.len()),
             _ if self.allowed_values.is_some() => self.allowed_values.as_ref().map(Vec::len),
             GenerationStrategy::Range {
@@ -246,7 +251,7 @@ impl ColumnGenerationPlan {
                 decimals: None,
             } => {
                 let (lo, hi) = integer_bounds(*min, *max);
-                usize::try_from((hi as i128 - lo as i128 + 1).max(1)).ok()
+                usize::try_from((hi as i128 - lo as i128 + 1).max(0)).ok()
             }
             GenerationStrategy::SemanticProvider => match self.semantic_type {
                 SemanticType::BooleanFlag => Some(2),
@@ -257,6 +262,13 @@ impl ColumnGenerationPlan {
             },
             _ => None,
         }
+    }
+
+    pub fn range_ticks(&self, column: &Column) -> Option<Ticks> {
+        let GenerationStrategy::Range { min, max, decimals } = self.strategy else {
+            return None;
+        };
+        Ticks::for_range(column, &self.check_constraints, Some((min, max)), decimals)
     }
 
     pub(super) fn draw_null(&self, rng: &mut impl rand::Rng, version: GeneratorVersion) -> bool {
@@ -419,6 +431,39 @@ impl GenerationPlan {
                 })
         };
         let generator_version = locked_version.unwrap_or_else(|| {
+            if insertion_order
+                .iter()
+                .filter_map(|name| schema.tables.get(name))
+                .any(|t| {
+                    t.columns.values().any(|c| {
+                        if c.is_auto_increment
+                            || c.is_generated
+                            || t.local_foreign_keys()
+                                .any(|fk| fk.source_columns.contains(&c.name))
+                        {
+                            return false;
+                        }
+                        let key = format!("{}.{}", t.name, c.name);
+                        let configured = column_overrides.get(&key);
+                        configured.is_some_and(|c| c.range.is_some())
+                            || (c.data_type.is_numeric()
+                                && t.check_constraints.iter().any(|check| {
+                                    check.parsed.as_ref().is_some_and(|p| {
+                                        check_applies_to_column(p, &c.name, schema.database_type)
+                                            && super::numeric::check_bounds(std::slice::from_ref(p))
+                                                .is_some()
+                                    })
+                                }))
+                            || (single_key(t, c)
+                                && (c.data_type.is_numeric()
+                                    || c.enum_values.is_some()
+                                    || dist_lookup
+                                        .contains_key(&(t.name.as_str(), c.name.as_str()))))
+                    })
+                })
+            {
+                return GeneratorVersion::DomainsV6;
+            }
             fresh_version(
                 schema,
                 semantic_of,
@@ -464,7 +509,8 @@ impl GenerationPlan {
                             }
                             GeneratorVersion::RatiosV3
                             | GeneratorVersion::ConstraintsV4
-                            | GeneratorVersion::SemanticsV5 => {
+                            | GeneratorVersion::SemanticsV5
+                            | GeneratorVersion::DomainsV6 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))
@@ -718,6 +764,35 @@ impl GenerationPlan {
                     strategy
                 };
 
+                let strategy = if generator_version == GeneratorVersion::DomainsV6
+                    && single_key(table, column)
+                    && !table.unique_constraints.iter().any(|u| {
+                        u.columns.as_slice() == [col_name.as_str()] && u.predicate.is_some()
+                    })
+                    && column.data_type.is_integer()
+                    && allowed_values.is_none()
+                    && (matches!(strategy, GenerationStrategy::NumericFallback(_))
+                        || (matches!(strategy, GenerationStrategy::SemanticProvider)
+                            && super::numeric::check_bounds(&check_constraints).is_some()
+                            && semantic_type != SemanticType::BooleanFlag))
+                {
+                    use rand::Rng;
+                    let domain = Ticks::for_range(column, &check_constraints, None, None);
+                    let offset = domain.map_or(0, |d| {
+                        let mut streams = RandomStreams::new(seed, generator_version);
+                        let rng = streams.stream(table_name, 0, 0, "integer-key", col_name);
+                        let start = if d.low <= 0 && d.high > 0 {
+                            rng.random_range(1..=d.high)
+                        } else {
+                            rng.random_range(d.low..=d.high)
+                        };
+                        (i128::from(start) - i128::from(d.low)) as u64
+                    });
+                    GenerationStrategy::UniqueInteger { domain, offset }
+                } else {
+                    strategy
+                };
+
                 // Explicit NULL suppresses a database default. Preserve the old
                 // draw only when replaying a pre-v5 lock.
                 let omitted = matches!(
@@ -839,14 +914,18 @@ fn sqlite_unix_time(schema: &DatabaseSchema, column: &Column, semantic: Semantic
 fn unique_text(table: &Table, column: &Column, semantic: SemanticType) -> bool {
     (semantic == SemanticType::Unknown || semantic.is_label())
         && column.data_type.is_string()
-        && (table
-            .primary_key
-            .as_ref()
-            .is_some_and(|pk| pk.columns.as_slice() == [column.name.as_str()])
-            || table
-                .unique_constraints
-                .iter()
-                .any(|u| u.columns.as_slice() == [column.name.as_str()]))
+        && single_key(table, column)
+}
+
+fn single_key(table: &Table, column: &Column) -> bool {
+    table
+        .primary_key
+        .as_ref()
+        .is_some_and(|pk| pk.columns.as_slice() == [column.name.as_str()])
+        || table
+            .unique_constraints
+            .iter()
+            .any(|u| u.columns.as_slice() == [column.name.as_str()])
 }
 
 /// Keep simple locks readable by earlier clients. Check the selected tables

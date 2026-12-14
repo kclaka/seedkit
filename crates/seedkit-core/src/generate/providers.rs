@@ -514,7 +514,7 @@ pub fn generate_localized(
     })
 }
 
-/// Compute safe f64 bounds from CHECK constraints, clamping if they conflict.
+/// Legacy provider windows for replay. V6 enforces checks in the typed generation plan.
 fn compute_numeric_bounds_f64(
     default_min: f64,
     default_max: f64,
@@ -546,7 +546,7 @@ fn compute_numeric_bounds_f64(
     (min, max)
 }
 
-/// Compute safe i64 bounds from CHECK constraints.
+/// Preserve V1–V5 draws while avoiding overflow at integer limits.
 fn compute_numeric_bounds_i64(
     default_min: i64,
     default_max: i64,
@@ -557,9 +557,11 @@ fn compute_numeric_bounds_i64(
     for c in constraints {
         match c {
             ParsedCheck::GreaterThanOrEqual { value, .. } => min = min.max(*value as i64),
-            ParsedCheck::GreaterThan { value, .. } => min = min.max(*value as i64 + 1),
+            ParsedCheck::GreaterThan { value, .. } => {
+                min = min.max((*value as i64).saturating_add(1))
+            }
             ParsedCheck::LessThanOrEqual { value, .. } => max = max.min(*value as i64),
-            ParsedCheck::LessThan { value, .. } => max = max.min(*value as i64 - 1),
+            ParsedCheck::LessThan { value, .. } => max = max.min((*value as i64).saturating_sub(1)),
             ParsedCheck::Between { low, high, .. } => {
                 min = min.max(low.ceil() as i64);
                 max = max.min(high.floor() as i64);
@@ -573,7 +575,7 @@ fn compute_numeric_bounds_i64(
             min,
             max
         );
-        max = min + 100;
+        max = min.saturating_add(100);
     }
     (min, max)
 }

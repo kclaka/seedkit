@@ -3,7 +3,8 @@
 use std::collections::{BTreeMap, HashMap};
 
 use anyhow::{ensure, Context, Result};
-use rand::{rngs::StdRng, Rng, SeedableRng};
+use rand::{Rng, SeedableRng};
+use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
@@ -312,17 +313,17 @@ impl<'a> Parents<'a> {
     }
 }
 
-fn rng_for(seed: u64, table: &str, column: &str) -> StdRng {
+fn rng_for(seed: u64, table: &str, column: &str) -> ChaCha12Rng {
     let mut domain = Sha256::new();
     domain.update(seed.to_le_bytes());
     for name in [table, column] {
         domain.update((name.len() as u64).to_le_bytes());
         domain.update(name.as_bytes());
     }
-    StdRng::from_seed(domain.finalize().into())
+    ChaCha12Rng::from_seed(domain.finalize().into())
 }
 
-fn pick(candidates: &mut Vec<Value>, distinct: bool, rng: &mut StdRng) -> Option<Value> {
+fn pick(candidates: &mut Vec<Value>, distinct: bool, rng: &mut ChaCha12Rng) -> Option<Value> {
     if candidates.is_empty() {
         return None;
     }

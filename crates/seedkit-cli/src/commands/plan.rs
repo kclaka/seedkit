@@ -271,6 +271,17 @@ impl Report {
     ) {
         let name = &table.name;
         for c in &selected.column_plans {
+            let range = matches!(c.strategy, GenerationStrategy::Range { .. })
+                && plan.generator_version
+                    == seedkit_core::generate::random::GeneratorVersion::DomainsV6;
+            let ticks = c.range_ticks(&table.columns[&c.column_name]);
+            if range && ticks.is_none() {
+                self.errors.push(format!(
+                    "No representable numeric value for {name}.{} within its range and checks",
+                    c.column_name
+                ));
+                continue;
+            }
             if uniqueness(
                 table,
                 std::slice::from_ref(&c.column_name),
@@ -279,8 +290,25 @@ impl Report {
             {
                 continue;
             }
-            if let Some(n) = c.distinct_capacity().filter(|&n| n < selected.row_count) {
-                let needed = plan.non_null_demand(selected, c, 0);
+            let capacity = if range {
+                ticks.and_then(|d| usize::try_from(d.count()).ok())
+            } else {
+                c.distinct_capacity()
+            };
+            if let Some(n) = capacity.filter(|&n| n < selected.row_count) {
+                let mut needed = plan.non_null_demand(selected, c, 0);
+                if let GenerationStrategy::UniqueInteger {
+                    domain: Some(domain),
+                    ..
+                } = c.strategy
+                {
+                    needed += selected
+                        .records
+                        .iter()
+                        .filter_map(|r| r.get(&c.column_name)?.as_int())
+                        .filter(|n| (domain.low..=domain.high).contains(n))
+                        .count();
+                }
                 if needed > n {
                     self.errors.push(format!(
                         "{name}.{} expects {needed} distinct non-NULL values but has at most {n}.",
