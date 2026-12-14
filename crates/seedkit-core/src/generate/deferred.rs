@@ -112,7 +112,7 @@ impl Assignment<'_> {
         let rng = streams.stream(&edge.source_table, row, attempt, "deferred", &self.key);
         let target = &edge.target_table;
         let unique_self = target == &edge.source_table && self.mode != KeyMode::Ordinary;
-        let pick = |len: usize, rng: &mut rand::rngs::StdRng| {
+        let pick = |len: usize, rng: &mut RandomStreams| {
             if len == 0 || (unique_self && len == 1) {
                 return None;
             }

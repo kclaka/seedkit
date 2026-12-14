@@ -94,8 +94,6 @@ impl NumericFallback {
     }
 }
 
-/// Prefer modest nonnegative values. When a CHECK requires another interval,
-/// sample near its closest endpoint without widening the legal range.
 /// The inclusive numeric range a column's CHECK constraints allow, or `None`
 /// when they don't bound it numerically.
 pub fn check_bounds(checks: &[ParsedCheck]) -> Option<(f64, f64)> {
@@ -129,5 +127,72 @@ fn window(low: f64, high: f64) -> Option<(f64, f64)> {
         Some(((high - 10_000.0).max(low), high))
     } else {
         Some((start, (start + 10_000.0).min(high)))
+    }
+}
+
+/// A finite lattice of representable values. BIGINT needs 65 bits for its cardinality.
+#[derive(Clone, Copy, Debug)]
+pub struct Ticks {
+    pub low: i64,
+    pub high: i64,
+    pub scale: Option<u32>,
+}
+
+impl Ticks {
+    pub fn for_range(
+        col: &Column,
+        checks: &[ParsedCheck],
+        range: Option<(f64, f64)>,
+        scale: Option<u32>,
+    ) -> Option<Self> {
+        let (mut lo, mut hi) = match NumericFallback::for_column(col)? {
+            NumericFallback::Integer { min, max } => (i128::from(min), i128::from(max)),
+            _ => {
+                let digits = col
+                    .numeric_precision
+                    .map(|p| {
+                        p.saturating_sub(col.numeric_scale.unwrap_or(0))
+                            .saturating_add(scale.unwrap_or(0))
+                    })
+                    .unwrap_or(15)
+                    .min(15);
+                let limit = 10_i128.pow(digits) - 1;
+                (-limit, limit)
+            }
+        };
+        let (mut a, mut b) = check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+        if let Some((min, max)) = range {
+            a = a.max(min);
+            b = b.min(max);
+        }
+        let factor = 10_f64.powi(scale.unwrap_or(0) as i32);
+        // Compare the rescaled endpoint too. For example 0.29*100 can round down.
+        if a.is_finite() {
+            let n = (a * factor).floor() as i128;
+            lo = lo.max(n.saturating_add(i128::from((n as f64) / factor < a)));
+        }
+        if b.is_finite() {
+            let n = (b * factor).ceil() as i128;
+            hi = hi.min(n.saturating_sub(i128::from((n as f64) / factor > b)));
+        }
+        (lo <= hi).then_some(Self {
+            low: lo as i64,
+            high: hi as i64,
+            scale,
+        })
+    }
+
+    pub fn count(self) -> u128 {
+        (i128::from(self.high) - i128::from(self.low) + 1) as u128
+    }
+
+    pub fn value(self, n: i64) -> Value {
+        match self.scale {
+            Some(places) => Value::Float(n as f64 / 10_f64.powi(places as i32)),
+            None => Value::Int(n),
+        }
+    }
+    pub fn sample(self, rng: &mut impl Rng) -> Value {
+        self.value(rng.random_range(self.low..=self.high))
     }
 }

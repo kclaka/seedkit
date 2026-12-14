@@ -647,3 +647,27 @@ async fn middle_names_and_secondary_address_lines_are_independent() {
     }
     assert_eq!(fixture.count("SELECT count(*) FROM orders WHERE shipping_address_line_1 = shipping_address_line_2").await,0);
 }
+
+#[tokio::test]
+async fn unique_numeric_domains_match_the_storage_type() {
+    let fixture=Fixture::new("CREATE TABLE items (quantity INTEGER NOT NULL UNIQUE CHECK(quantity >= 2.5), CONSTRAINT upper_q CHECK(quantity <= 5.5));","").await;
+    fixture.insert(&["--rows", "3"]);
+    assert_eq!(
+        fixture
+            .count("SELECT count(*) FROM items WHERE quantity IN (3,4,5)")
+            .await,
+        3
+    );
+    let small = Fixture::new(
+        "CREATE TABLE coupons(code REAL NOT NULL UNIQUE);",
+        "[columns.'coupons.code']\nvalues=[1.0e-12,2.0e-12]",
+    )
+    .await;
+    small.insert(&["--rows", "2"]);
+    assert_eq!(
+        small
+            .count("SELECT COUNT(DISTINCT code) FROM coupons")
+            .await,
+        2
+    );
+}

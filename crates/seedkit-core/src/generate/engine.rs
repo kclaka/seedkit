@@ -1,6 +1,5 @@
 use crate::generate::random::{GeneratorVersion, RandomStreams};
 use indexmap::IndexMap;
-use rand::rngs::StdRng;
 use rand::Rng;
 use std::borrow::Cow;
 use tracing::{debug, warn};
@@ -40,16 +39,17 @@ pub struct DeferredUpdate {
 /// Progress reporting batch size — avoids terminal I/O overhead on every row.
 const PROGRESS_BATCH_SIZE: usize = 100;
 
+pub type Progress<'a> = Option<&'a dyn Fn(&str, usize, usize)>;
+
 /// Execute a generation plan and produce all the data.
 ///
 /// Omitted auto-increment keys have logical IDs starting at `sequence_offset + 1`.
 /// Direct insertion resolves them to the keys the database assigns. Standalone
 /// exports require the destination to allocate the planned IDs in row order.
-#[allow(clippy::type_complexity)]
 pub fn execute_plan(
     plan: &GenerationPlan,
     schema: &DatabaseSchema,
-    progress_callback: Option<&dyn Fn(&str, usize, usize)>,
+    progress_callback: Progress<'_>,
 ) -> Result<GeneratedData> {
     super::deferred::validate(plan, schema)?;
     let mut streams = RandomStreams::new(plan.seed, plan.generator_version);
@@ -127,9 +127,18 @@ pub fn execute_plan(
         } else {
             table_plan
         };
+        let mut layout = Layout::new(
+            table_plan,
+            schema,
+            &unique_tracker,
+            plan.generator_version,
+            &streams,
+        )?;
+        streams.prepare(table_plan);
         for row_idx in 0..table_plan.row_count {
             let row = generate_row(
                 table_plan,
+                &layout,
                 row_idx,
                 &mut streams,
                 &fk_pool,
@@ -142,6 +151,7 @@ pub fn execute_plan(
                 },
             )?;
 
+            layout.accept(&row, row_idx, table_plan);
             table_rows.push(row);
             rows_generated += 1;
 
@@ -268,13 +278,193 @@ fn unique_text(index: usize, offset: u64, min: usize, max: Option<u32>) -> Value
     Value::String(Cow::Owned(format!("{key:0>min$}")))
 }
 
+struct Field<'a> {
+    column: Option<&'a crate::schema::types::Column>,
+    unique: bool,
+    ticks: Option<super::numeric::Ticks>,
+    bounds: Option<(f64, f64)>,
+    sequence: Option<Sequence>,
+}
+
+/// Only advance after accepting the complete row. A retry, pinned record
+/// or NULL must not consume a position in a finite key space.
+struct Sequence {
+    domain: super::numeric::Ticks,
+    offset: u64,
+    cursor: u128,
+    pinned: std::collections::HashSet<i64>,
+}
+impl Sequence {
+    fn value(&self) -> Option<i64> {
+        (self.cursor < self.domain.count()).then(|| {
+            (self.domain.low as i128
+                + ((self.cursor + self.offset as u128) % self.domain.count()) as i128)
+                as i64
+        })
+    }
+    fn skip_pins(&mut self) {
+        while self.value().is_some_and(|v| self.pinned.contains(&v)) {
+            self.cursor += 1;
+        }
+    }
+}
+
+struct Layout<'a> {
+    fields: Vec<Field<'a>>,
+    composite_constraints: Vec<&'a Vec<String>>,
+}
+impl<'a> Layout<'a> {
+    fn new(
+        table_plan: &TableGenerationPlan,
+        schema: &'a DatabaseSchema,
+        unique_tracker: &UniqueTracker,
+        version: GeneratorVersion,
+        streams: &RandomStreams,
+    ) -> Result<Self> {
+        let mut composite_constraints = Vec::new();
+        if let Some(table) = schema.tables.get(&table_plan.table_name) {
+            for columns in table
+                .unique_constraints
+                .iter()
+                .filter(|u| !unique_tracker.is_partial(&table_plan.table_name, u))
+                .map(|u| &u.columns)
+                .chain(table.primary_key.iter().map(|pk| &pk.columns))
+            {
+                let grouped = columns.len() > 1
+                    || table_plan.column_plans.iter().any(|c| {
+                        matches!(c.strategy, GenerationStrategy::CompositeReference)
+                            && columns.contains(&c.column_name)
+                    });
+                if grouped && !composite_constraints.contains(&columns) {
+                    composite_constraints.push(columns);
+                }
+            }
+        }
+
+        let table = schema.tables.get(&table_plan.table_name);
+        let mut fields = Vec::with_capacity(table_plan.column_plans.len());
+        for c in &table_plan.column_plans {
+            let column = table.and_then(|t| t.columns.get(&c.column_name));
+            let unique = table.is_some_and(|t| {
+                let single = |cols: &[String]| cols == [c.column_name.as_str()];
+                t.primary_key.as_ref().is_some_and(|p| single(&p.columns))
+                    || t.unique_constraints
+                        .iter()
+                        .any(|u| single(&u.columns) && !unique_tracker.is_partial(&t.name, u))
+            });
+            let ticks = column.and_then(|col| c.range_ticks(col));
+            let no_value = || SeedKitError::Config {
+                message: format!(
+                    "No representable numeric value for {}.{} within its range and checks",
+                    table_plan.table_name, c.column_name
+                ),
+            };
+            if version == GeneratorVersion::DomainsV6
+                && matches!(c.strategy, GenerationStrategy::Range { .. })
+                && ticks.is_none()
+            {
+                return Err(no_value());
+            }
+            // Changing column order or adding an unrelated field must not
+            // change a sequence or consume any row's random draws.
+            let key_offset =
+                || streams.field_key(&table_plan.table_name, "unique-key", &c.column_name);
+            let sequence_domain = match &c.strategy {
+                GenerationStrategy::UniqueInteger { domain, offset } => {
+                    Some((domain.ok_or_else(no_value)?, *offset))
+                }
+                GenerationStrategy::Range { .. }
+                    if unique && version == GeneratorVersion::DomainsV6 =>
+                {
+                    Some((ticks.ok_or_else(no_value)?, key_offset()))
+                }
+                GenerationStrategy::EnumValue { values }
+                    if unique && version == GeneratorVersion::DomainsV6 && !values.is_empty() =>
+                {
+                    Some((
+                        super::numeric::Ticks {
+                            low: 0,
+                            high: values.len() as i64 - 1,
+                            scale: None,
+                        },
+                        key_offset(),
+                    ))
+                }
+                _ => None,
+            };
+            let sequence = if let Some((domain, offset)) = sequence_domain {
+                let pinned = table_plan
+                    .records
+                    .iter()
+                    .filter_map(|r| {
+                        let v = r.get(&c.column_name)?;
+                        match (&c.strategy, v) {
+                            (GenerationStrategy::EnumValue { values }, Value::String(s)) => values
+                                .iter()
+                                .position(|v| v == s.as_ref())
+                                .map(|i| i as i64),
+                            (_, Value::Float(f)) => {
+                                Some((f * 10_f64.powi(domain.scale.unwrap_or(0) as i32)).round()
+                                    as i64)
+                            }
+                            (_, Value::Int(i)) => {
+                                i.checked_mul(10i64.pow(domain.scale.unwrap_or(0)))
+                            }
+                            _ => None,
+                        }
+                    })
+                    .collect();
+                let mut seq = Sequence {
+                    domain,
+                    offset,
+                    cursor: 0,
+                    pinned,
+                };
+                seq.skip_pins();
+                Some(seq)
+            } else {
+                None
+            };
+            fields.push(Field {
+                column,
+                unique,
+                ticks,
+                bounds: super::numeric::check_bounds(&c.check_constraints),
+                sequence,
+            });
+        }
+        Ok(Self {
+            fields,
+            composite_constraints,
+        })
+    }
+
+    fn accept(&mut self, row: &IndexMap<String, Value>, index: usize, table: &TableGenerationPlan) {
+        for (field, col) in self.fields.iter_mut().zip(&table.column_plans) {
+            if let Some(seq) = &mut field.sequence {
+                if !table
+                    .records
+                    .get(index)
+                    .is_some_and(|r| r.contains_key(&col.column_name))
+                    && row.get(&col.column_name).is_some_and(|v| !v.is_null())
+                {
+                    seq.cursor += 1;
+                    seq.skip_pins();
+                }
+            }
+        }
+    }
+}
+
 /// Generate a single row for a table, with full retry for composite unique
 /// constraint collisions.
 ///
 /// The outer loop retries the entire row if a composite constraint fires.
 /// Single-column unique constraints are retried at the column level (cheaper).
+#[allow(clippy::too_many_arguments)]
 fn generate_row(
     table_plan: &TableGenerationPlan,
+    layout: &Layout,
     row_index: usize,
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
@@ -282,30 +472,12 @@ fn generate_row(
     schema: &DatabaseSchema,
     settings: RowSettings,
 ) -> Result<IndexMap<String, Value>> {
-    let mut composite_constraints = Vec::new();
-    if let Some(table) = schema.tables.get(&table_plan.table_name) {
-        for columns in table
-            .unique_constraints
-            .iter()
-            .filter(|u| !unique_tracker.is_partial(&table_plan.table_name, u))
-            .map(|u| &u.columns)
-            .chain(table.primary_key.iter().map(|pk| &pk.columns))
-        {
-            let grouped = columns.len() > 1
-                || table_plan.column_plans.iter().any(|c| {
-                    matches!(c.strategy, GenerationStrategy::CompositeReference)
-                        && columns.contains(&c.column_name)
-                });
-            if grouped && !composite_constraints.contains(&columns) {
-                composite_constraints.push(columns);
-            }
-        }
-    }
-
+    let composite_constraints = &layout.composite_constraints;
     let mut attempts = 0;
     loop {
         let row = generate_row_candidate(
             table_plan,
+            layout,
             (row_index, attempts),
             streams,
             fk_pool,
@@ -333,7 +505,7 @@ fn generate_row(
 
         // Check all composite unique constraints against the candidate row.
         let mut collision = false;
-        for columns in &composite_constraints {
+        for columns in composite_constraints {
             let values: Vec<&Value> = columns.iter().filter_map(|col| row.get(col)).collect();
 
             if values.len() == columns.len()
@@ -379,8 +551,10 @@ fn generate_row(
 }
 
 /// Generate a single candidate row (columns only, no composite unique check).
+#[allow(clippy::too_many_arguments)]
 fn generate_row_candidate(
     table_plan: &TableGenerationPlan,
+    layout: &Layout,
     (row_index, attempt): (usize, usize),
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
@@ -393,12 +567,13 @@ fn generate_row_candidate(
         locale,
         version,
     } = settings;
-    let mut row = IndexMap::new();
+    let mut row = IndexMap::with_capacity(layout.fields.len());
 
     // First pass: generate correlated groups
     let mut correlated_values: IndexMap<String, Value> = IndexMap::new();
-    for group_plan in &table_plan.correlation_groups {
-        let rng = streams.stream(
+    for (i, group_plan) in table_plan.correlation_groups.iter().enumerate() {
+        let rng = streams.field(
+            table_plan.column_plans.len() + i,
             &table_plan.table_name,
             row_index,
             attempt,
@@ -414,8 +589,18 @@ fn generate_row_candidate(
     }
 
     let record = table_plan.records.get(row_index);
-    for col_plan in &table_plan.column_plans {
+    for (i, col_plan) in table_plan.column_plans.iter().enumerate() {
         if let Some(value) = record.and_then(|r| r.get(&col_plan.column_name)) {
+            if version == GeneratorVersion::DomainsV6
+                && layout.fields[i].bounds.is_some_and(|b| outside(value, b))
+            {
+                return Err(SeedKitError::Config {
+                    message: format!(
+                        "Scenario value outside CHECK bounds for {}.{} at row {row_index}",
+                        table_plan.table_name, col_plan.column_name
+                    ),
+                });
+            }
             if unique_tracker.contains(
                 &table_plan.table_name,
                 std::slice::from_ref(&col_plan.column_name),
@@ -436,7 +621,16 @@ fn generate_row_candidate(
         if matches!(col_plan.strategy, GenerationStrategy::CompositeReference) {
             continue;
         }
-        let rng = streams.stream(
+        let field = &layout.fields[i];
+        if matches!(
+            col_plan.strategy,
+            GenerationStrategy::AutoIncrement | GenerationStrategy::Skip
+        ) && col_plan.null_probability == 0.0
+        {
+            continue;
+        }
+        let rng = streams.field(
+            i,
             &table_plan.table_name,
             row_index,
             attempt,
@@ -448,10 +642,7 @@ fn generate_row_candidate(
             continue;
         }
 
-        let column = schema
-            .tables
-            .get(&table_plan.table_name)
-            .and_then(|t| t.columns.get(&col_plan.column_name));
+        let column = field.column;
         let max_chars = column
             .filter(|c| c.data_type.is_string())
             .and_then(|c| c.max_length)
@@ -484,7 +675,7 @@ fn generate_row_candidate(
             Value::Bool(b) if integer && version.uses_constraints() => Value::Int(i64::from(b)),
             other => other,
         };
-        let provider_value = |rng: &mut StdRng, index| {
+        let provider_value = |rng: &mut RandomStreams, index| {
             if let Some(allowed) = &col_plan.allowed_values {
                 use rand::prelude::IndexedRandom;
                 return allowed
@@ -558,6 +749,9 @@ fn generate_row_candidate(
                 GenerationStrategy::Pattern(pattern) => {
                     return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
                 }
+                GenerationStrategy::Range { .. } if version == GeneratorVersion::DomainsV6 => {
+                    return Ok(field.ticks.expect("validated range").sample(rng))
+                }
                 GenerationStrategy::Range { min, max, decimals } => {
                     return Ok(sample_range(rng, *min, *max, *decimals))
                 }
@@ -578,15 +772,36 @@ fn generate_row_candidate(
                         col_plan.semantic_type,
                         rng,
                         index,
-                        &col_plan.check_constraints,
+                        if version == GeneratorVersion::DomainsV6 {
+                            &[]
+                        } else {
+                            &col_plan.check_constraints
+                        },
                         base_time,
                     ),
                     max_chars,
                 )))
             }
         };
+        if let Some(seq) = &field.sequence {
+            let n = seq.value().ok_or_else(|| SeedKitError::UniqueExhausted {
+                table: table_plan.table_name.clone(),
+                column: col_plan.column_name.clone(),
+                row_index,
+                max_retries: 0,
+            })?;
+            let value = match &col_plan.strategy {
+                GenerationStrategy::EnumValue { values } => {
+                    Value::String(values[n as usize].clone().into())
+                }
+                _ => seq.domain.value(n),
+            };
+            row.insert(col_plan.column_name.clone(), value);
+            continue;
+        }
         let value = match &col_plan.strategy {
             GenerationStrategy::CompositeReference => unreachable!("assigned as a tuple"),
+            GenerationStrategy::UniqueInteger { .. } => unreachable!("assigned from sequence"),
             GenerationStrategy::AutoIncrement => {
                 // Skip — database handles this
                 continue;
@@ -700,7 +915,7 @@ fn generate_row_candidate(
         // Database constraints outrank realistic ranges: a semantic or
         // correlated number outside the column's CHECK bounds is regenerated,
         // and if that keeps missing, drawn from within the bounds.
-        let mut value = match crate::generate::numeric::check_bounds(&col_plan.check_constraints) {
+        let mut value = match field.bounds {
             Some(bounds)
                 if outside(&value, bounds)
                     && matches!(
@@ -710,7 +925,9 @@ fn generate_row_candidate(
                     ) =>
             {
                 let mut fixed = None;
-                if matches!(col_plan.strategy, GenerationStrategy::SemanticProvider) {
+                if version != GeneratorVersion::DomainsV6
+                    && matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
+                {
                     for _ in 0..BOUNDED_RETRIES {
                         let candidate = provider_value(rng, row_index)?;
                         if !outside(&candidate, bounds) {
@@ -719,11 +936,7 @@ fn generate_row_candidate(
                         }
                     }
                 }
-                let kind = schema
-                    .tables
-                    .get(&table_plan.table_name)
-                    .and_then(|t| t.columns.get(&col_plan.column_name))
-                    .and_then(crate::generate::numeric::NumericFallback::for_column);
+                let kind = column.and_then(crate::generate::numeric::NumericFallback::for_column);
                 match (fixed, kind) {
                     (Some(candidate), _) => candidate,
                     (None, Some(kind)) => kind
@@ -742,17 +955,8 @@ fn generate_row_candidate(
         };
 
         // Single-column unique constraint check with retry
-        if let Some(table) = schema.tables.get(&table_plan.table_name) {
-            let needs_unique = table
-                .unique_constraints
-                .iter()
-                .filter(|uc| !unique_tracker.is_partial(&table_plan.table_name, uc))
-                .any(|uc| uc.columns.len() == 1 && uc.columns[0] == col_plan.column_name)
-                || table.primary_key.as_ref().is_some_and(|pk| {
-                    pk.columns.len() == 1 && pk.columns[0] == col_plan.column_name
-                });
-
-            if needs_unique && !value.is_null() {
+        {
+            if field.unique && !value.is_null() {
                 let mut col_attempts = 0;
                 while unique_tracker.contains(
                     &table_plan.table_name,
@@ -789,10 +993,36 @@ fn generate_row_candidate(
                                 target_table: referenced_table.clone(),
                                 target_column: referenced_column.clone(),
                             })?,
+                        GenerationStrategy::Distribution { distribution }
+                            if version == GeneratorVersion::DomainsV6 =>
+                        {
+                            storage_value(fit_length(
+                                generate_from_distribution(distribution, rng),
+                                max_chars,
+                            ))
+                        }
+                        GenerationStrategy::EnumValue { values }
+                            if version == GeneratorVersion::DomainsV6 =>
+                        {
+                            Value::String(values[rng.random_range(0..values.len())].clone().into())
+                        }
                         _ => provider_value(rng, row_index + col_attempts)?,
                     };
                 }
             }
+        }
+
+        if !value.is_null()
+            && (field.bounds.is_some_and(|b| outside(&value, b))
+                || matches!(&col_plan.strategy,GenerationStrategy::EnumValue{values} if !matches!(&value, Value::String(s) if values.iter().any(|v|v==s.as_ref())))
+                || matches!(&col_plan.strategy,GenerationStrategy::Distribution{distribution:ColumnDistribution::Numeric{..}} if !matches!(value,Value::Int(_)|Value::Float(_))))
+        {
+            return Err(SeedKitError::Config {
+                message: format!(
+                    "Generated value violates the type or CHECK bounds of {}.{} at row {row_index}. If replaying an old lock, generate a fresh lock",
+                    table_plan.table_name, col_plan.column_name
+                ),
+            });
         }
 
         // Relative dates can cross a storage boundary even with a valid pin.

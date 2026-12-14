@@ -3,7 +3,8 @@
 use std::collections::BTreeSet;
 
 use anyhow::{bail, ensure, Context, Result};
-use rand::{rngs::StdRng, seq::SliceRandom, SeedableRng};
+use rand::{seq::SliceRandom, SeedableRng};
+use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use sqlx::{AnyConnection, Connection, Row};
@@ -122,7 +123,7 @@ pub async fn load(
             let mut domain = Sha256::new();
             domain.update(plan.seed.to_le_bytes());
             domain.update(serde_json::to_vec(spec)?);
-            tuples.shuffle(&mut StdRng::from_seed(domain.finalize().into()));
+            tuples.shuffle(&mut ChaCha12Rng::from_seed(domain.finalize().into()));
 
             // A unique source projection may require distinct values even when
             // several complete parent tuples share that projection.

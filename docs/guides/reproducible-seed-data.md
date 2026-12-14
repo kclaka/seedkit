@@ -122,6 +122,14 @@ Locks from SeedKit 2.1.2 and earlier (`fields-v2`, `sequential-v1`, or no genera
 
 Generators from `ratios-v3` onward scale each table using its parent’s final row count. The same example creates 20 teams and 60 members. To adopt these rules, generate a new lock with `--subset` and omit `--from-lock`.
 
+## Numeric domains and field streams
+
+New plans that need bounded numeric generation, configured ranges or unique numeric, enum or sampled fields can write `domains-v6` locks. Use the same SeedKit version across your team. Earlier releases cannot read this generator name.
+
+For an unclassified unique integer, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
+
+V6 derives a random key per column or related group and separates rows and retries. A unique range or enum starts at a position derived from the seed, table and column. Two columns with a small set of values can still start at the same position by chance. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
+
 ## Merge conflicts
 
 Don't resolve a conflict in `seedkit.lock` by hand. Take one side, then replay it against the merged schema to record the new snapshot:

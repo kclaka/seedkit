@@ -32,6 +32,8 @@ clap = { version = "4", features = ["derive", "env"] }
 # Fake data
 fake = { version = "4", features = ["chrono", "uuid"] }
 rand = "0.9"
+rand_chacha = "0.9"
+rand_xoshiro = "0.7"
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

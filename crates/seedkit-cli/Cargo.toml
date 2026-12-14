@@ -35,3 +35,6 @@ sqlx.workspace = true
 tempfile.workspace = true
 url.workspace = true
 toml.workspace = true
+
+[dev-dependencies]
+sha2.workspace = true
