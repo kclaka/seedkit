@@ -643,11 +643,10 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
 
     // Phase 4: Output
     let is_direct = args.output.as_deref() == Some("direct");
-    if args.copy
-        && (is_direct
-            || schema.database_type != DatabaseType::PostgreSQL
-            || !matches!(args.output_format(), OutputFormat::Sql))
-    {
+    let use_copy = args.copy
+        && schema.database_type == DatabaseType::PostgreSQL
+        && matches!(args.output_format(), OutputFormat::Sql);
+    if args.copy && !use_copy {
         eprintln!("Warning: --copy applies only to PostgreSQL SQL output; ignoring it");
     }
 
@@ -662,18 +661,25 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         );
 
         pb4.set_message("Inserting into database...");
-        output::direct::insert_direct_with_offset(
-            &data,
-            schema,
-            db_url,
-            plan.sequence_offset,
-            Some(&|current, _total| {
-                pb4.set_position(current as u64);
-            }),
-        )
-        .await
-        .map_err(insert_error)?;
-
+        let progress = |current: usize, _total: usize| pb4.set_position(current as u64);
+        let copied = use_copy
+            && output::direct::try_postgres_copy(&data, schema, db_url, Some(&progress))
+                .await
+                .map_err(insert_error)?;
+        if !copied {
+            if use_copy {
+                eprintln!("Using INSERT to preserve key mapping, defaults or row security.");
+            }
+            output::direct::insert_direct_with_offset(
+                &data,
+                schema,
+                db_url,
+                plan.sequence_offset,
+                Some(&progress),
+            )
+            .await
+            .map_err(insert_error)?;
+        }
         pb4.finish_with_message(format!(
             "Inserting into database... ✓ ({} rows)",
             total_rows

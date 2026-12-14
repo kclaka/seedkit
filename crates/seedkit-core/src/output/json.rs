@@ -24,14 +24,37 @@ pub fn write_json<W: Write>(writer: &mut W, data: &GeneratedData) -> Result<()> 
         let safe_table_key = json_key(table_name)?;
         write_str(writer, &format!("  {}: [\n", safe_table_key))?;
 
+        let keys = rows
+            .first()
+            .into_iter()
+            .flat_map(|row| row.keys())
+            .map(|name| Ok((name, json_key(name)?)))
+            .collect::<Result<Vec<_>>>()?;
         for (row_idx, row) in rows.iter().enumerate() {
             write_str(writer, "    {")?;
 
             let col_count = row.len();
             for (col_idx, (col_name, value)) in row.iter().enumerate() {
-                let safe_col_key = json_key(col_name)?;
-                let val_str = json_value(value)?;
-                write_str(writer, &format!("\n      {}: {}", safe_col_key, val_str))?;
+                let fallback;
+                let key = if let Some((_, key)) =
+                    keys.get(col_idx).filter(|(name, _)| *name == col_name)
+                {
+                    key
+                } else {
+                    fallback = json_key(col_name)?;
+                    &fallback
+                };
+                write!(writer, "\n      {key}: ").context("writing JSON key")?;
+                match value {
+                    Value::Null => writer.write_all(b"null").context("writing null")?,
+                    Value::Bool(b) => write!(writer, "{b}").context("writing bool")?,
+                    Value::Int(n) => write!(writer, "{n}").context("writing integer")?,
+                    Value::String(s) => serde_json::to_writer(&mut *writer, s)
+                        .map_err(|e| SeedKitError::Other(e.to_string()))?,
+                    Value::Json(j) => serde_json::to_writer(&mut *writer, j)
+                        .map_err(|e| SeedKitError::Other(e.to_string()))?,
+                    _ => write_str(writer, &json_value(value)?)?,
+                }
                 if col_idx < col_count - 1 {
                     write_str(writer, ",")?;
                 }

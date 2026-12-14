@@ -101,6 +101,8 @@ peggie.goodwin@example.com,Peggie,Goodwin,Perry stad,2026-11-11 16:46:48
 nya.prohaska.1@example.com,Nya,Prohaska,Okuneva burgh,2026-08-15 18:18:48
 ```
 
+A single CSV includes the final foreign keys for circular relationships. Directory output keeps the initial rows and writes the changes to `_deferred_updates.csv`. SQL and COPY exports need a primary key to identify each row that needs an update.
+
 For tools that expect one table per file, such as `\copy`, `LOAD DATA`, or a spreadsheet, give a directory instead:
 
 ```sh
@@ -117,6 +119,8 @@ seedkit generate --rows 1000 --output direct
 ```
 
 SeedKit inserts the rows itself, in one transaction. It reads back the keys the database assigns and uses them for child rows and deferred cycle updates, so this works on a database that already has data. If anything fails, the transaction rolls back.
+
+For large PostgreSQL loads, try `seedkit generate --rows 100000 --output direct --copy`. SeedKit sends batches with `COPY FROM STDIN` in one transaction. It switches to `INSERT` before loading if it needs to map generated keys, resolve cycles, handle default-only rows, reconcile explicit sequence values, or respect active row security. A failed COPY rolls back the load.
 
 To empty the tables first, use [`seedkit reset`](/guides/reset-and-reseed-database.md).
 

@@ -186,3 +186,81 @@ async fn postgres_distinguishes_not_null_from_table_checks_and_reports_duplicate
         .await
         .unwrap();
 }
+
+#[tokio::test]
+async fn postgres_copy_roundtrips_and_refuses_partial_loads() {
+    let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let ns = format!("copy_{}", std::process::id());
+    sqlx::raw_sql(&format!("CREATE SCHEMA {ns};
+        CREATE TABLE {ns}.items (id SERIAL PRIMARY KEY, label TEXT NOT NULL, code INTEGER NOT NULL UNIQUE);"))
+        .execute(&pool).await.unwrap();
+    std::fs::write(
+        dir.path().join("seedkit.toml"),
+        r#"[columns."items.label"]
+values = ["one\ttwo\nthree\\N"]"#,
+    )
+    .unwrap();
+    let args = [
+        "generate", "--schema", &ns, "--rows", "2001", "--seed", "42", "--copy", "--output",
+        "direct",
+    ];
+    let first = run(dir.path(), &url, &args);
+    let msg = String::from_utf8_lossy(&first.stderr);
+    assert!(
+        first.status.success() && !msg.contains("Using INSERT") && !msg.contains("ignoring"),
+        "{msg}"
+    );
+    // Make the conflict occur only after the first two chunks.
+    sqlx::query(&format!("DELETE FROM {ns}.items WHERE id < 2001"))
+        .execute(&pool)
+        .await
+        .unwrap();
+    let second = run(dir.path(), &url, &args);
+    assert!(!second.status.success());
+    assert!(
+        String::from_utf8_lossy(&second.stderr).contains("duplicate key"),
+        "{second:?}"
+    );
+    let rows = sqlx::query_scalar::<_, String>(&format!("SELECT label FROM {ns}.items"))
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, ["one\ttwo\nthree\\N"]);
+
+    // The referenced sequence has gaps. Logical keys still map to the correct row.
+    sqlx::raw_sql(&format!(
+        "ALTER SEQUENCE {ns}.items_id_seq INCREMENT BY 7;
+        CREATE TABLE {ns}.details (item_id INT UNIQUE NOT NULL REFERENCES {ns}.items(id));"
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+    let fallback = run(
+        dir.path(),
+        &url,
+        &[
+            "generate", "--schema", &ns, "--rows", "97", "--seed", "43", "--copy", "--output",
+            "direct",
+        ],
+    );
+    let msg = String::from_utf8_lossy(&fallback.stderr);
+    assert!(
+        fallback.status.success() && msg.contains("Using INSERT"),
+        "{msg}"
+    );
+    let n = sqlx::query_scalar::<_, i64>(&format!(
+        "SELECT count(*) FROM {ns}.details WHERE item_id > 2001"
+    ))
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(n, 97);
+    sqlx::raw_sql(&format!("DROP SCHEMA {ns} CASCADE"))
+        .execute(&pool)
+        .await
+        .unwrap();
+}
