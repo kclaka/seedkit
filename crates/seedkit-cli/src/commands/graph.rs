@@ -11,11 +11,11 @@ use crate::args::GraphArgs;
 
 pub async fn run(args: &GraphArgs) -> Result<()> {
     let config = read_config(Path::new("."))?;
-    let (_, schema) = super::database::introspect(
+    let super::database::Resolved { schema, .. } = super::database::introspect(
         args.db.as_deref(),
         args.schema.as_deref(),
         config.as_ref(),
-        &args.schema_file,
+        &args.source,
     )
     .await?;
 

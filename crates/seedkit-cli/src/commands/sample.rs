@@ -23,7 +23,7 @@ pub async fn run(args: &SampleArgs) -> Result<()> {
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let (db_url, schema) = super::database::introspect(
+    let super::database::Resolved { db_url, schema, .. } = super::database::introspect(
         args.db.as_deref(),
         args.schema.as_deref(),
         config.as_ref(),

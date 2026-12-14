@@ -32,6 +32,18 @@ cargo test --test '*'
 docker-compose -f docker/docker-compose.test.yml down
 ```
 
+### Prisma fixtures
+
+CI uses Node.js 24 and a local Prisma install. To exercise the Prisma CLI and SQLite imports locally, run the following from the repository root.
+
+```bash
+export TEST_PRISMA_DIR="$(mktemp -d)"
+npm install --prefix "$TEST_PRISMA_DIR" --no-fund --no-audit prisma@7.10.1
+cargo test -p seedkit --test prisma
+```
+
+Without `TEST_PRISMA_DIR`, the CLI argument checks still run and the two tests that require Prisma skip their database work.
+
 ## Code Style
 
 - Run `cargo fmt --all` before committing

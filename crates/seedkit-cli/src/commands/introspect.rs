@@ -6,10 +6,10 @@ use seedkit_core::classify::rules::{classify_schema, classify_schema_for_version
 use crate::args::IntrospectArgs;
 
 pub async fn run(args: &IntrospectArgs) -> Result<()> {
-    let schema = super::database::introspect_configured(
+    let super::database::Resolved { schema, prisma, .. } = super::database::introspect_configured(
         args.db.as_deref(),
         args.schema.as_deref(),
-        &args.schema_file,
+        &args.source,
     )
     .await?;
 
@@ -24,6 +24,11 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
             println!("{}", json);
         }
         crate::args::IntrospectFormat::Table => {
+            let mut hints = std::collections::BTreeMap::new();
+            if let Some(models) = &prisma {
+                models.apply_defaults(&schema, &mut hints);
+                models.print_recipes();
+            }
             let classifications = if let Some(lock) = &lock {
                 let rules = classify_schema_for_version(&schema, lock.generator_version);
                 super::generate::restore_ai_from_lock(&rules, lock).0
@@ -68,11 +73,13 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
                         }
                     });
 
+                    let key = format!("{table_name}.{col_name}");
                     let semantic = lock
                         .as_ref()
                         .and_then(|lock| lock.config.column_overrides.as_ref())
-                        .and_then(|overrides| overrides.get(&format!("{table_name}.{col_name}")))
+                        .and_then(|overrides| overrides.get(&key))
                         .and_then(|saved| saved.semantic)
+                        .or_else(|| hints.get(&key).and_then(|hint| hint.semantic))
                         .or_else(|| {
                             classifications
                                 .get(&(table_name.clone(), col_name.clone()))
@@ -87,7 +94,7 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
                         Cell::new(if column.nullable { "YES" } else { "NO" }),
                         Cell::new(if is_pk { "PK" } else { "" }),
                         Cell::new(fk_target.as_deref().unwrap_or("")),
-                        Cell::new(&semantic),
+                        Cell::new(column.client_id.map_or(semantic, |id| format!("{id:?}"))),
                     ]);
                 }
 

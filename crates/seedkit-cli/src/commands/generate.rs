@@ -91,11 +91,15 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let (db_url, mut schema) = super::database::introspect(
+    let super::database::Resolved {
+        db_url,
+        mut schema,
+        prisma,
+    } = super::database::introspect(
         args.db.as_deref(),
         args.schema.as_deref(),
         config.as_ref(),
-        &args.schema_file,
+        &args.source,
     )
     .await?;
 
@@ -156,7 +160,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             .unwrap_or_default(),
     };
     let original_schema = (!relationships.is_empty()).then(|| schema.clone());
-    if args.schema_file.schema_file.is_some() && !relationships.is_empty() {
+    if args.source.offline() && !relationships.is_empty() {
         return Err(super::database::needs_database(
             "[[existing_parents]] reads parent keys from the database and",
         ));
@@ -269,10 +273,19 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             },
         )
     };
+    let fixture = match (&args.root, &prisma) {
+        (Some(root), Some(models)) => Some(models.fixture(root, args, &schema, row_count)?),
+        _ => None,
+    };
+    let (include, exclude) = if let Some((tables, _)) = &fixture {
+        (tables.clone(), Vec::new())
+    } else {
+        (include, exclude)
+    };
     let filtered_order =
         filter_insertion_order(&insertion_order.tables, &schema, &include, &exclude);
 
-    let column_overrides = match &restored_lock {
+    let mut column_overrides = match &restored_lock {
         Some(lf) => lf
             .config
             .column_overrides
@@ -286,8 +299,13 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             .unwrap_or_default(),
     };
 
+    if let (Some(models), None) = (&prisma, &restored_lock) {
+        models.apply_defaults(&schema, &mut column_overrides);
+    }
     let scenario = if let Some(lf) = &restored_lock {
         lf.scenario.clone()
+    } else if let Some((_, scenario)) = fixture {
+        Some(scenario)
     } else if let Some(name) = &args.scenario {
         let definition = config
             .as_ref()
@@ -358,6 +376,20 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             .definition
             .apply(&mut plan, introspected)
             .with_context(|| format!("Invalid scenario '{}'", selected.name))?;
+    }
+    // A short relation path can multiply into millions of rows. Validate the
+    // resolved counts before the engine allocates any child pools.
+    if prisma.is_some() {
+        if let Some(table) = plan
+            .table_plans
+            .iter()
+            .find(|t| t.row_count > 1_000_000 && plan.scenario.contains_key(&t.table_name))
+        {
+            bail!(
+                "Prisma fixture would generate {} rows for {}, above the limit of 1000000. Reduce the parent or relation count.",
+                table.row_count, table.table_name
+            );
+        }
     }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
@@ -487,7 +519,7 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
-    if args.output.as_deref() == Some("direct") && args.options.schema_file.schema_file.is_some() {
+    if args.output.as_deref() == Some("direct") && args.options.source.offline() {
         return Err(super::database::needs_database("--output direct"));
     }
     let csv_dir = args.csv_directory();

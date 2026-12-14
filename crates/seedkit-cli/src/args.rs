@@ -5,7 +5,7 @@ use clap::{Parser, Subcommand, ValueEnum};
     name = "seedkit",
     about = "Generate realistic, constraint-safe seed data for any database",
     version,
-    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit plan --rows 100 --format json\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
+    after_help = "Examples:\n  seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql\n  seedkit preview --from prisma --root User --rows 3 --with posts=4\n  seedkit generate --rows 100              # auto-detect DB from .env\n  seedkit introspect --db postgres://localhost/myapp\n  seedkit plan --rows 100 --format json\n  seedkit preview --db postgres://localhost/myapp\n  seedkit check --db postgres://localhost/myapp\n  seedkit graph --db postgres://localhost/myapp --format mermaid"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -61,9 +61,17 @@ pub struct GenerateArgs {
     pub copy: bool,
 }
 
-/// A DDL file to read instead of connecting to a database.
+/// Alternate schema inputs that do not require a live database.
 #[derive(clap::Args, Debug, Clone, Default)]
-pub struct SchemaFile {
+pub struct SchemaSource {
+    /// Read models from the project's installed Prisma CLI, without connecting
+    #[arg(long, value_parser = ["prisma"], conflicts_with = "schema_file")]
+    pub from: Option<String>,
+
+    /// Prisma schema file or directory (defaults to prisma/schema.prisma or schema.prisma)
+    #[arg(long, requires = "from", value_name = "PATH")]
+    pub prisma_schema: Option<std::path::PathBuf>,
+
     /// Read the schema from a DDL file (CREATE TABLE statements or a
     /// pg_dump --schema-only file) instead of connecting to a database
     #[arg(long, value_name = "PATH", requires = "dialect")]
@@ -72,6 +80,12 @@ pub struct SchemaFile {
     /// SQL dialect of --schema-file
     #[arg(long, value_enum, requires = "schema_file")]
     pub dialect: Option<Dialect>,
+}
+
+impl SchemaSource {
+    pub fn offline(&self) -> bool {
+        self.schema_file.is_some() || self.from.is_some()
+    }
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -128,7 +142,19 @@ pub struct GenerationOptions {
     pub schema: Option<String>,
 
     #[command(flatten)]
-    pub schema_file: SchemaFile,
+    pub source: SchemaSource,
+
+    /// Start a Prisma fixture at this model and include its dependencies
+    #[arg(long, requires = "from", conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset"])]
+    pub root: Option<String>,
+
+    /// Exact children per parent, e.g. --with posts=3,posts.comments=2
+    #[arg(long, requires = "root", value_name = "RELATION=COUNT", value_delimiter = ',', value_parser = parse_table_rows_entry)]
+    pub with: Vec<(String, usize)>,
+
+    /// Fix a field on the first root record, e.g. --pin email=owner@example.com
+    #[arg(long, requires = "root", value_name = "FIELD=VALUE")]
+    pub pin: Vec<String>,
 
     /// Use LLM for enhanced semantic classification
     #[arg(long, conflicts_with = "from_lock")]
@@ -184,7 +210,7 @@ pub struct IntrospectArgs {
     pub schema: Option<String>,
 
     #[command(flatten)]
-    pub schema_file: SchemaFile,
+    pub source: SchemaSource,
 
     /// Show classifications for replay, including stored semantic overrides
     #[arg(long)]
@@ -226,7 +252,7 @@ pub struct CheckArgs {
     pub schema: Option<String>,
 
     #[command(flatten)]
-    pub schema_file: SchemaFile,
+    pub source: SchemaSource,
 
     /// Output format for drift report
     #[arg(long, default_value = "text")]
@@ -244,7 +270,7 @@ pub struct GraphArgs {
     pub schema: Option<String>,
 
     #[command(flatten)]
-    pub schema_file: SchemaFile,
+    pub source: SchemaSource,
 
     /// Output format for the dependency graph
     #[arg(long, default_value = "mermaid")]

@@ -37,6 +37,7 @@ guides/configuration
 guides/column-generators
 guides/localized-fake-data
 guides/generate-data-from-sql-schema
+guides/seed-prisma
 guides/output-formats
 guides/reproducible-seed-data
 guides/reset-and-reseed-database

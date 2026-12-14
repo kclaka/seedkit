@@ -39,7 +39,7 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
 }
 
 async fn prepare(args: &ResetArgs) -> Result<(Prepared, Vec<String>)> {
-    if args.options.schema_file.schema_file.is_some() {
+    if args.options.source.offline() {
         return Err(super::database::needs_database("seedkit reset"));
     }
     let prepared = if args.dry_run {

@@ -122,6 +122,8 @@ pub enum GenerationStrategy {
     SemanticProvider,
     /// Adult birthdays that fit the signed Unix timestamp range.
     MySqlBirthDate,
+    /// A client-generated key with a format specified by the input schema.
+    ClientId(crate::schema::types::ClientId),
     /// A compact row key for otherwise unclassified unique text.
     UniqueText {
         offset: u64,
@@ -599,6 +601,11 @@ impl GenerationPlan {
                         // Legacy locks generated an ordinary value for excluded parents.
                         GenerationStrategy::SemanticProvider
                     }
+                } else if let Some(id) = column
+                    .client_id
+                    .filter(|_| column_config.is_none_or(|c| c.semantic.is_none()))
+                {
+                    GenerationStrategy::ClientId(id)
                 } else if let Some(dist) =
                     dist_lookup.get(&(table_name.as_str(), col_name.as_str()))
                 {

@@ -25,10 +25,10 @@ pub async fn run(args: &CheckArgs) -> Result<()> {
     let lock_file = lock::read_lock_file(lock_path)?;
 
     // Resolve DB and introspect
-    let schema = super::database::introspect_configured(
+    let super::database::Resolved { schema, .. } = super::database::introspect_configured(
         args.db.as_deref(),
         args.schema.as_deref(),
-        &args.schema_file,
+        &args.source,
     )
     .await?;
 

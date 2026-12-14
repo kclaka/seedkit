@@ -32,6 +32,4 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 dotenvy.workspace = true
 sqlx.workspace = true
-
-[dev-dependencies]
 tempfile.workspace = true
