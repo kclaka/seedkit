@@ -96,6 +96,46 @@ async fn prisma_models_to_related_rows_and_replay() {
     ));
     let small: serde_json::Value = serde_json::from_str(&named).unwrap();
     assert_eq!(small["total_rows"], 2);
+    let filtered = run(
+        dir,
+        &[
+            "plan",
+            "--include",
+            "users",
+            "--exclude",
+            "posts",
+            "--table-rows",
+            "users=7",
+            "--format",
+            "json",
+            "--db",
+            "postgres://example.invalid/secret",
+        ],
+    );
+    let warnings = String::from_utf8_lossy(&filtered.stderr);
+    assert!(warnings.contains("--db is ignored") && !warnings.contains("secret"));
+    let report: serde_json::Value = serde_json::from_str(&ok(filtered)).unwrap();
+    assert_eq!(report["total_rows"], 7);
+    assert!(
+        !run(dir, &["plan", "--fixture", "small", "--include", "users"])
+            .status
+            .success()
+    );
+    let implicit = run(
+        dir,
+        &[
+            "plan",
+            "--table-rows",
+            "users=1",
+            "--rows",
+            "1",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(!String::from_utf8_lossy(&implicit.stderr).contains("--db is ignored"));
+    let report: serde_json::Value = serde_json::from_str(&ok(implicit)).unwrap();
+    assert_eq!(report["total_rows"], 4);
     let missing = run(dir, &["plan", "--fixture", "typo", "--format", "json"]);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stdout).contains("Unknown fixture"));

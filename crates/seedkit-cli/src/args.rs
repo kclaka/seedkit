@@ -101,7 +101,7 @@ pub enum Dialect {
 pub struct GenerationOptions {
     /// Database connection URL (postgres://, mysql://, sqlite://)
     /// Falls back to DATABASE_URL env var or .env file
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Number of rows to generate per table
@@ -207,7 +207,7 @@ pub struct ResetArgs {
 #[derive(Parser, Debug)]
 pub struct IntrospectArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name to introspect
@@ -249,7 +249,7 @@ pub struct PreviewArgs {
 #[derive(Parser, Debug)]
 pub struct CheckArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name
@@ -267,7 +267,7 @@ pub struct CheckArgs {
 #[derive(Parser, Debug)]
 pub struct GraphArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name

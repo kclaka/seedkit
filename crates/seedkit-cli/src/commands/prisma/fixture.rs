@@ -15,7 +15,16 @@ pub(in crate::commands) fn selection(
     args: &GenerationOptions,
     config: Option<&SeedKitConfig>,
 ) -> Result<Option<PrismaFixture>> {
-    if args.from_lock || args.scenario.is_some() || args.source.schema_file.is_some() {
+    // Explicit table selection takes precedence over a default fixture.
+    // Clap rejects these options with an explicit --fixture or --root.
+    if args.from_lock
+        || args.scenario.is_some()
+        || args.source.schema_file.is_some()
+        || !args.include.is_empty()
+        || !args.exclude.is_empty()
+        || !args.table_rows.is_empty()
+        || args.subset.is_some()
+    {
         return Ok(None);
     }
     if let Some(root) = &args.root {
@@ -58,13 +67,6 @@ pub(in crate::commands) fn selection(
     ensure!(
         args.source.prisma(config),
         "Fixture '{name}' requires --from prisma or [source] in seedkit.toml"
-    );
-    ensure!(
-        args.include.is_empty()
-            && args.exclude.is_empty()
-            && args.table_rows.is_empty()
-            && args.subset.is_none(),
-        "Fixture '{name}' cannot be combined with table filters, --table-rows or --subset"
     );
     let fixture = config
         .and_then(|c| c.fixtures.get(name))
