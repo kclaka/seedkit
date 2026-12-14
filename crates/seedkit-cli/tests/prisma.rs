@@ -95,6 +95,46 @@ async fn prisma_models_to_related_rows_and_replay() {
     ));
     let small: serde_json::Value = serde_json::from_str(&named).unwrap();
     assert_eq!(small["total_rows"], 2);
+    let filtered = run(
+        dir,
+        &[
+            "plan",
+            "--include",
+            "users",
+            "--exclude",
+            "posts",
+            "--table-rows",
+            "users=7",
+            "--format",
+            "json",
+            "--db",
+            "postgres://example.invalid/secret",
+        ],
+    );
+    let warnings = String::from_utf8_lossy(&filtered.stderr);
+    assert!(warnings.contains("--db is ignored") && !warnings.contains("secret"));
+    let report: serde_json::Value = serde_json::from_str(&ok(filtered)).unwrap();
+    assert_eq!(report["total_rows"], 7);
+    assert!(
+        !run(dir, &["plan", "--fixture", "small", "--include", "users"])
+            .status
+            .success()
+    );
+    let implicit = run(
+        dir,
+        &[
+            "plan",
+            "--table-rows",
+            "users=1",
+            "--rows",
+            "1",
+            "--format",
+            "json",
+        ],
+    );
+    assert!(!String::from_utf8_lossy(&implicit.stderr).contains("--db is ignored"));
+    let report: serde_json::Value = serde_json::from_str(&ok(implicit)).unwrap();
+    assert_eq!(report["total_rows"], 4);
     let missing = run(dir, &["plan", "--fixture", "typo", "--format", "json"]);
     assert!(!missing.status.success());
     assert!(String::from_utf8_lossy(&missing.stdout).contains("Unknown fixture"));
@@ -134,7 +174,13 @@ async fn prisma_models_to_related_rows_and_replay() {
         sql,
         ok(run(dir, &["generate", "--from", "prisma", "--from-lock"]))
     );
-    assert_eq!(sql, ok(run(dir, &["generate", "--as-of", "2025-01-01"])));
+    let lock = dir.join("seedkit.lock");
+    let saved = fs::read(&lock).unwrap();
+    assert_eq!(sql, ok(run(dir, &["generate"])));
+    assert_eq!(fs::read(&lock).unwrap(), saved);
+    assert_ne!(sql, ok(run(dir, &["generate", "--fixture", "small"])));
+    assert_ne!(fs::read(&lock).unwrap(), saved);
+    assert_eq!(sql, ok(run(dir, &["generate"])));
     fs::write(
         dir.join("seedkit.toml"),
         "[source]\nfrom='prisma'\n[generate]\nfixture='small'\n",
@@ -200,6 +246,22 @@ async fn prisma_models_to_related_rows_and_replay() {
     .unwrap();
     sqlx::raw_sql(&format!("{ddl}\nCREATE TABLE _prisma_migrations (id INTEGER PRIMARY KEY); INSERT INTO _prisma_migrations VALUES(77);")).execute(&live).await.unwrap();
     let locked = fs::read(dir.join("seedkit.lock")).unwrap();
+    let proxy = run(
+        dir,
+        &[
+            "seed",
+            "--locked",
+            "--db",
+            "prisma+postgres://localhost/?api_key=private-token",
+        ],
+    );
+    let error = String::from_utf8_lossy(&proxy.stderr);
+    assert!(
+        !proxy.status.success()
+            && error.contains("direct PostgreSQL URL")
+            && error.contains("--db")
+    );
+    assert!(!error.contains("private-token"));
     ok(run(dir, &["seed", "--locked"]));
     assert!(!run(dir, &["seed", "--locked"]).status.success());
     let dry = ok(run(
@@ -335,6 +397,57 @@ model Tag {
     assert!(!plan.status.success());
     assert!(String::from_utf8_lossy(&plan.stdout).contains("--with articles=COUNT"));
     assert!(!dir.join("seedkit.lock").exists());
+}
+
+#[test]
+fn legacy_direct_url_wins_and_never_falls_back_to_the_pool() {
+    for name in ["TEST_PRISMA5_DIR", "TEST_PRISMA6_DIR"] {
+        let Some(project) = std::env::var_os(name) else {
+            continue;
+        };
+        let dir = tempfile::tempdir_in(project).unwrap();
+        let schema = dir.path().join("prisma");
+        fs::create_dir(&schema).unwrap();
+        fs::write(
+            schema.join("schema.prisma"),
+            r#"datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+  directUrl = env("SEEDKIT_TEST_DIRECT_URL")
+}
+model Item {
+  id Int @id
+}
+"#,
+        )
+        .unwrap();
+        let seed = || {
+            Command::new(env!("CARGO_BIN_EXE_seedkit"))
+                .current_dir(dir.path())
+                .env("DATABASE_URL", "file:./never-use.db")
+                .env_remove("SEEDKIT_TEST_DIRECT_URL")
+                .args(["seed", "--from", "prisma"])
+                .output()
+                .unwrap()
+        };
+        let missing = seed();
+        assert!(!missing.status.success());
+        let reason = String::from_utf8_lossy(&missing.stderr);
+        assert!(reason.contains("Set SEEDKIT_TEST_DIRECT_URL"), "{reason}");
+        fs::write(
+            schema.join(".env"),
+            "SEEDKIT_TEST_DIRECT_URL=prisma+postgres://localhost/?api_key=private-token\n",
+        )
+        .unwrap();
+        let indirect = seed();
+        let message = String::from_utf8_lossy(&indirect.stderr);
+        assert!(
+            !indirect.status.success() && message.contains("direct PostgreSQL URL"),
+            "{message}"
+        );
+        assert!(!message.contains("private-token"));
+        assert!(!dir.path().join("seedkit.lock").exists());
+    }
 }
 
 #[test]

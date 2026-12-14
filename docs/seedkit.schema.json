@@ -59,6 +59,11 @@
           "minimum": 0,
           "default": 100
         },
+        "as_of": {
+          "description": "Reference date in UTC (YYYY-MM-DD) or RFC 3339 timestamp with an offset. Use together with seed for repeatable fresh runs.",
+          "type": "string",
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}([Tt ][0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?([Zz]|[+-][0-9]{2}:[0-9]{2}))?$"
+        },
         "seed": {
           "description": "Random seed for reproducible data.",
           "type": "integer",

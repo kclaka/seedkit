@@ -135,7 +135,7 @@ pub struct GenerationOptions {
     pub seed: Option<u64>,
 
     /// Reference date (YYYY-MM-DD at midnight UTC) or RFC 3339 timestamp
-    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = parse_as_of)]
+    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = seedkit_core::config::parse_as_of)]
     pub as_of: Option<chrono::NaiveDateTime>,
 
     /// Named relational fixture from [scenarios] in seedkit.toml
@@ -229,7 +229,7 @@ pub struct ResetArgs {
 #[derive(Parser, Debug)]
 pub struct IntrospectArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name to introspect
@@ -271,7 +271,7 @@ pub struct PreviewArgs {
 #[derive(Parser, Debug)]
 pub struct CheckArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name
@@ -289,7 +289,7 @@ pub struct CheckArgs {
 #[derive(Parser, Debug)]
 pub struct GraphArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name
@@ -358,24 +358,6 @@ pub enum ReportFormat {
 pub enum GraphFormat {
     Mermaid,
     Dot,
-}
-
-fn parse_as_of(value: &str) -> Result<chrono::NaiveDateTime, String> {
-    use chrono::Datelike;
-    // Chrono also accepts signed years and unpadded month/day fields.
-    let time = if value.len() == 10 {
-        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .ok()
-            .filter(|date| date.to_string() == value)
-            .map(|date| date.and_time(chrono::NaiveTime::MIN))
-    } else {
-        chrono::DateTime::parse_from_rfc3339(value)
-            .ok()
-            .filter(|time| (1..=9999).contains(&time.year()))
-            .map(|time| time.naive_utc())
-    };
-    time.filter(|time| (1..=9999).contains(&time.year()))
-        .ok_or_else(|| "expected YYYY-MM-DD or an RFC 3339 timestamp with a time zone, in years 0001–9999 before and after conversion to UTC".into())
 }
 
 fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {

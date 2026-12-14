@@ -84,7 +84,20 @@ impl Prepared {
         lock_file.generator_version = self.plan.generator_version;
         lock_file.existing_parents = self.parent_locks;
         lock_file.scenario = self.scenario;
-        lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
+        let path = Path::new(lock::LOCK_FILE_NAME);
+        // Repeated fresh runs with a pinned reference time can be identical.
+        // Compare the full document so new settings and lock upgrades still persist.
+        if let Some(mut previous) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .filter(|old| old["base_time"] == lock_file.base_time && old["created_at"].is_string())
+        {
+            previous["created_at"] = lock_file.created_at.clone().into();
+            if previous == serde_json::to_value(&lock_file)? {
+                return Ok(());
+            }
+        }
+        lock::write_lock_file(&lock_file, path)?;
         eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
         Ok(())
     }
@@ -244,6 +257,7 @@ pub(super) async fn prepare_resolved(
     };
 
     // Build generation plan — use lock file values when restoring
+    let as_of = args.as_of.or_else(|| config.as_ref()?.generate.as_of);
     let (seed, row_count, table_row_overrides, base_time) = if let Some(ref lf) = restored_lock {
         let overrides = lf.config.table_row_overrides.clone();
         let bt = lf
@@ -282,7 +296,7 @@ pub(super) async fn prepare_resolved(
             .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
             .unwrap_or(100);
 
-        (seed, rows, overrides, args.as_of)
+        (seed, rows, overrides, as_of)
     };
 
     // Apply --include / --exclude table filtering.
@@ -432,7 +446,7 @@ pub(super) async fn prepare_resolved(
     }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
-    if let Some(time) = args.as_of {
+    if let Some(time) = as_of.filter(|_| restored_lock.is_none()) {
         for table in plan.table_plans.iter().filter(|t| t.row_count > 0) {
             let columns = &schema.tables[&table.table_name].columns;
             for field in &table.column_plans {
