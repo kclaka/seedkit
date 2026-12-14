@@ -12,7 +12,7 @@ seedkit generate [OPTIONS]
 
 Reads the schema and generates rows for every selected table. `seedkit seed` is shorthand for `seedkit generate --output direct`. It accepts the generation options without the output flags.
 
-With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 6 reads the schema's URL environment variable or a local SQLite file. Use `--db` for a literal server URL in Prisma 6. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
+With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 5 and 6 read the schema's URL environment variable or a local SQLite file. Use `--db` for a literal server URL in Prisma 5 or 6. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
 
 ```sh
 seedkit generate --rows 1000 --output seed.sql
@@ -21,6 +21,8 @@ seedkit generate --rows 100 --table-rows orders=500 --seed 42 --output data.json
 seedkit generate --from-lock --output seed.sql
 seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 ```
+
+For [Prisma projects](/guides/seed-prisma.md), run `npx seedkit init` once, then `npx seedkit seed` to insert the default fixture. `npx seedkit seed --locked` replays the last saved fixture. Successful replay keeps a current lock unchanged. Unversioned locks gain expression fingerprints on their first successful replay.
 
 ## Source
 
@@ -61,7 +63,7 @@ For MySQL, choose a reference time that fits the columns you generate. `TIMESTAM
 
 | Option | Meaning |
 | --- | --- |
-| `--from-lock`, `--locked` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
+| `--from-lock`, `--locked` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--fixture`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
 
 ## Output

@@ -44,6 +44,19 @@ cargo install seedkit
 
 Prebuilt binaries for Linux, macOS, and Windows are on the [releases page](https://github.com/kclaka/seedkit/releases/latest). See [Installation](https://seedkit.org/start/installation/) for details.
 
+## Using Prisma?
+
+The [Prisma guide](https://seedkit.org/guides/seed-prisma/) covers Prisma 5, 6 and 7. The commands below require a release after 2.3.0 with Prisma support. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma) from source today.
+
+```sh
+npm install -D @seed-kit/cli
+npx seedkit init
+npx seedkit preview
+npx prisma db seed
+```
+
+Run these in a project with a migrated, empty development database. SeedKit suggests a fixture from your relations and keeps existing seed commands. Edit `seedkit.toml` to give every user four posts and every post two comments, or pin an account your tests can find by email.
+
 ## Quick start
 
 ```sh
@@ -68,12 +81,6 @@ seedkit generate --schema-file schema.sql --dialect postgres --output seed.sql
 ```
 
 SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--db` is usually optional. The [quick start](https://seedkit.org/start/quick-start/) walks through a full example.
-
-**Using Prisma?** Try the [Prisma example](examples/prisma) with the development build. Generate three users with four posts each and two comments per post directly from `schema.prisma`.
-
-```sh
-seedkit preview --from prisma --root User --rows 3 --with posts=4,posts.comments=2
-```
 
 ## What it handles
 

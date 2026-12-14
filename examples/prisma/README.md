@@ -1,34 +1,37 @@
-# A Prisma fixture for a blog
+# Seed a Prisma blog
 
-Create one owner and two members. Each user gets four posts and each post gets two comments. The example uses a local SQLite file, Prisma 7 and Node.js 24.
+The `blog` fixture in [seedkit.toml](seedkit.toml) creates 3 users, 12 posts and 24 comments. The `small` fixture creates one user and one post. Both use the models in [schema.prisma](schema.prisma).
 
-From the repository root, build the CLI and install Prisma in the example directory.
+## Try the development build
+
+Use Node.js 24 and Rust. From the repository root, build SeedKit and put the binary on your shell's path so Prisma can run it.
 
 ```sh
 cargo build -p seedkit
+export PATH="$PWD/target/debug:$PATH"
 cd examples/prisma
-npm install --no-save --no-package-lock prisma@7
+npm install --no-package-lock
 ```
 
-Look at the fixture options and check the size before generating.
+## Preview both fixtures
+
+The example already includes the configuration and seed command. You can run these steps before creating a database.
 
 ```sh
-../../target/debug/seedkit introspect --from prisma
-../../target/debug/seedkit plan --from prisma --root User --rows 3 --with posts=4,posts.comments=2
+seedkit plan
+seedkit preview --fixture small
 ```
 
-Write the fixture and load it into a fresh `demo.db`. The example's `prisma.config.ts` tells `prisma db seed` to execute `seed.sql`.
+## Insert the blog
+
+On a fresh checkout, create the local SQLite tables and insert the default fixture. The [Prisma configuration](prisma.config.ts) runs `seedkit seed` against `demo.db`.
 
 ```sh
-../../target/debug/seedkit generate --from prisma --root User --rows 3 \
-  --with posts=4,posts.comments=2 \
-  --pin email=owner@example.com --pin role=OWNER \
-  --seed 42 --as-of 2025-01-01 --output seed.sql
 npx prisma db push
 npx prisma db seed
 ```
 
-The schema maps `User.email` to `users.login`. The configuration gives everyone the member role except the first user, whose role is pinned. Check the result with the SQLite CLI.
+Check the result with the SQLite CLI. Prisma maps `User.email` to `users.login`. Every user should have 4 posts and 8 comments. Only `owner@example.com` should have the `owner` role.
 
 ```sh
 sqlite3 demo.db 'SELECT login, role, COUNT(DISTINCT posts.id), COUNT(comments.id)
@@ -37,11 +40,14 @@ JOIN comments ON posts.id = comments.post_id
 GROUP BY users.id ORDER BY login;'
 ```
 
-Expect three rows, each with 4 posts and 8 comments. Only `owner@example.com` should have the `owner` role.
+## Replay the same data
 
-Replay into a second file to check determinism. Loading the same SQL twice into a populated database would violate the primary keys.
+Check the schema and inspect the replacement before confirming. The last command clears all rows from the selected example tables and loads the saved fixture again.
 
 ```sh
-../../target/debug/seedkit generate --from prisma --from-lock --output replay.sql
-cmp seed.sql replay.sql
+seedkit check
+seedkit reset --locked --dry-run
+seedkit reset --locked
 ```
+
+For a reviewable export, run `seedkit generate --locked --output seed.sql`. See the [Prisma guide](https://seedkit.org/guides/seed-prisma/) for npm installation and `npx seedkit init` in your own project.

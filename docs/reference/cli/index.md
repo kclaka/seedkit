@@ -12,6 +12,7 @@ seedkit [OPTIONS] <COMMAND>
 
 | Command | What it does |
 | --- | --- |
+| [`init`](/reference/cli/init.md) | Configure a Prisma fixture and seed command |
 | [`seed`](/reference/cli/generate.md) | Generate and insert data into the live database |
 | [`generate`](/reference/cli/generate.md) | Generate seed data and write it to a file, stdout, or the database |
 | [`plan`](/reference/cli/plan.md) | Inspect dependencies, row counts, and constraint risks before generation |
@@ -42,7 +43,7 @@ Commands that read a database take `--db`. Without it, SeedKit uses the first UR
 | MySQL | `mysql://user:password@host:3306/dbname` |
 | SQLite | `sqlite://path/to/app.db` |
 
-`generate`, `plan`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/generate-data-from-sql-schema.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`. They can also read [Prisma models](/guides/seed-prisma.md) with `--from prisma`.
+`generate`, `plan`, `preview`, `introspect`, `check`, and `graph` can read a [schema file](/guides/generate-data-from-sql-schema.md) instead, with `--schema-file PATH --dialect postgres|mysql|sqlite`. They can also read [Prisma models](/guides/seed-prisma.md) with `--from prisma`. After `npx seedkit init`, the saved source selects Prisma automatically. For Prisma writes, an explicit `--db` overrides the project datasource.
 
 On PostgreSQL, `--schema` selects the schema to read. The default is `public`.
 
@@ -76,6 +77,7 @@ seedkit generate --rows 100 > seed.sql
 ```{toctree}
 :hidden:
 
+init
 generate
 plan
 preview
