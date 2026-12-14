@@ -579,16 +579,22 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 // Limit reset advice to appending data. A uniqueness violation while
 // replacing rows would not be fixed by repeating the reset.
 fn insert_error(error: seedkit_core::error::SeedKitError) -> anyhow::Error {
-    if let seedkit_core::error::SeedKitError::InsertFailed { table, source, .. } = &error {
-        if let Some(db) = source
+    if let seedkit_core::error::SeedKitError::InsertFailed {
+        table,
+        source,
+        message,
+        ..
+    } = &error
+    {
+        if source
             .as_database_error()
-            .filter(|db| db.is_unique_violation())
+            .is_some_and(|db| db.is_unique_violation())
         {
             return anyhow::anyhow!(
                 "Insert failed on {table}: {}.\n\
                  To replace existing rows, preview `seedkit reset --dry-run` with the same database and fixture options.\n\
                  `seedkit reset` deletes all rows in the selected tables.",
-                db.message()
+                message
             );
         }
     }
@@ -619,13 +625,12 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
     let pb3 = ProgressBar::new(total_rows as u64);
     pb3.set_style(
         ProgressStyle::default_bar()
-            .template(
-                "{spinner:.cyan} [3/4] Generating data... {bar:40.cyan/dim} {pos}/{len} ({eta})",
-            )
+            .template("{spinner:.cyan} [3/4] {msg} {bar:40.cyan/dim} {pos}/{len} ({eta})")
             .unwrap()
             .progress_chars("█▓░"),
     );
 
+    pb3.set_message("Generating data...");
     let data = engine::execute_plan(
         plan,
         schema,
@@ -651,11 +656,12 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         let pb4 = ProgressBar::new(total_rows as u64);
         pb4.set_style(
             ProgressStyle::default_bar()
-                .template("{spinner:.cyan} [4/4] Inserting into database... {bar:40.cyan/dim} {pos}/{len} ({eta})")
+                .template("{spinner:.cyan} [4/4] {msg} {bar:40.cyan/dim} {pos}/{len} ({eta})")
                 .unwrap()
                 .progress_chars("█▓░"),
         );
 
+        pb4.set_message("Inserting into database...");
         output::direct::insert_direct_with_offset(
             &data,
             schema,
@@ -685,7 +691,6 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 .template("{spinner:.cyan} [4/4] {msg}")
                 .unwrap(),
         );
-        pb4.set_prefix("4/4");
 
         match &args.output {
             Some(path) if csv_dir.is_some() => {

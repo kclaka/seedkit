@@ -20,10 +20,24 @@ pub const PROFILES_FILE_NAME: &str = "seedkit.distributions.json";
 
 /// Save distribution profiles to a JSON file.
 pub fn save_profiles(profiles: &[stats::DistributionProfile], path: &Path) -> Result<()> {
+    for profile in profiles {
+        profile.validate()?;
+    }
     let json = serde_json::to_string_pretty(profiles).map_err(|e| SeedKitError::Config {
         message: format!("Failed to serialize distribution profiles: {}", e),
     })?;
-    std::fs::write(path, json).map_err(|e| SeedKitError::Output {
+    let write = || -> std::io::Result<()> {
+        use std::io::Write;
+        let dir = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut file = tempfile::NamedTempFile::new_in(dir)?;
+        file.write_all(json.as_bytes())?;
+        file.persist(path)?;
+        Ok(())
+    };
+    write().map_err(|e| SeedKitError::Output {
         message: format!("Failed to write profiles to {}", path.display()),
         source: e,
     })?;
@@ -52,6 +66,9 @@ pub fn load_profiles_with_hash(path: &Path) -> Result<(Vec<stats::DistributionPr
         serde_json::from_slice(&contents).map_err(|e| SeedKitError::Config {
             message: format!("Failed to parse distribution profiles: {}", e),
         })?;
+    for profile in &profiles {
+        profile.validate()?;
+    }
     Ok((profiles, format!("{:x}", Sha256::digest(&contents))))
 }
 

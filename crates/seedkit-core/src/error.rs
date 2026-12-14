@@ -2,7 +2,7 @@
 //!
 //! Defines `SeedKitError`, the unified error enum for every failure mode in
 //! the SeedKit pipeline. Every variant includes enough context (table name,
-//! column name, row index, SQL snippet) to debug immediately without digging
+//! column name, row index, database code) to debug immediately without digging
 //! through logs.
 
 use thiserror::Error;
@@ -10,7 +10,7 @@ use thiserror::Error;
 /// All errors that can occur in SeedKit operations.
 #[derive(Error, Debug)]
 pub enum SeedKitError {
-    #[error("Database connection failed: {message}\n  Connection string: {connection_hint}\n  Cause: {source}")]
+    #[error("Database connection failed: {message}\n  Connection string: {connection_hint}")]
     Connection {
         message: String,
         connection_hint: String,
@@ -48,7 +48,7 @@ pub enum SeedKitError {
         max_retries: usize,
     },
 
-    #[error("Insert failed on {table} row {row_index}: {message}\n  SQL: {sql_preview}\n  DB error: {source}")]
+    #[error("Insert failed on {table} row {row_index}: {message}")]
     InsertFailed {
         table: String,
         row_index: usize,

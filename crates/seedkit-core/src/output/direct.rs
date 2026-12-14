@@ -106,13 +106,7 @@ async fn write_direct(
         sqlx::query(&sql)
             .execute(&mut *tx)
             .await
-            .map_err(|e| SeedKitError::InsertFailed {
-                table: "(reset)".into(),
-                row_index: 0,
-                message: "Clearing tables failed".into(),
-                sql_preview: truncate_sql(&sql, 200),
-                source: e,
-            })?;
+            .map_err(|e| insert_error("(reset)", 0, &sql, e))?;
     }
     if schema.database_type == DatabaseType::SQLite && !clear.is_empty() {
         reset_sqlite_counters(&mut tx, clear)
@@ -226,7 +220,7 @@ async fn write_direct(
                     .map_err(|e| insert_error(name, index, &sql, e))?;
             }
             rows_inserted += chunk.len();
-            report_progress(progress_callback, rows_inserted, total_rows);
+            report_progress(progress_callback, rows_inserted, chunk.len(), total_rows);
         }
         // Explicit serial values bypass nextval(). Database-assigned values
         // already advanced their sequence and must never rewind it on append.
@@ -565,11 +559,41 @@ async fn reset_sqlite_counters(
 }
 
 fn insert_error(table: &str, row_index: usize, sql: &str, source: sqlx::Error) -> SeedKitError {
+    // SQL literals, failed cast inputs and duplicate values may be sensitive.
+    let message = match source.as_database_error() {
+        Some(db) if db.try_downcast_ref::<sqlx::sqlite::SqliteError>().is_some() => {
+            db.message().to_owned()
+        }
+        Some(db) => {
+            let reason = if db.is_unique_violation() {
+                "duplicate key"
+            } else if db.is_foreign_key_violation() {
+                "foreign key violation"
+            } else if db.is_check_violation() {
+                "CHECK constraint failed"
+            } else if matches!(db.kind(), sqlx::error::ErrorKind::NotNullViolation) {
+                "NOT NULL constraint failed"
+            } else if db.code().as_deref() == Some("0A000") && table == "(reset)" {
+                "cannot truncate a table referenced by another table"
+            } else {
+                "database rejected the statement"
+            };
+            let constraint = db
+                .constraint()
+                .map(|c| format!(" ({c})"))
+                .unwrap_or_default();
+            format!(
+                "{reason}{constraint} [database code {}]",
+                db.code().unwrap_or_default()
+            )
+        }
+        None => "Database operation failed. Check connectivity and permissions.".to_owned(),
+    };
     SeedKitError::InsertFailed {
         table: table.to_owned(),
         row_index,
-        message: "Direct insertion failed".into(),
-        sql_preview: truncate_sql(sql, 200),
+        message,
+        sql_preview: sql.split_whitespace().next().unwrap_or_default().to_owned(),
         source,
     }
 }
@@ -759,39 +783,29 @@ fn quote_identifier(name: &str, db_type: &DatabaseType) -> String {
     db_type.quote_identifier(name)
 }
 
-/// Truncate a SQL string for error messages.
-fn truncate_sql(sql: &str, max_len: usize) -> String {
-    if sql.len() <= max_len {
-        sql.to_string()
-    } else {
-        format!("{}...", &sql[..sql.floor_char_boundary(max_len)])
-    }
-}
-
-/// Sanitize a database URL for error messages (hide password).
-///
-/// Uses the `url` crate for proper RFC 3986 parsing instead of fragile
-/// string slicing. Handles all edge cases: encoded characters, unusual
-/// ports, query parameters, usernames with special characters, etc.
+/// A parse failure must never echo the original connection string.
 fn sanitize_url(db_url: &str) -> String {
-    if let Ok(mut parsed) = url::Url::parse(db_url) {
-        if parsed.password().is_some() {
-            let _ = parsed.set_password(Some("****"));
-        }
-        return parsed.to_string();
-    }
-    // If URL parsing fails, return as-is (e.g., SQLite file paths)
-    db_url.to_string()
+    let Ok(mut url) = url::Url::parse(db_url) else {
+        return "database".to_owned();
+    };
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = url.set_password(None);
+    let _ = url.set_username("");
+    url.to_string()
 }
 
 /// Report progress in batches to avoid terminal I/O overhead.
 fn report_progress(
     callback: Option<&(dyn Fn(usize, usize) + Send + Sync)>,
     current: usize,
+    batch: usize,
     total: usize,
 ) {
     if let Some(cb) = callback {
-        if current.is_multiple_of(PROGRESS_BATCH_SIZE) || current == total {
+        if current / PROGRESS_BATCH_SIZE != (current - batch) / PROGRESS_BATCH_SIZE
+            || current == total
+        {
             cb(current, total);
         }
     }
@@ -857,75 +871,34 @@ mod tests {
     }
 
     #[test]
-    fn test_truncate_sql_short() {
-        let sql = "SELECT 1";
-        assert_eq!(truncate_sql(sql, 200), "SELECT 1");
+    fn connection_hints_omit_all_credentials() {
+        for input in [
+            "postgres://user:secret@localhost:5432/app?password=secret",
+            "mysql://user:p%40ss@localhost/app?token=secret#secret",
+            "sqlite://test.db?password=secret",
+            "postgres://user:secret@localhost:invalid/app",
+        ] {
+            let hint = sanitize_url(input);
+            assert!(
+                !hint.contains(['@', '?', '#'])
+                    && !hint.contains("secret")
+                    && !hint.contains("user")
+            );
+        }
+        assert_eq!(
+            sanitize_url("postgres://admin:p%40ss@localhost/db"),
+            "postgres://localhost/db"
+        );
     }
 
     #[test]
-    fn test_truncate_sql_long() {
-        let sql = "A".repeat(300);
-        let truncated = truncate_sql(&sql, 200);
-        assert_eq!(truncated.len(), 203); // 200 chars + "..."
-        assert!(truncated.ends_with("..."));
-    }
-
-    // --- URL sanitization tests (using the url crate) ---
-
-    #[test]
-    fn test_sanitize_url_hides_password() {
-        let url = "postgres://user:secret123@localhost:5432/mydb";
-        let sanitized = sanitize_url(url);
-        assert!(!sanitized.contains("secret123"));
-        assert!(sanitized.contains("****"));
-        assert!(sanitized.contains("user"));
-        assert!(sanitized.contains("localhost"));
-        assert!(sanitized.contains("mydb"));
-    }
-
-    #[test]
-    fn test_sanitize_url_no_password() {
-        let url = "sqlite://test.db";
-        let sanitized = sanitize_url(url);
-        // Should not crash or mangle the URL
-        assert!(sanitized.contains("test.db"));
-    }
-
-    #[test]
-    fn test_sanitize_url_encoded_password() {
-        // Password with special chars: p@ss:w0rd → URL-encoded as p%40ss%3Aw0rd
-        let url = "postgres://admin:p%40ss%3Aw0rd@db.example.com:5432/prod";
-        let sanitized = sanitize_url(url);
-        assert!(!sanitized.contains("p%40ss"));
-        assert!(!sanitized.contains("p@ss"));
-        assert!(sanitized.contains("****"));
-        assert!(sanitized.contains("admin"));
-        assert!(sanitized.contains("db.example.com"));
-    }
-
-    #[test]
-    fn test_sanitize_url_mysql_with_query_params() {
-        let url = "mysql://root:hunter2@localhost:3306/mydb?ssl-mode=required";
-        let sanitized = sanitize_url(url);
-        assert!(!sanitized.contains("hunter2"));
-        assert!(sanitized.contains("****"));
-        assert!(sanitized.contains("ssl-mode=required"));
-    }
-
-    #[test]
-    fn test_sanitize_url_no_credentials() {
-        let url = "postgres://localhost:5432/mydb";
-        let sanitized = sanitize_url(url);
-        assert!(!sanitized.contains("****"));
-        assert!(sanitized.contains("localhost"));
-    }
-
-    #[test]
-    fn test_sanitize_url_username_no_password() {
-        let url = "postgres://readonly@localhost:5432/mydb";
-        let sanitized = sanitize_url(url);
-        assert!(!sanitized.contains("****"));
-        assert!(sanitized.contains("readonly"));
+    fn progress_crosses_batch_boundaries_after_a_short_table() {
+        let reports = std::sync::Mutex::new(Vec::new());
+        let record = |n, _| reports.lock().unwrap().push(n);
+        for (n, size) in [(3, 3), (103, 100), (203, 100), (204, 1), (205, 1)] {
+            report_progress(Some(&record), n, size, 205);
+        }
+        assert_eq!(*reports.lock().unwrap(), [103, 203, 205]);
     }
 
     // --- Deferred update tests ---

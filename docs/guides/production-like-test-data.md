@@ -17,6 +17,10 @@ seedkit sample --db postgres://readonly@replica:5432/myapp
 seedkit generate --rows 1000 --subset seedkit.distributions.json --output seed.sql
 ```
 
+SeedKit reads each table in a separate transaction. It groups up to 32 numeric columns per aggregate query and reuses the row count for label frequencies. An all-NULL numeric column has no distribution. If a query fails, sampling stops and leaves the previous profile in place. Check read permissions and numeric types for the named columns before retrying.
+
+Profiles use stable column ordering. Replay still checks the exact file bytes, so keep the recorded profile alongside the lock instead of reformatting it.
+
 ## What gets sampled
 
 `sample` writes `seedkit.distributions.json` with aggregates only:
