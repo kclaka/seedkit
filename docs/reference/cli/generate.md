@@ -12,8 +12,9 @@ seedkit generate [OPTIONS]
 
 Reads the schema and generates rows for every selected table. `seedkit seed` is shorthand for `seedkit generate --output direct`. It accepts the generation options without the output flags.
 
-With Prisma input, an explicit `--db` sets the live target. SeedKit still reads the schema from Prisma. Before inserting, SeedKit checks the selected tables, columns, primary keys and relationships against the live database. Run migrations first.
+With Prisma or Drizzle input, `--db` sets the live target. SeedKit still reads the schema from the project. Before inserting, SeedKit checks the selected tables, columns, primary keys and relationships against the live database. Run migrations first.
 
+- [Drizzle](/guides/seed-drizzle.md) uses `dbCredentials.url` unless you specify `--db`. Loading the schema runs the project configuration and schema modules.
 - Prisma 7 loads the project configuration for writes and reset inspection.
 - Prisma 5 and 6 use `directUrl` when configured and `url` otherwise. A missing direct variable stops the write. SeedKit looks in the process environment and project `.env`, then beside the schema and in `prisma/.env`.
 - For `prisma+postgres://` or `prisma://`, provide a direct database connection string with `--db`. Also use `--db` for a literal server `url` in a Prisma 5 or 6 schema.
@@ -26,7 +27,7 @@ seedkit generate --from-lock --output seed.sql
 seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 ```
 
-For [Prisma projects](/guides/seed-prisma.md), run `npx seedkit init` once, then `npx seedkit seed` to insert the default fixture. `npx seedkit seed --locked` replays the last saved fixture. Successful replay keeps a current lock unchanged. Unversioned locks gain expression fingerprints on their first successful replay.
+For [Prisma](/guides/seed-prisma.md) or [Drizzle](/guides/seed-drizzle.md) projects, run `npx seedkit init` once, then `npx seedkit seed` to insert the default fixture. `npx seedkit seed --locked` replays the last saved fixture. Successful replay keeps a current lock unchanged. Unversioned locks gain expression fingerprints on their first successful replay.
 
 ## Source
 
@@ -34,6 +35,8 @@ For [Prisma projects](/guides/seed-prisma.md), run `npx seedkit init` once, then
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--from drizzle` | Run the local [Drizzle configuration and schema modules](/guides/seed-drizzle.md) to read tables and relations. Use trusted projects only. |
+| `--drizzle-config PATH` | Custom Drizzle Kit config. Requires `--from drizzle`. |
 | `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
 | `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
 | `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/generate-data-from-sql-schema.md). |
@@ -43,8 +46,8 @@ For [Prisma projects](/guides/seed-prisma.md), run `npx seedkit init` once, then
 
 | Option | Meaning |
 | --- | --- |
-| `--fixture NAME` | Select a saved Prisma fixture. Defaults to `[generate] fixture`. |
-| `--root MODEL` | Start with this Prisma model and include its dependencies. Requires Prisma input via `--from prisma` or `[source]`. |
+| `--fixture NAME` | Select a saved fixture. Defaults to `[generate] fixture`. |
+| `--root MODEL` | Start with this Prisma model or Drizzle table export and include its dependencies. Select the source via `--from` or `[source]`. |
 | `--with RELATION=N` | Children per parent, such as `--with posts=4,posts.comments=2`. Requires `--root`. |
 | `--pin FIELD=VALUE` | Set one scalar field on the first root record. Repeat for additional fields. Requires `--root`. |
 | `--rows N` | Rows per table. Default: `[generate] rows` in `seedkit.toml`, or 100. |

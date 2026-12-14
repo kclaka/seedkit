@@ -20,6 +20,8 @@ Each option installs the same `seedkit` command.
 
 **Using Prisma?** Install locally with `npm install -D @seed-kit/cli` and follow the [Prisma guide](/guides/seed-prisma.md) to set up `prisma db seed`.
 
+**Using Drizzle?** Try the [Drizzle guide](/guides/seed-drizzle.md) and SQLite example with a development build.
+
 This example reads a PostgreSQL schema and writes 1,000 rows per table to `seed.sql`.
 
 ```{code-block} sh
@@ -52,6 +54,7 @@ guides/column-generators
 guides/localized-fake-data
 guides/generate-data-from-sql-schema
 guides/seed-prisma
+guides/seed-drizzle
 guides/output-formats
 guides/reproducible-seed-data
 guides/reset-and-reseed-database

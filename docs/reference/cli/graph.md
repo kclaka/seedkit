@@ -54,6 +54,8 @@ digraph dependencies {
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--from drizzle` | Run the local [Drizzle configuration and schema modules](/guides/seed-drizzle.md) to read tables and relations. Use trusted projects only. |
+| `--drizzle-config PATH` | Custom Drizzle Kit config. Requires `--from drizzle`. |
 | `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
 | `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
 | `--schema-file PATH` | Read a SQL file instead of connecting. |
