@@ -24,7 +24,7 @@ Seed 42 · as of 2025-01-01T00:00:00Z
 
 ## Options
 
-`plan` accepts the input and replay options of [`generate`](/reference/cli/generate.md), including `--schema-file`, `--scenario`, `--subset`, and `--from-lock`. Use `--format text` (default) or `--format json`. Pass the same `--seed` and `--as-of` to a subsequent fresh run to reuse the displayed reference time and random seed.
+`plan` accepts the input and replay options of [`generate`](/reference/cli/generate.md), including [`--from prisma`](/guides/seed-prisma.md), `--schema-file`, `--scenario`, `--subset`, and `--from-lock`. Use `--format text` (default) or `--format json`. Pass the same `--seed` and `--as-of` to a subsequent fresh run to reuse the displayed reference time and random seed.
 
 SeedKit reads existing parent keys when configured. It skips new AI requests, even with `--ai` or `ai = true`. Replay can still use classifications saved in the lock.
 

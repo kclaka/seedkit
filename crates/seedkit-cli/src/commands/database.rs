@@ -5,35 +5,48 @@ use seedkit_core::config::{read_config, SeedKitConfig};
 use seedkit_core::schema::introspect::{database_type_from_url, SchemaIntrospector};
 use seedkit_core::schema::types::{DatabaseSchema, DatabaseType};
 
-use crate::args::{Dialect, SchemaFile};
+use crate::args::{Dialect, SchemaSource};
 
 /// Message for commands that need a live connection.
 pub fn needs_database(action: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "{action} writes to or reads from a database, so it can't be used with --schema-file"
+        "{action} writes to or reads from a database, so it can't be used with --schema-file or --from prisma"
     )
 }
 
 pub async fn introspect_configured(
     db: Option<&str>,
     namespace: Option<&str>,
-    file: &SchemaFile,
-) -> Result<DatabaseSchema> {
+    file: &SchemaSource,
+) -> Result<Resolved> {
     let config = read_config(Path::new("."))?;
-    Ok(introspect(db, namespace, config.as_ref(), file).await?.1)
+    introspect(db, namespace, config.as_ref(), file).await
 }
 
-/// The database URL and schema. With `--schema-file`, the schema comes from
-/// the file, no connection is made, and the URL is empty.
+pub(super) struct Resolved {
+    pub db_url: String,
+    pub schema: DatabaseSchema,
+    pub prisma: Option<super::prisma::Models>,
+}
+
+/// Offline sources never resolve a database URL, even if DATABASE_URL is set.
 pub async fn introspect(
     db: Option<&str>,
     namespace: Option<&str>,
     config: Option<&SeedKitConfig>,
-    file: &SchemaFile,
-) -> Result<(String, DatabaseSchema)> {
+    file: &SchemaSource,
+) -> Result<Resolved> {
     let namespace = namespace
         .or_else(|| config.and_then(|cfg| cfg.database.schema.as_deref()))
         .unwrap_or("public");
+    if file.from.is_some() {
+        let (schema, models) = super::prisma::load(file.prisma_schema.as_deref(), namespace)?;
+        return Ok(Resolved {
+            db_url: String::new(),
+            schema,
+            prisma: Some(models),
+        });
+    }
     if let (Some(path), Some(dialect)) = (&file.schema_file, file.dialect) {
         let sql = std::fs::read_to_string(path)
             .with_context(|| format!("Failed to read schema file {}", path.display()))?;
@@ -48,7 +61,11 @@ pub async fn introspect(
             .unwrap_or_else(|| "schema".into());
         let schema = seedkit_core::schema::ddl::parse_schema(&sql, database_type, &name, namespace)
             .with_context(|| format!("Reading {}", path.display()))?;
-        return Ok((String::new(), schema));
+        return Ok(Resolved {
+            db_url: String::new(),
+            schema,
+            prisma: None,
+        });
     }
     let db_url = resolve_db_url(db, config)?;
     let schema = match database_type_from_url(&db_url)? {
@@ -84,7 +101,11 @@ pub async fn introspect(
             introspector.introspect().await?
         }
     };
-    Ok((db_url, schema))
+    Ok(Resolved {
+        db_url,
+        schema,
+        prisma: None,
+    })
 }
 
 fn resolve_db_url(

@@ -306,6 +306,15 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                         ),
                     ));
                 }
+                if current_col.client_id != old_col.client_id {
+                    changed_columns.push(change(
+                        "default_changed",
+                        format!(
+                            "client ID: {:?} → {:?}",
+                            old_col.client_id, current_col.client_id
+                        ),
+                    ));
+                }
                 if current_col.has_default != old_col.has_default {
                     changed_columns.push(change(
                         "default_changed",

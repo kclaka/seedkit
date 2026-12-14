@@ -1,0 +1,271 @@
+use std::fs;
+use std::path::Path;
+use std::process::{Command, Output};
+
+fn run(dir: &Path, args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir)
+        .args(args)
+        .env("DATABASE_URL", "postgres://example.invalid/never-connect")
+        .output()
+        .unwrap()
+}
+
+fn ok(out: Output) -> String {
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    String::from_utf8(out.stdout).unwrap()
+}
+
+#[test]
+fn rejects_mixed_sources_writes_and_incomplete_fixtures_before_running_prisma() {
+    let tmp = tempfile::tempdir().unwrap();
+    for args in [
+        &["generate", "--from", "prisma", "--output", "direct"][..],
+        &["reset", "--from", "prisma", "--yes"],
+        &[
+            "plan",
+            "--from",
+            "prisma",
+            "--schema-file",
+            "s.sql",
+            "--dialect",
+            "mysql",
+        ],
+        &[
+            "generate",
+            "--from",
+            "prisma",
+            "--root",
+            "User",
+            "--from-lock",
+        ],
+        &[
+            "generate",
+            "--from",
+            "prisma",
+            "--root",
+            "User",
+            "--scenario",
+            "other",
+        ],
+        &["plan", "--root", "User"],
+        &["preview", "--from", "prisma", "--with", "posts=3"],
+        &["generate", "--pin", "name=Lee"],
+        &["check", "--prisma-schema", "schema.prisma"],
+    ] {
+        let out = run(tmp.path(), args);
+        let error = String::from_utf8_lossy(&out.stderr);
+        assert!(
+            !out.status.success() && !error.contains("No Prisma schema") && error.contains("--"),
+            "{args:?}: {error}"
+        );
+    }
+    assert!(tmp.path().read_dir().unwrap().next().is_none());
+}
+
+// CI installs Prisma in a temporary directory. Rust-only builds need no Node runtime.
+#[tokio::test]
+async fn prisma_models_to_related_rows_and_replay() {
+    let Some(project) = std::env::var_os("TEST_PRISMA_DIR") else {
+        return;
+    };
+    let temp = tempfile::tempdir_in(&project).unwrap();
+    let dir = temp.path();
+    let path = dir.join("prisma/schema.prisma");
+    fs::create_dir(dir.join("prisma")).unwrap();
+    let example = include_str!("../../../examples/prisma/schema.prisma");
+    let schema = format!("{example}\ngenerator app {{\n provider = \"does-not-exist\"\n}}\nmodel Unrelated {{\n id Int @id\n}}\n");
+    fs::write(&path, &schema).unwrap();
+    fs::write(
+        dir.join("prisma.config.ts"),
+        "throw Error('project config must not run')",
+    )
+    .unwrap();
+    fs::write(
+        dir.join("seedkit.toml"),
+        include_str!("../../../examples/prisma/seedkit.toml"),
+    )
+    .unwrap();
+    let fixture = [
+        "--from",
+        "prisma",
+        "--root",
+        "User",
+        "--rows",
+        "3",
+        "--with",
+        "posts.comments=2,posts=4",
+        "--pin",
+        "email=owner@example.com",
+        "--pin",
+        "role=OWNER",
+        "--pin",
+        "active=true",
+    ];
+    let plan = ok(run(
+        dir,
+        &[&["plan", "--format", "json"][..], &fixture].concat(),
+    ));
+    let report: serde_json::Value = serde_json::from_str(&plan).unwrap();
+    assert_eq!(report["total_rows"], 39);
+    assert_eq!(report["preserved_tables"][0], "Unrelated");
+    assert!(!dir.join("seedkit.lock").exists());
+    let sql = ok(run(
+        dir,
+        &[
+            &["generate", "--seed", "42", "--as-of", "2025-01-01"][..],
+            &fixture,
+        ]
+        .concat(),
+    ));
+    assert_eq!(
+        sql,
+        ok(run(dir, &["generate", "--from", "prisma", "--from-lock"]))
+    );
+    assert!(!sql.contains("Unrelated"));
+    assert!(!fs::read_to_string(dir.join("seedkit.lock"))
+        .unwrap()
+        .contains("example.invalid"));
+
+    // Import into a database made from Prisma's own SQL, enforcing every FK.
+    fs::write(
+        dir.join("prisma.config.ts"),
+        "export default { datasource: { url: 'file:unused.db' } }",
+    )
+    .unwrap();
+    let ddl = ok(Command::new("node")
+        .arg(
+            Path::new(&project)
+                .canonicalize()
+                .unwrap()
+                .join("node_modules/prisma/build/index.js"),
+        )
+        .current_dir(dir)
+        .args([
+            "migrate",
+            "diff",
+            "--from-empty",
+            "--to-schema",
+            "prisma/schema.prisma",
+            "--script",
+        ])
+        .output()
+        .unwrap());
+    let db = sqlx::sqlite::SqlitePoolOptions::new()
+        .max_connections(1)
+        .connect("sqlite::memory:")
+        .await
+        .unwrap();
+    sqlx::raw_sql(&format!("PRAGMA foreign_keys=ON;\n{ddl}\n{sql}"))
+        .execute(&db)
+        .await
+        .unwrap();
+    let result:(i64,i64,i64) = sqlx::query_as("SELECT
+        (SELECT count(*) FROM users WHERE login='owner@example.com' AND role='owner' AND active AND length(id)=25),
+        (SELECT count(*) FROM (SELECT author_id FROM posts GROUP BY author_id HAVING count(*)=4)),
+        (SELECT count(*) FROM (SELECT post_id FROM comments GROUP BY post_id HAVING count(*)=2))")
+        .fetch_one(&db).await.unwrap();
+    assert_eq!(result, (1, 3, 12));
+    let owners: i64 = sqlx::query_scalar("SELECT count(*) FROM users WHERE role='owner'")
+        .fetch_one(&db)
+        .await
+        .unwrap();
+    assert_eq!(owners, 1);
+    assert_eq!(fs::read_to_string(&path).unwrap(), schema);
+    fs::write(&path, schema.replace("cuid()", "uuid()")).unwrap();
+    let drift = run(dir, &["check", "--from", "prisma", "--format", "json"]);
+    assert!(!drift.status.success());
+    assert!(String::from_utf8_lossy(&drift.stdout).contains("default_changed"));
+}
+
+#[test]
+fn emulated_relations_multifile_and_errors() {
+    let Some(project) = std::env::var_os("TEST_PRISMA_DIR") else {
+        return;
+    };
+    let temp = tempfile::tempdir_in(project).unwrap();
+    let dir = temp.path();
+    let path = dir.join("models here");
+    fs::create_dir(&path).unwrap();
+    fs::write(
+        path.join("db.prisma"),
+        "datasource db {\n provider = \"postgresql\"\n relationMode = \"prisma\"\n}\n",
+    )
+    .unwrap();
+    fs::write(
+        path.join("app.prisma"),
+        r#"
+model Author {
+  id String @id @default(cuid(2))
+  articles Article[]
+  @@map("writers")
+}
+model Article {
+  id String @id @default(uuid(7))
+  author Author @relation(fields: [authorId], references: [id])
+  authorId String @map("writer_id")
+  tags Tag[]
+}
+model Tag {
+  id String @id @default(ulid())
+  articles Article[]
+}
+"#,
+    )
+    .unwrap();
+    let source = ["--from", "prisma", "--prisma-schema", "models here"];
+    let json = ok(run(
+        dir,
+        &[&["introspect", "--format", "json"][..], &source].concat(),
+    ));
+    let schema: seedkit_core::schema::types::DatabaseSchema = serde_json::from_str(&json).unwrap();
+    let article = &schema.tables["Article"];
+    assert_eq!(article.foreign_keys.len(), 1);
+    assert_eq!(article.foreign_keys[0].source_columns, ["writer_id"]);
+    assert_eq!(article.foreign_keys[0].referenced_table, "writers");
+    assert_eq!(schema.tables["_ArticleToTag"].foreign_keys.len(), 2);
+    for (extra, msg) in [
+        (&["--with", "articles=1000001"][..], "above the limit"),
+        (&["--with", "articles=2,articles=3"], "twice"),
+        (&["--with", "unknown=2"], "Unknown Prisma relation"),
+        (&["--pin", "missing=bad"], "Unknown field"),
+    ] {
+        let out = run(
+            dir,
+            &[
+                &[
+                    "plan", "--root", "Author", "--rows", "1", "--format", "json",
+                ][..],
+                &source,
+                extra,
+            ]
+            .concat(),
+        );
+        assert!(!out.status.success());
+        let report: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert!(report["errors"].to_string().contains(msg), "{report}");
+    }
+    let plan = run(
+        dir,
+        &[
+            &[
+                "plan",
+                "--root",
+                "Author",
+                "--with",
+                "articles.missing=3",
+                "--format",
+                "json",
+            ][..],
+            &source,
+        ]
+        .concat(),
+    );
+    assert!(!plan.status.success());
+    assert!(String::from_utf8_lossy(&plan.stdout).contains("--with articles=COUNT"));
+    assert!(!dir.join("seedkit.lock").exists());
+}

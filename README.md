@@ -69,6 +69,12 @@ seedkit generate --schema-file schema.sql --dialect postgres --output seed.sql
 
 SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--db` is usually optional. The [quick start](https://seedkit.org/start/quick-start/) walks through a full example.
 
+**Using Prisma?** Try the [Prisma example](examples/prisma) with the development build. Generate three users with four posts each and two comments per post directly from `schema.prisma`.
+
+```sh
+seedkit preview --from prisma --root User --rows 3 --with posts=4,posts.comments=2
+```
+
 ## What it handles
 
 - **Foreign keys.** Parent rows are inserted before the rows that reference them, and circular references are completed with deferred `UPDATE`s.

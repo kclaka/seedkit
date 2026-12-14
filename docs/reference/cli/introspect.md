@@ -15,6 +15,7 @@ Prints each table with its columns, keys and inferred [semantic types](/referenc
 ```sh
 seedkit introspect
 seedkit introspect --schema-file schema.sql --dialect postgres
+seedkit introspect --from prisma
 seedkit introspect --from-lock
 seedkit introspect --format json > schema.json
 ```
@@ -43,6 +44,8 @@ Foreign key columns show the table they reference. Their values always come from
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
+| `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
 | `--schema-file PATH` | Read a SQL file instead of connecting. |
 | `--dialect DIALECT` | `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 | `--from-lock` | Check the schema and show replay classifications in the table. |

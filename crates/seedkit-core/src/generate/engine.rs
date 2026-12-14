@@ -499,6 +499,9 @@ fn generate_row_candidate(
                     });
             }
             match &col_plan.strategy {
+                GenerationStrategy::ClientId(id) => {
+                    return Ok(super::client_id::generate(*id, rng, base_time))
+                }
                 GenerationStrategy::UniqueText {
                     offset,
                     min_length,
@@ -672,6 +675,7 @@ fn generate_row_candidate(
                 fit_length(value, max_chars)
             }
             GenerationStrategy::SemanticProvider
+            | GenerationStrategy::ClientId(_)
             | GenerationStrategy::MySqlBirthDate
             | GenerationStrategy::UniqueText { .. }
             | GenerationStrategy::NumericFallback(_)

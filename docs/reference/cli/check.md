@@ -34,6 +34,8 @@ No schema drift detected.
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
+| `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
 | `--schema-file PATH` | Read a SQL file instead of connecting. |
 | `--dialect DIALECT` | `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 | `--format FORMAT` | `text` (default) or `json`. |

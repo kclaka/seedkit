@@ -5,5 +5,6 @@ pub mod graph;
 pub mod introspect;
 pub mod plan;
 pub mod preview;
+mod prisma;
 pub mod reset;
 pub mod sample;

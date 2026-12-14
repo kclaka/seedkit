@@ -1,0 +1,3 @@
+# The --pin role=OWNER option overrides this for just the first user.
+[columns."users.role"]
+values = ["member"]

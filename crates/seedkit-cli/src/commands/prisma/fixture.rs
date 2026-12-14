@@ -1,0 +1,162 @@
+//! Compile Prisma relation paths into SeedKit's existing scenario rules.
+//! The lock stores physical names and counts, not a second replay format.
+use std::collections::BTreeMap;
+
+use anyhow::{bail, ensure, Context, Result};
+use seedkit_core::config::FixtureValue;
+use seedkit_core::generate::scenario::{NamedScenario, Scenario};
+use seedkit_core::schema::types::DatabaseSchema;
+
+use super::{Field, Models};
+use crate::args::GenerationOptions;
+
+impl Models {
+    fn child_key<'a>(&'a self, parent: &str, relation: &Field) -> Result<&'a str> {
+        ensure!(
+            relation.keys.is_empty(),
+            "This relation points to a parent. Start at {} and select its child relation instead",
+            relation.kind
+        );
+        let child = self
+            .models
+            .get(&relation.kind)
+            .context("Relation is outside the selected schema")?;
+        let inverse = child.fields.values()
+            .find(|f| f.kind == parent && f.relation == relation.relation && !f.keys.is_empty())
+            .context("Expected a child foreign key. For many-to-many fixtures use an explicit join model")?;
+        ensure!(
+            inverse.keys.len() == 1,
+            "Expected a single-column foreign key"
+        );
+        Ok(&child
+            .fields
+            .get(&inverse.keys[0])
+            .context("Missing child key")?
+            .column)
+    }
+
+    pub(in crate::commands) fn print_recipes(&self) {
+        println!("Prisma fixture options");
+        for (name, model) in &self.models {
+            print!("  {} → --root {name} --rows 2", model.table);
+            let mut seen = std::collections::BTreeSet::new();
+            for (key, field) in &model.fields {
+                if field.relation.is_some()
+                    && name != &field.kind
+                    && self.child_key(name, field).is_ok()
+                    && seen.insert(&field.kind)
+                {
+                    print!(" --with {key}={}", if field.list { 3 } else { 1 });
+                }
+            }
+            println!();
+        }
+        println!();
+    }
+
+    pub(in crate::commands) fn fixture(
+        &self,
+        root: &str,
+        args: &GenerationOptions,
+        schema: &DatabaseSchema,
+        rows: usize,
+    ) -> Result<(Vec<String>, NamedScenario)> {
+        let model = self.models.get(root).with_context(|| {
+            format!(
+                "Unknown Prisma model '{root}'. Available models: {}",
+                self.models.keys().cloned().collect::<Vec<_>>().join(", ")
+            )
+        })?;
+        let mut scenario = Scenario::default();
+        scenario.rows.insert(model.table.clone(), rows);
+        let mut tables = vec![model.table.clone()];
+        let mut paths = BTreeMap::from([("", root)]);
+        // Sorting puts each parent before its descendants, independent of CLI order.
+        let mut relations = args.with.iter().collect::<Vec<_>>();
+        relations.sort_unstable();
+        for (path, count) in relations {
+            ensure!(!path.starts_with('.'), "Invalid --with path '{path}'");
+            let (prefix, name) = path.rsplit_once('.').unwrap_or(("", path.as_str()));
+            let parent = *paths.get(prefix).with_context(|| {
+                format!("Set the parent count with --with {prefix}=COUNT before adding '{path}'")
+            })?;
+            let relation = self.models[parent]
+                .fields
+                .get(name)
+                .filter(|field| field.relation.is_some())
+                .with_context(|| format!("Unknown Prisma relation {parent}.{name} in --with"))?;
+            let key = self
+                .child_key(parent, relation)
+                .with_context(|| format!("Invalid --with {path}"))?;
+            let child = &self.models[&relation.kind];
+            ensure!(
+                !tables.contains(&child.table),
+                "Cannot size {} twice in a fixture. Use one path per model",
+                relation.kind
+            );
+            scenario
+                .per_parent
+                .insert(format!("{}.{key}", child.table), *count);
+            paths.insert(path, &relation.kind);
+            tables.push(child.table.clone());
+        }
+
+        if !args.pin.is_empty() {
+            let mut record = BTreeMap::new();
+            for pin in &args.pin {
+                let (name, value) = pin.split_once('=').context("Expected --pin FIELD=VALUE")?;
+                let field = model
+                    .fields
+                    .get(name)
+                    .with_context(|| format!("Unknown field {root}.{name} in --pin"))?;
+                let column = schema.tables[&model.table]
+                    .columns
+                    .get(&field.column)
+                    .filter(|_| field.relation.is_none() && !field.list)
+                    .with_context(|| format!("--pin {root}.{name} needs a scalar field"))?;
+                let literal = field
+                    .literal(value)
+                    .with_context(|| format!("Invalid --pin for {root}.{name}"))?;
+                ensure!(
+                    record.insert(column.name.clone(), literal).is_none(),
+                    "Duplicate --pin for {root}.{name}"
+                );
+            }
+            scenario.records.insert(model.table.clone(), vec![record]);
+        }
+        Ok((
+            tables,
+            NamedScenario {
+                name: format!("prisma:{root}"),
+                definition: scenario,
+            },
+        ))
+    }
+}
+
+impl Field {
+    fn literal(&self, value: &str) -> Result<FixtureValue> {
+        use FixtureValue::*;
+        if let Some(labels) = &self.labels {
+            return labels.get(value).cloned().map(Text).with_context(|| {
+                format!(
+                    "Expected a {} variant: {}",
+                    self.kind,
+                    labels.keys().cloned().collect::<Vec<_>>().join(", ")
+                )
+            });
+        }
+        Ok(match self.kind.as_str() {
+            "String" => Text(value.into()),
+            "Int" => Integer(value.parse::<i32>()?.into()),
+            "BigInt" => Integer(value.parse()?),
+            "Boolean" => Boolean(value.parse()?),
+            "Float" | "Decimal" => {
+                let number = value.parse::<f64>()?;
+                ensure!(number.is_finite(), "Expected a finite number");
+                Float(number)
+            }
+            kind => bail!("Use a string, enum, boolean or number for --pin, found {kind}"),
+        })
+    }
+}

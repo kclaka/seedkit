@@ -109,6 +109,17 @@ impl Table {
     }
 }
 
+/// IDs usually assigned by an ORM before an INSERT, absent from SQL defaults.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ClientId {
+    Cuid,
+    Cuid2,
+    Uuid,
+    UuidV7,
+    Ulid,
+    Nanoid(u8),
+}
+
 /// Represents a single column in a table.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Column {
@@ -117,6 +128,8 @@ pub struct Column {
     pub raw_type: String,
     pub nullable: bool,
     pub has_default: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub client_id: Option<ClientId>,
     /// Fingerprint the expression without recording literal defaults in locks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub expression_hash: Option<String>,
@@ -144,6 +157,7 @@ impl Column {
             raw_type,
             nullable: true,
             has_default: false,
+            client_id: None,
             expression_hash: None,
             is_auto_increment: false,
             is_generated: false,

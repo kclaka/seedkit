@@ -26,6 +26,8 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 | --- | --- |
 | `--db URL` | Database connection URL. Falls back to `DATABASE_URL`, `.env`, then `seedkit.toml`. |
 | `--schema NAME` | PostgreSQL schema to read. Default: `public`. |
+| `--from prisma` | Read local [Prisma models](/guides/seed-prisma.md) without connecting to the database. |
+| `--prisma-schema PATH` | Custom Prisma schema file or directory. Requires `--from prisma`. |
 | `--schema-file PATH` | Read `CREATE TABLE` statements or a `pg_dump --schema-only` file instead of connecting. See [Schema files](/guides/generate-data-from-sql-schema.md). |
 | `--dialect DIALECT` | SQL dialect of `--schema-file`: `postgres`, `mysql`, or `sqlite`. Required with `--schema-file`. |
 
@@ -33,6 +35,9 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 
 | Option | Meaning |
 | --- | --- |
+| `--root MODEL` | Start with this Prisma model and include its dependencies. Requires `--from prisma`. |
+| `--with RELATION=N` | Children per parent, such as `--with posts=4,posts.comments=2`. Requires `--root`. |
+| `--pin FIELD=VALUE` | Set one scalar field on the first root record. Repeat for additional fields. Requires `--root`. |
 | `--rows N` | Rows per table. Default: `[generate] rows` in `seedkit.toml`, or 100. |
 | `--table-rows TABLE=N,...` | Row counts for particular tables, such as `users=500,orders=2000`. |
 | `--include TABLE,...` | Only these tables. |
@@ -53,7 +58,7 @@ For MySQL, choose a reference time that fits the columns you generate. `TIMESTAM
 
 | Option | Meaning |
 | --- | --- |
-| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
+| `--from-lock` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
 
 ## Output
