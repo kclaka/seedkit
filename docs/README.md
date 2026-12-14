@@ -1,6 +1,6 @@
 # SeedKit docs
 
-The documentation site, built with [Sphinx](https://www.sphinx-doc.org/) and the Alabaster theme. Pages are [MyST Markdown](https://myst-parser.readthedocs.io/).
+The documentation site, built with [Sphinx](https://www.sphinx-doc.org/) and the [Furo](https://pradyunsg.me/furo/) theme. Pages are [MyST Markdown](https://myst-parser.readthedocs.io/).
 
 ```sh
 python3 -m venv .venv
@@ -12,12 +12,14 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 `-W` turns warnings into errors, so a broken link between pages, a missing heading anchor, or a code block that doesn't parse fails the build.
 
 - Pages live in `start/`, `guides/`, `compare/`, and `reference/`. The table of contents is the `toctree` in `index.md`.
-- The directory build lists source pages in `sitemap.xml` and points to it from `robots.txt`. Comparison pages link to the other tools' documentation so you can verify their behavior when updating examples.
+- The directory build lists source pages in `sitemap.xml` and points to it from `robots.txt`. It also writes `llms.txt`, an index of the pages for AI assistants, and `llms-full.txt` with every page's Markdown, in sidebar order. Comparison pages link to the other tools' documentation so you can verify their behavior when updating examples.
 - A page's URL comes from its file path, so name files after what people search for, such as `guides/seed-database-in-ci.md`. When you rename or move a page, add its old path to `_redirects`, with and without the trailing slash, so existing links keep working.
 - Titles read "<heading> — SeedKit". To give search results a more descriptive title than the heading, set `seo_title` in the page's front matter; it replaces the whole `<title>`.
 - Link between pages with root paths to the source file, such as `[Locales](/guides/localized-fake-data.md)` or `/guides/column-generators.md#null-rate`. Sphinx checks them.
 - The version shown comes from the workspace `Cargo.toml`.
-- `_templates/` holds the footer credit, the sponsor sidebar block, and the page metadata (author, structured data). `_static/custom.css` has the few changes to Alabaster.
+- `_templates/page.html` holds the page title rules, the footer credit and the page metadata (author, structured data). Furo doesn't support overriding `layout.html`. `_templates/sponsor.html` is the sidebar block. `_static/custom.css` has the few changes to Furo, using its color variables so they work in light and dark mode.
+- Install commands use [sphinx-design](https://sphinx-design.readthedocs.io/) tabs with `:sync-group: installer`, so a reader's choice of npm, pip, Cargo or a binary carries across pages. Reuse the same `:sync:` keys for new install tabs.
+- The announcement banner and the "Edit this page" links are set in `html_theme_options` in `conf.py`. Update the banner when a release changes what's new.
 - `_static/og.png` is the preview card for shared links. Its source is `og/card.html`; regenerate it with a headless browser screenshot at 1200×630 (see the comment in that file).
 - `seedkit.schema.json` is served at the site root for TOML editors. Update it when changing `seedkit.toml` options. Run `cargo test -p seedkit-core --test config_schema` to check the keys and completions against Rust. Run `.venv/bin/pip install jsonschema` and `.venv/bin/python docs/test_schema.py` to check the examples.
 
