@@ -23,11 +23,12 @@ pub async fn run(args: &SampleArgs) -> Result<()> {
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let super::database::Resolved { db_url, schema, .. } = super::database::introspect(
-        args.db.as_deref(),
-        args.schema.as_deref(),
-        config.as_ref(),
-        &Default::default(),
+    let super::database::Resolved { db_url, schema, .. } = super::database::live(
+        super::database::resolve_db_url(args.db.as_deref(), config.as_ref())?,
+        args.schema
+            .as_deref()
+            .or_else(|| config.as_ref()?.database.schema.as_deref())
+            .unwrap_or("public"),
     )
     .await?;
 

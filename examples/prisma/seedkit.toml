@@ -1,3 +1,21 @@
-# The --pin role=OWNER option overrides this for just the first user.
+[source]
+from = "prisma"
+
+[generate]
+fixture = "blog"
+seed = 42
+
+[fixtures.blog]
+root = "User"
+rows = 3
+with = { posts = 4, "posts.comments" = 2 }
+pin = { email = "owner@example.com", role = "OWNER", active = true }
+
+[fixtures.small]
+root = "User"
+rows = 1
+with = { posts = 1 }
+
+# The pinned owner role overrides this for just the first user.
 [columns."users.role"]
 values = ["member"]

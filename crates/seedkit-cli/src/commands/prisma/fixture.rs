@@ -3,12 +3,74 @@
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
-use seedkit_core::config::FixtureValue;
+use seedkit_core::config::{FixtureValue, PrismaFixture, SeedKitConfig};
 use seedkit_core::generate::scenario::{NamedScenario, Scenario};
 use seedkit_core::schema::types::DatabaseSchema;
 
 use super::{Field, Models};
 use crate::args::GenerationOptions;
+
+/// CLI roots and saved fixtures share resolution, sizing, and lock replay.
+pub(in crate::commands) fn selection(
+    args: &GenerationOptions,
+    config: Option<&SeedKitConfig>,
+) -> Result<Option<PrismaFixture>> {
+    if args.from_lock || args.scenario.is_some() || args.source.schema_file.is_some() {
+        return Ok(None);
+    }
+    if let Some(root) = &args.root {
+        ensure!(
+            args.source.prisma(config),
+            "--root requires --from prisma or [source] in seedkit.toml"
+        );
+        let mut with = BTreeMap::new();
+        for (path, count) in &args.with {
+            ensure!(
+                with.insert(path.clone(), *count).is_none(),
+                "Cannot size '{path}' twice in a fixture"
+            );
+        }
+        let mut pin = BTreeMap::new();
+        for entry in &args.pin {
+            let (field, value) = entry
+                .split_once('=')
+                .context("Expected --pin FIELD=VALUE")?;
+            ensure!(
+                pin.insert(field.to_owned(), FixtureValue::Text(value.to_owned()))
+                    .is_none(),
+                "Duplicate --pin for {root}.{field}"
+            );
+        }
+        return Ok(Some(PrismaFixture {
+            root: root.clone(),
+            rows: args.rows,
+            with,
+            pin,
+        }));
+    }
+    let Some(name) = args
+        .fixture
+        .as_ref()
+        .or_else(|| config?.generate.fixture.as_ref())
+    else {
+        return Ok(None);
+    };
+    ensure!(
+        args.source.prisma(config),
+        "Fixture '{name}' requires --from prisma or [source] in seedkit.toml"
+    );
+    ensure!(
+        args.include.is_empty()
+            && args.exclude.is_empty()
+            && args.table_rows.is_empty()
+            && args.subset.is_none(),
+        "Fixture '{name}' cannot be combined with table filters, --table-rows or --subset"
+    );
+    let fixture = config
+        .and_then(|c| c.fixtures.get(name))
+        .with_context(|| format!("Unknown fixture '{name}' in seedkit.toml"))?;
+    Ok(Some(fixture.clone()))
+}
 
 impl Models {
     fn child_key<'a>(&'a self, parent: &str, relation: &Field) -> Result<&'a str> {
@@ -56,11 +118,11 @@ impl Models {
 
     pub(in crate::commands) fn fixture(
         &self,
-        root: &str,
-        args: &GenerationOptions,
+        fixture: &PrismaFixture,
         schema: &DatabaseSchema,
         rows: usize,
     ) -> Result<(Vec<String>, NamedScenario)> {
+        let root = fixture.root.as_str();
         let model = self.models.get(root).with_context(|| {
             format!(
                 "Unknown Prisma model '{root}'. Available models: {}",
@@ -72,9 +134,7 @@ impl Models {
         let mut tables = vec![model.table.clone()];
         let mut paths = BTreeMap::from([("", root)]);
         // Sorting puts each parent before its descendants, independent of CLI order.
-        let mut relations = args.with.iter().collect::<Vec<_>>();
-        relations.sort_unstable();
-        for (path, count) in relations {
+        for (path, count) in &fixture.with {
             ensure!(!path.starts_with('.'), "Invalid --with path '{path}'");
             let (prefix, name) = path.rsplit_once('.').unwrap_or(("", path.as_str()));
             let parent = *paths.get(prefix).with_context(|| {
@@ -101,10 +161,9 @@ impl Models {
             tables.push(child.table.clone());
         }
 
-        if !args.pin.is_empty() {
+        if !fixture.pin.is_empty() {
             let mut record = BTreeMap::new();
-            for pin in &args.pin {
-                let (name, value) = pin.split_once('=').context("Expected --pin FIELD=VALUE")?;
+            for (name, value) in &fixture.pin {
                 let field = model
                     .fields
                     .get(name)
@@ -115,12 +174,9 @@ impl Models {
                     .filter(|_| field.relation.is_none() && !field.list)
                     .with_context(|| format!("--pin {root}.{name} needs a scalar field"))?;
                 let literal = field
-                    .literal(value)
+                    .literal(&value.to_value().to_string())
                     .with_context(|| format!("Invalid --pin for {root}.{name}"))?;
-                ensure!(
-                    record.insert(column.name.clone(), literal).is_none(),
-                    "Duplicate --pin for {root}.{name}"
-                );
+                record.insert(column.name.clone(), literal);
             }
             scenario.records.insert(model.table.clone(), vec![record]);
         }

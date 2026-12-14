@@ -52,7 +52,7 @@ fn rejects_mixed_sources_writes_and_incomplete_fixtures_before_running_prisma() 
             "--scenario",
             "other",
         ],
-        &["plan", "--root", "User"],
+        &["generate", "--root", "User"],
         &["preview", "--from", "prisma", "--with", "posts=3"],
         &["generate", "--pin", "name=Lee"],
         &["check", "--prisma-schema", "schema.prisma"],
@@ -90,6 +90,15 @@ async fn prisma_models_to_related_rows_and_replay() {
         include_str!("../../../examples/prisma/seedkit.toml"),
     )
     .unwrap();
+    let named = ok(run(
+        dir,
+        &["plan", "--fixture", "small", "--format", "json"],
+    ));
+    let small: serde_json::Value = serde_json::from_str(&named).unwrap();
+    assert_eq!(small["total_rows"], 2);
+    let missing = run(dir, &["plan", "--fixture", "typo", "--format", "json"]);
+    assert!(!missing.status.success());
+    assert!(String::from_utf8_lossy(&missing.stdout).contains("Unknown fixture"));
     let fixture = [
         "--from",
         "prisma",
@@ -126,6 +135,13 @@ async fn prisma_models_to_related_rows_and_replay() {
         sql,
         ok(run(dir, &["generate", "--from", "prisma", "--from-lock"]))
     );
+    assert_eq!(sql, ok(run(dir, &["generate", "--as-of", "2025-01-01"])));
+    fs::write(
+        dir.join("seedkit.toml"),
+        "[source]\nfrom='prisma'\n[generate]\nfixture='small'\n",
+    )
+    .unwrap();
+    assert_eq!(sql, ok(run(dir, &["generate", "--from-lock"])));
     assert!(!sql.contains("Unrelated"));
     assert!(!fs::read_to_string(dir.join("seedkit.lock"))
         .unwrap()

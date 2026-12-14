@@ -55,6 +55,10 @@ pub const CONFIG_FILE_NAME: &str = "seedkit.toml";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct SeedKitConfig {
+    /// A schema source shared by commands that can operate without a database.
+    pub source: Option<SourceConfig>,
+    /// Fixtures addressed by logical Prisma model and relation names.
+    pub fixtures: BTreeMap<String, PrismaFixture>,
     /// Database connection settings.
     pub database: DatabaseConfig,
     /// Default generation settings.
@@ -71,6 +75,30 @@ pub struct SeedKitConfig {
     pub graph: GraphConfig,
 }
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SourceConfig {
+    pub from: SourceKind,
+    pub schema: Option<std::path::PathBuf>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SourceKind {
+    Prisma,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PrismaFixture {
+    pub root: String,
+    pub rows: Option<usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub with: BTreeMap<String, usize>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub pin: BTreeMap<String, FixtureValue>,
+}
+
 /// Database connection configuration.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -85,6 +113,8 @@ pub struct DatabaseConfig {
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct GenerateConfig {
+    /// Default fixture for fresh runs.
+    pub fixture: Option<String>,
     /// Default number of rows per table.
     pub rows: Option<usize>,
     /// Fixed random seed for deterministic generation.

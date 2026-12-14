@@ -2,6 +2,7 @@
 //! Work on a private copy so neither project configuration nor application
 //! generators run, and no generated clients or migrations are written.
 mod fixture;
+pub(super) use fixture::selection;
 
 use std::collections::BTreeMap;
 use std::fs;

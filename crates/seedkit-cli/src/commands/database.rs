@@ -39,8 +39,12 @@ pub async fn introspect(
     let namespace = namespace
         .or_else(|| config.and_then(|cfg| cfg.database.schema.as_deref()))
         .unwrap_or("public");
-    if file.from.is_some() {
-        let (schema, models) = super::prisma::load(file.prisma_schema.as_deref(), namespace)?;
+    if file.prisma(config) {
+        let path = file
+            .prisma_schema
+            .as_deref()
+            .or_else(|| config?.source.as_ref()?.schema.as_deref());
+        let (schema, models) = super::prisma::load(path, namespace)?;
         return Ok(Resolved {
             db_url: String::new(),
             schema,
@@ -68,6 +72,10 @@ pub async fn introspect(
         });
     }
     let db_url = resolve_db_url(db, config)?;
+    live(db_url, namespace).await
+}
+
+pub(super) async fn live(db_url: String, namespace: &str) -> Result<Resolved> {
     let schema = match database_type_from_url(&db_url)? {
         DatabaseType::PostgreSQL => {
             let pool = sqlx::postgres::PgPoolOptions::new()
@@ -108,7 +116,7 @@ pub async fn introspect(
     })
 }
 
-fn resolve_db_url(
+pub(super) fn resolve_db_url(
     explicit: Option<&str>,
     config: Option<&seedkit_core::config::SeedKitConfig>,
 ) -> Result<String> {
