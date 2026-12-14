@@ -199,6 +199,16 @@ impl<'a> Scope<'a> {
         }
     }
 
+    /// The declared name of the column an identifier names. Without the
+    /// table's columns, the spelling the database would resolve it to.
+    fn resolved(self, name: &Ident) -> String {
+        match self.column(name) {
+            Some(column) => column.name.clone(),
+            None if self.database == DatabaseType::PostgreSQL => folded(name).into_owned(),
+            None => name.value.clone(),
+        }
+    }
+
     /// The column an identifier names, if the table declares it.
     fn column(self, name: &Ident) -> Option<&'a Column> {
         let columns = self.columns?;
@@ -273,14 +283,12 @@ fn keeps_order(scope: Scope, column: &Ident, target: &sqlparser::ast::DataType) 
                     | (TimestampTz, TimestampTz)
             ),
             // DECIMAL means DECIMAL(10,0), and DATETIME and TIME round to
-            // whole seconds.
-            DatabaseType::MySQL => {
-                matches!(
-                    (from, &to),
-                    (SmallInt | Integer, Numeric | Double) | (Date, Date | Timestamp)
-                ) || (matches!((from, &to), (Timestamp, Timestamp) | (Time, Time))
-                    && !source.raw_type.contains('('))
-            }
+            // whole seconds. Introspection does not report a column's
+            // fractional digits, so only dates widen safely.
+            DatabaseType::MySQL => matches!(
+                (from, &to),
+                (SmallInt | Integer, Numeric | Double) | (Date, Date | Timestamp)
+            ),
             // SQLite stores dates as text, which a numeric cast truncates.
             DatabaseType::SQLite => false,
         }
@@ -400,8 +408,8 @@ fn guarded_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
             }))
         })
         .then(|| ParsedCheck::ColumnLessThan {
-            left: left.value.clone(),
-            right: right.value.clone(),
+            left: scope.resolved(left),
+            right: scope.resolved(right),
             null_guard: true,
             reordering_cast: false,
         })
@@ -809,11 +817,13 @@ mod tests {
                 "CAST(a AS DATETIME) < CAST(b AS DATETIME)",
                 true,
             ),
+            // Introspection reports DATETIME(6) as datetime, so the source
+            // precision is unknown.
             (
                 MySQL,
                 &[("a", "datetime"), ("b", "datetime")],
                 "CAST(a AS DATETIME) < CAST(b AS DATETIME)",
-                false,
+                true,
             ),
             // SQLite stores dates as text, which a numeric cast truncates.
             (
@@ -887,6 +897,13 @@ mod tests {
             let parsed = parse_check(bare(database), sql);
             assert_eq!(parsed.is_some(), guarded, "{database:?} {sql}: {parsed:?}");
         }
+        // Operands resolve the same way: unquoted B is the column b.
+        let columns = typed(&[("a", "integer"), ("b", "integer"), ("B", "integer")]);
+        assert!(matches!(
+            parse_check(Scope::new(PostgreSQL, &columns), "b IS NULL OR a < B"),
+            Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: true, .. })
+                if left == "a" && right == "b"
+        ));
     }
 
     #[test]

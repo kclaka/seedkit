@@ -310,3 +310,21 @@ fn postgres_quoted_guards_name_their_own_column() {
     let data: Value = serde_json::from_slice(&generate(&dir, "postgres", "json")).unwrap();
     assert_eq!(data["t"].as_array().unwrap().len(), 100);
 }
+
+#[test]
+fn postgres_unquoted_operands_fold_to_their_column() {
+    // Unquoted B names b. "B" is another column the check never reads.
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("schema.sql"),
+        r#"CREATE TABLE staff (a INTEGER NOT NULL, b INTEGER, "B" INTEGER, CHECK (b IS NULL OR a < B));"#,
+    )
+    .unwrap();
+    let data: Value = serde_json::from_slice(&generate(&dir, "postgres", "json")).unwrap();
+    let rows = data["staff"].as_array().unwrap();
+    let ended: Vec<_> = rows.iter().filter(|r| !r["b"].is_null()).collect();
+    assert!(ended.len() > 50, "{} values of b", ended.len());
+    for row in ended {
+        assert!(row["a"].as_i64() < row["b"].as_i64(), "{row}");
+    }
+}
