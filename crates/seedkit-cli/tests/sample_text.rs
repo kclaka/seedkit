@@ -160,3 +160,90 @@ async fn mysql_samples_numeric_aggregates_and_opted_in_text() {
     );
     assert!(cols.get("note").is_none());
 }
+
+#[tokio::test]
+async fn repeated_sampling_is_stable_and_centers_large_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(dir.path().join("source.db"))
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql("CREATE TABLE metrics(a REAL, b INTEGER,c INTEGER,empty REAL, label TEXT);
+    WITH RECURSIVE nums(n) AS (VALUES(0) UNION ALL SELECT n+1 FROM nums WHERE n<9)
+    INSERT INTO metrics SELECT n+1000000000,n,3,NULL,CASE n%2 WHEN 0 THEN 'a' ELSE 'b' END FROM nums;").execute(&db).await.unwrap();
+    let sample = || {
+        let out = run(
+            dir.path(),
+            "sample",
+            &["--allow-text", "metrics.label", "-o", "profile.json"],
+        );
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        fs::read(dir.path().join("profile.json")).unwrap()
+    };
+    let bytes = sample();
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let fields = &data[0]["column_distributions"];
+    assert_eq!(
+        fields["a"]["Numeric"]["stddev"],
+        fields["b"]["Numeric"]["stddev"]
+    );
+    assert!(fields.get("empty").is_none());
+    assert_eq!(fields["label"]["Categorical"]["values"][0][0], "a");
+    assert_eq!(bytes, sample());
+    fs::write(dir.path().join("profile.json"),r#"[{"table_name":"metrics","row_count":10,"column_distributions":{"a":{"Numeric":{"min":10,"max":1,"mean":5,"stddev":1}}}}]"#).unwrap();
+    for cmd in ["plan", "generate"] {
+        let out = run(dir.path(), cmd, &["--subset", "profile.json"]);
+        assert_eq!(out.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&[out.stdout, out.stderr].concat()).contains("metrics.a"));
+    }
+}
+
+#[tokio::test]
+async fn failed_postgres_aggregate_preserves_old_profile() {
+    let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    let db = sqlx::PgPool::connect(&url).await.unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let name = format!("metrics_{}", std::process::id());
+    sqlx::raw_sql(&format!(
+        "CREATE TABLE {name}(big NUMERIC,small INTEGER); INSERT INTO {name} VALUES (1e500,1);"
+    ))
+    .execute(&db)
+    .await
+    .unwrap();
+    let path = dir.path().join("profile.json");
+    fs::write(&path, "previous").unwrap();
+    let out = Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir.path())
+        .env("DATABASE_URL", &url)
+        .args([
+            "sample",
+            "--tables",
+            &name,
+            "--min-rows",
+            "1",
+            "-o",
+            "profile.json",
+        ])
+        .output()
+        .unwrap();
+    sqlx::query(&format!("DROP TABLE {name}"))
+        .execute(&db)
+        .await
+        .unwrap();
+    assert!(!out.status.success());
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        err.contains(&name) && err.contains("big") && !err.contains("0000000000"),
+        "{err}"
+    );
+    assert_eq!(fs::read_to_string(path).unwrap(), "previous");
+}

@@ -47,7 +47,17 @@ async fn main() {
     };
 
     if let Err(err) = result {
-        eprintln!("Error: {:#}", err);
+        // The typed write error already includes the useful database context.
+        // Printing its source chain would repeat driver messages and expose values.
+        use seedkit_core::error::SeedKitError;
+        if matches!(
+            err.downcast_ref::<SeedKitError>(),
+            Some(SeedKitError::Connection { .. } | SeedKitError::InsertFailed { .. })
+        ) {
+            eprintln!("Error: {err}");
+        } else {
+            eprintln!("Error: {err:#}");
+        }
         if err.is::<commands::generate::LockDrift>() {
             if seeding {
                 eprintln!("\nAfter reviewing the changes, run `seedkit seed --locked --force` to insert rows and update the lock.");

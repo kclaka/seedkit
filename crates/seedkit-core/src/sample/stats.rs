@@ -10,7 +10,51 @@ use crate::schema::types::{Column, DatabaseSchema, DatabaseType};
 pub struct DistributionProfile {
     pub table_name: String,
     pub row_count: u64,
+    #[serde(serialize_with = "ordered_columns")]
     pub column_distributions: HashMap<String, ColumnDistribution>,
+}
+
+// Lock files fingerprint the JSON bytes. Keep the public HashMap API while
+// serializing columns in stable order.
+fn ordered_columns<S: serde::Serializer>(
+    columns: &HashMap<String, ColumnDistribution>,
+    serializer: S,
+) -> std::result::Result<S::Ok, S::Error> {
+    columns
+        .iter()
+        .collect::<std::collections::BTreeMap<_, _>>()
+        .serialize(serializer)
+}
+
+impl DistributionProfile {
+    pub(crate) fn validate(&self) -> Result<()> {
+        for (column, dist) in &self.column_distributions {
+            let valid = match dist {
+                ColumnDistribution::Numeric {
+                    min,
+                    max,
+                    mean,
+                    stddev,
+                } => {
+                    min.is_finite()
+                        && max.is_finite()
+                        && mean.is_finite()
+                        && stddev.is_finite()
+                        && min <= max
+                        && *stddev >= 0.0
+                }
+                ColumnDistribution::Ratio { ratio, .. } => ratio.is_finite() && *ratio >= 0.0,
+                ColumnDistribution::Categorical { values } => {
+                    let total: f64 = values.iter().map(|(_, w)| w).sum();
+                    values.iter().all(|(_, w)| *w >= 0.) && total > 0. && total.is_finite()
+                }
+            };
+            if !valid {
+                return Err(SeedKitError::Config{message:format!("Invalid distribution for {}.{column}. Check min <= max, standard deviation, ratios and category weights.", self.table_name)});
+            }
+        }
+        Ok(())
+    }
 }
 
 /// Distribution information for a single column.
@@ -95,81 +139,69 @@ fn count_from(quoted: &str) -> String {
 ///
 /// Returns rows of (value, frequency) where frequency is a proportion (0.0–1.0).
 pub fn categorical_query(table: &str, column: &str, db_type: DatabaseType, limit: usize) -> String {
-    categorical_from(&quote_ident(table, db_type), column, db_type, limit)
+    let table = quote_ident(table, db_type);
+    categorical_from(
+        &table,
+        column,
+        db_type,
+        limit,
+        &format!("(SELECT COUNT(*) FROM {table})"),
+    )
 }
 
-fn categorical_from(qt: &str, column: &str, db_type: DatabaseType, limit: usize) -> String {
-    let qc = quote_ident(column, db_type);
-    match db_type {
-        DatabaseType::PostgreSQL => format!(
-            "SELECT CAST({col} AS TEXT) AS val, \
-             COUNT(*)::float / (SELECT COUNT(*) FROM {tbl})::float AS freq \
-             FROM {tbl} WHERE {col} IS NOT NULL \
-             GROUP BY {col} ORDER BY freq DESC LIMIT {lim}",
-            col = qc,
-            tbl = qt,
-            lim = limit
-        ),
-        DatabaseType::MySQL => format!(
-            "SELECT CAST({col} AS CHAR) AS val, \
-             COUNT(*) * 1e0 / (SELECT COUNT(*) FROM {tbl}) AS freq \
-             FROM {tbl} WHERE {col} IS NOT NULL \
-             GROUP BY {col} ORDER BY freq DESC LIMIT {lim}",
-            col = qc,
-            tbl = qt,
-            lim = limit
-        ),
-        DatabaseType::SQLite => format!(
-            "SELECT CAST({col} AS TEXT) AS val, \
-             CAST(COUNT(*) AS REAL) / (SELECT COUNT(*) FROM {tbl}) AS freq \
-             FROM {tbl} WHERE {col} IS NOT NULL \
-             GROUP BY {col} ORDER BY freq DESC LIMIT {lim}",
-            col = qc,
-            tbl = qt,
-            lim = limit
-        ),
-    }
+fn categorical_from(
+    table: &str,
+    column: &str,
+    db: DatabaseType,
+    limit: usize,
+    count: &str,
+) -> String {
+    let col = quote_ident(column, db);
+    let (cast, n) = match db {
+        DatabaseType::PostgreSQL => ("TEXT", "COUNT(*)::float8"),
+        DatabaseType::MySQL => ("CHAR", "COUNT(*) * 1e0"),
+        DatabaseType::SQLite => ("TEXT", "CAST(COUNT(*) AS REAL)"),
+    };
+    format!("SELECT CAST({col} AS {cast}) AS val, {n} / {count} AS freq FROM {table} WHERE {col} IS NOT NULL GROUP BY {col} ORDER BY freq DESC, val ASC LIMIT {limit}")
 }
 
 /// Generate a SQL query to extract numeric distribution (min, max, mean, stddev).
 pub fn numeric_query(table: &str, column: &str, db_type: DatabaseType) -> String {
-    numeric_from(&quote_ident(table, db_type), column, db_type)
+    numeric_from(&quote_ident(table, db_type), &[column], db_type)
 }
 
-fn numeric_from(qt: &str, column: &str, db_type: DatabaseType) -> String {
-    let qc = quote_ident(column, db_type);
-    match db_type {
-        DatabaseType::PostgreSQL => format!(
-            "SELECT MIN({col})::float8 AS min_val, MAX({col})::float8 AS max_val, \
-             AVG({col})::float8 AS mean_val, COALESCE(STDDEV_POP({col})::float8, 0) AS stddev_val \
-             FROM {tbl} WHERE {col} IS NOT NULL",
-            col = qc,
-            tbl = qt,
-        ),
-        // MySQL returns DOUBLE when an aggregate has an approximate numeric operand.
-        DatabaseType::MySQL => format!(
-            "SELECT MIN({col}) * 1e0 AS min_val, MAX({col}) * 1e0 AS max_val, \
-             AVG({col} * 1e0) AS mean_val, COALESCE(STDDEV({col}), 0e0) AS stddev_val \
-             FROM {tbl} WHERE {col} IS NOT NULL",
-            col = qc,
-            tbl = qt,
-        ),
-        // SQLite has no STDDEV and math functions are optional, so return the
-        // population variance; `extract_table_profile_sqlite` takes its root.
-        DatabaseType::SQLite => format!(
-            "SELECT CAST(MIN({col}) AS REAL) AS min_val, CAST(MAX({col}) AS REAL) AS max_val, \
-             AVG({col}) AS mean_val, \
-             AVG(CAST({col} AS REAL) * {col}) - AVG({col}) * AVG({col}) AS variance_val \
-             FROM {tbl} WHERE {col} IS NOT NULL",
-            col = qc,
-            tbl = qt,
-        ),
+// Four result columns per measurement. SQLite has no built-in STDDEV.
+// Center each column at its mean before squaring to avoid catastrophic
+// cancellation. Aggregate functions ignore NULLs independently per column.
+fn numeric_from(table: &str, columns: &[&str], db: DatabaseType) -> String {
+    let mut means = Vec::new();
+    let expressions = columns.iter().enumerate().map(|(i, name)| {
+        let col = quote_ident(name, db);
+        match db {
+            DatabaseType::PostgreSQL => format!(
+                "MIN({col})::float8 AS min_val, MAX({col})::float8 AS max_val, AVG({col})::float8 AS mean_val, STDDEV_POP({col})::float8 AS stddev_val"
+            ),
+            DatabaseType::MySQL => format!(
+                "MIN({col})*1e0 AS min_val, MAX({col})*1e0 AS max_val, AVG({col}*1e0) AS mean_val, STDDEV({col}*1e0) AS stddev_val"
+            ),
+            DatabaseType::SQLite => {
+                means.push(format!("AVG({col}) AS m{i}"));
+                let delta = format!("(s.{col}-means.m{i})");
+                format!("CAST(MIN(s.{col}) AS REAL) AS min_val, CAST(MAX(s.{col}) AS REAL) AS max_val, MAX(means.m{i}) AS mean_val, AVG({delta}*{delta}) AS variance_val")
+            }
+        }
+    }).collect::<Vec<_>>().join(", ");
+    if means.is_empty() {
+        format!("SELECT {expressions} FROM {table}")
+    } else {
+        format!(
+            "SELECT {expressions} FROM {table} AS s CROSS JOIN (SELECT {} FROM {table}) AS means",
+            means.join(", ")
+        )
     }
 }
 
-/// Generate a SQL query to compute the ratio of child rows per parent row.
-///
-/// Returns a single row with the average number of child rows per distinct parent FK value.
+/// Count the child rows per parent.
 pub fn ratio_query(
     child_table: &str,
     fk_column: &str,
@@ -212,352 +244,131 @@ pub async fn extract_distributions(
     schema: &DatabaseSchema,
     options: &SampleOptions,
 ) -> Result<Vec<DistributionProfile>> {
+    use sqlx::{Connection, Row};
     options.validate(schema)?;
-    let tables_to_sample: Vec<&String> = if let Some(ref include) = options.tables {
-        schema
-            .tables
-            .keys()
-            .filter(|t| include.contains(t))
-            .collect()
-    } else {
-        schema.tables.keys().collect()
-    };
-
+    sqlx::any::install_default_drivers();
+    let mut conn = sqlx::AnyConnection::connect(url)
+        .await
+        .map_err(|e| sample_error("connection", e))?;
+    let db = schema.database_type;
     let mut profiles = Vec::new();
-
-    match schema.database_type {
-        DatabaseType::PostgreSQL => {
-            let pool = sqlx::postgres::PgPoolOptions::new()
-                .max_connections(3)
-                .connect(url)
+    for (name, table) in &schema.tables {
+        if options
+            .tables
+            .as_ref()
+            .is_some_and(|only| !only.contains(name))
+        {
+            continue;
+        }
+        let quoted = schema.quoted_table(name);
+        // Keep the reused denominator and aggregates on a single snapshot.
+        if db == DatabaseType::MySQL {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ")
+                .execute(&mut conn)
                 .await
-                .map_err(|e| SeedKitError::Introspection {
-                    query: "sample connect".to_string(),
-                    source: e,
-                })?;
-
-            for table_name in &tables_to_sample {
-                let profile = extract_table_profile_pg(&pool, table_name, schema, options).await?;
-                if let Some(p) = profile {
-                    profiles.push(p);
+                .map_err(|e| sample_error(name, e))?;
+        }
+        let mut tx = conn.begin().await.map_err(|e| sample_error(name, e))?;
+        if db == DatabaseType::PostgreSQL {
+            sqlx::query("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| sample_error(name, e))?;
+        }
+        let count: i64 = sqlx::query_scalar(&count_from(&quoted))
+            .fetch_one(&mut *tx)
+            .await
+            .map_err(|e| sample_error(name, e))?;
+        let row_count = count as u64;
+        if row_count < options.min_row_count {
+            tx.commit().await.map_err(|e| sample_error(name, e))?;
+            continue;
+        }
+        let mut distributions = HashMap::new();
+        let mut numeric = Vec::new();
+        for (col, column) in &table.columns {
+            if column.is_auto_increment || column.data_type.is_serial() {
+                continue;
+            }
+            if column.data_type.is_numeric() {
+                numeric.push(col.as_str());
+            } else if options.sample_labels(name, column) && row_count > 0 {
+                let sql = categorical_from(
+                    &quoted,
+                    col,
+                    db,
+                    options.categorical_limit,
+                    &row_count.to_string(),
+                );
+                let values: Vec<(String, f64)> = sqlx::query_as(&sql)
+                    .fetch_all(&mut *tx)
+                    .await
+                    .map_err(|e| sample_error(&format!("{name}.{col}"), e))?;
+                if !values.is_empty() {
+                    distributions.insert(col.clone(), ColumnDistribution::Categorical { values });
                 }
             }
-            pool.close().await;
         }
-        DatabaseType::MySQL => {
-            let pool = sqlx::mysql::MySqlPoolOptions::new()
-                .max_connections(3)
-                .connect(url)
+        for group in numeric.chunks(32) {
+            let sql = numeric_from(&quoted, group, db);
+            let row = sqlx::query(&sql)
+                .fetch_one(&mut *tx)
                 .await
-                .map_err(|e| SeedKitError::Introspection {
-                    query: "sample connect".to_string(),
-                    source: e,
-                })?;
-
-            for table_name in &tables_to_sample {
-                let profile =
-                    extract_table_profile_mysql(&pool, table_name, schema, options).await?;
-                if let Some(p) = profile {
-                    profiles.push(p);
-                }
+                .map_err(|e| sample_error(&format!("{name}.{}", group.join(", ")), e))?;
+            for (i, &column) in group.iter().enumerate() {
+                let get = |pos: usize| {
+                    row.try_get::<Option<f64>, _>(4 * i + pos)
+                        .map_err(|e| sample_error(&format!("{name}.{column}"), e))
+                };
+                let Some(min) = get(0)? else { continue };
+                let (Some(max), Some(mean), Some(deviation)) = (get(1)?, get(2)?, get(3)?) else {
+                    return Err(SeedKitError::Other(format!(
+                        "Incomplete numeric aggregates for {name}.{column}"
+                    )));
+                };
+                let stddev = if db == DatabaseType::SQLite {
+                    deviation.sqrt()
+                } else {
+                    deviation
+                };
+                distributions.insert(
+                    column.to_owned(),
+                    ColumnDistribution::Numeric {
+                        min,
+                        max,
+                        mean,
+                        stddev,
+                    },
+                );
             }
-            pool.close().await;
         }
-        DatabaseType::SQLite => {
-            let pool = sqlx::sqlite::SqlitePoolOptions::new()
-                .max_connections(1)
-                .connect(url)
-                .await
-                .map_err(|e| SeedKitError::Introspection {
-                    query: "sample connect".to_string(),
-                    source: e,
-                })?;
-
-            for table_name in &tables_to_sample {
-                let profile =
-                    extract_table_profile_sqlite(&pool, table_name, schema, options).await?;
-                if let Some(p) = profile {
-                    profiles.push(p);
-                }
-            }
-            pool.close().await;
-        }
+        tx.commit().await.map_err(|e| sample_error(name, e))?;
+        let profile = DistributionProfile {
+            table_name: name.clone(),
+            row_count,
+            column_distributions: distributions,
+        };
+        profile.validate()?;
+        profiles.push(profile);
     }
-
-    // Compute ratio distributions from FK relationships
+    profiles.sort_by(|a, b| a.table_name.cmp(&b.table_name));
     compute_ratio_distributions(&mut profiles, schema);
-
     Ok(profiles)
 }
 
-async fn extract_table_profile_pg(
-    pool: &sqlx::PgPool,
-    table_name: &str,
-    schema: &DatabaseSchema,
-    options: &SampleOptions,
-) -> Result<Option<DistributionProfile>> {
-    use sqlx::Row;
-
-    // Get row count
-    let quoted_table = schema.quoted_table(table_name);
-    let count_sql = count_from(&quoted_table);
-    let row: (i64,) = sqlx::query_as(&count_sql)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| SeedKitError::Introspection {
-            query: format!("row count for {}", table_name),
-            source: e,
-        })?;
-
-    let row_count = row.0 as u64;
-    if row_count < options.min_row_count {
-        return Ok(None);
-    }
-
-    let table = match schema.tables.get(table_name) {
-        Some(t) => t,
-        None => return Ok(None),
+fn sample_error(target: &str, error: sqlx::Error) -> SeedKitError {
+    // Server diagnostics may contain the very production values being masked.
+    let reason = match &error {
+        sqlx::Error::Database(e) => format!("database error {}", e.code().unwrap_or_default()),
+        sqlx::Error::ColumnDecode { .. } | sqlx::Error::Decode(_) => {
+            "unexpected aggregate type".into()
+        }
+        sqlx::Error::PoolTimedOut => "connection timeout".into(),
+        _ => "query or connection failed".into(),
     };
-
-    let mut distributions = HashMap::new();
-
-    for (col_name, column) in &table.columns {
-        // Skip auto-increment PKs
-        if column.is_auto_increment || column.data_type.is_serial() {
-            continue;
-        }
-
-        if column.data_type.is_numeric() {
-            let sql = numeric_from(&quoted_table, col_name, DatabaseType::PostgreSQL);
-            let result = sqlx::query(&sql).fetch_one(pool).await;
-            if let Ok(row) = result {
-                let min_val: Option<f64> = row.get("min_val");
-                let max_val: Option<f64> = row.get("max_val");
-                let mean_val: Option<f64> = row.get("mean_val");
-                let stddev_val: Option<f64> = row.get("stddev_val");
-                if let (Some(min), Some(max), Some(mean), Some(stddev)) =
-                    (min_val, max_val, mean_val, stddev_val)
-                {
-                    distributions.insert(
-                        col_name.clone(),
-                        ColumnDistribution::Numeric {
-                            min,
-                            max,
-                            mean,
-                            stddev,
-                        },
-                    );
-                }
-            }
-        } else if options.sample_labels(table_name, column) {
-            let sql = categorical_from(
-                &quoted_table,
-                col_name,
-                DatabaseType::PostgreSQL,
-                options.categorical_limit,
-            );
-            let result = sqlx::query(&sql).fetch_all(pool).await;
-            if let Ok(rows) = result {
-                let values: Vec<(String, f64)> = rows
-                    .iter()
-                    .filter_map(|r| {
-                        let val: Option<String> = r.get("val");
-                        let freq: Option<f64> = r.get("freq");
-                        val.zip(freq)
-                    })
-                    .collect();
-                if !values.is_empty() {
-                    distributions
-                        .insert(col_name.clone(), ColumnDistribution::Categorical { values });
-                }
-            }
-        }
-    }
-
-    Ok(Some(DistributionProfile {
-        table_name: table_name.to_string(),
-        row_count,
-        column_distributions: distributions,
-    }))
-}
-
-async fn extract_table_profile_mysql(
-    pool: &sqlx::MySqlPool,
-    table_name: &str,
-    schema: &DatabaseSchema,
-    options: &SampleOptions,
-) -> Result<Option<DistributionProfile>> {
-    use sqlx::Row;
-
-    let count_sql = row_count_query(table_name, DatabaseType::MySQL);
-    let row: (i64,) = sqlx::query_as(&count_sql)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| SeedKitError::Introspection {
-            query: format!("row count for {}", table_name),
-            source: e,
-        })?;
-
-    let row_count = row.0 as u64;
-    if row_count < options.min_row_count {
-        return Ok(None);
-    }
-
-    let table = match schema.tables.get(table_name) {
-        Some(t) => t,
-        None => return Ok(None),
-    };
-
-    let mut distributions = HashMap::new();
-
-    for (col_name, column) in &table.columns {
-        if column.is_auto_increment || column.data_type.is_serial() {
-            continue;
-        }
-
-        if column.data_type.is_numeric() {
-            let sql = numeric_query(table_name, col_name, DatabaseType::MySQL);
-            let result = sqlx::query(&sql).fetch_one(pool).await;
-            if let Ok(row) = result {
-                let min_val: Option<f64> = row.get("min_val");
-                let max_val: Option<f64> = row.get("max_val");
-                let mean_val: Option<f64> = row.get("mean_val");
-                let stddev_val: Option<f64> = row.get("stddev_val");
-                if let (Some(min), Some(max), Some(mean), Some(stddev)) =
-                    (min_val, max_val, mean_val, stddev_val)
-                {
-                    distributions.insert(
-                        col_name.clone(),
-                        ColumnDistribution::Numeric {
-                            min,
-                            max,
-                            mean,
-                            stddev,
-                        },
-                    );
-                }
-            }
-        } else if options.sample_labels(table_name, column) {
-            let sql = categorical_query(
-                table_name,
-                col_name,
-                DatabaseType::MySQL,
-                options.categorical_limit,
-            );
-            let result = sqlx::query(&sql).fetch_all(pool).await;
-            if let Ok(rows) = result {
-                let values: Vec<(String, f64)> = rows
-                    .iter()
-                    .filter_map(|r| {
-                        let val: Option<String> = r.get("val");
-                        let freq: Option<f64> = r.get("freq");
-                        val.zip(freq)
-                    })
-                    .collect();
-                if !values.is_empty() {
-                    distributions
-                        .insert(col_name.clone(), ColumnDistribution::Categorical { values });
-                }
-            }
-        }
-    }
-
-    Ok(Some(DistributionProfile {
-        table_name: table_name.to_string(),
-        row_count,
-        column_distributions: distributions,
-    }))
-}
-
-async fn extract_table_profile_sqlite(
-    pool: &sqlx::SqlitePool,
-    table_name: &str,
-    schema: &DatabaseSchema,
-    options: &SampleOptions,
-) -> Result<Option<DistributionProfile>> {
-    use sqlx::Row;
-
-    let count_sql = row_count_query(table_name, DatabaseType::SQLite);
-    let row: (i64,) = sqlx::query_as(&count_sql)
-        .fetch_one(pool)
-        .await
-        .map_err(|e| SeedKitError::Introspection {
-            query: format!("row count for {}", table_name),
-            source: e,
-        })?;
-
-    let row_count = row.0 as u64;
-    if row_count < options.min_row_count {
-        return Ok(None);
-    }
-
-    let table = match schema.tables.get(table_name) {
-        Some(t) => t,
-        None => return Ok(None),
-    };
-
-    let mut distributions = HashMap::new();
-
-    for (col_name, column) in &table.columns {
-        if column.is_auto_increment || column.data_type.is_serial() {
-            continue;
-        }
-
-        if column.data_type.is_numeric() {
-            let sql = numeric_query(table_name, col_name, DatabaseType::SQLite);
-            let result = sqlx::query(&sql).fetch_one(pool).await;
-            if let Ok(row) = result {
-                let min_val: Option<f64> = row.get("min_val");
-                let max_val: Option<f64> = row.get("max_val");
-                let mean_val: Option<f64> = row.get("mean_val");
-                // Rounding can leave a tiny negative variance for constant columns.
-                let stddev_val = row
-                    .get::<Option<f64>, _>("variance_val")
-                    .map(|variance| variance.max(0.0).sqrt());
-                if let (Some(min), Some(max), Some(mean), Some(stddev)) =
-                    (min_val, max_val, mean_val, stddev_val)
-                {
-                    distributions.insert(
-                        col_name.clone(),
-                        ColumnDistribution::Numeric {
-                            min,
-                            max,
-                            mean,
-                            stddev,
-                        },
-                    );
-                }
-            }
-        } else if options.sample_labels(table_name, column) {
-            let sql = categorical_query(
-                table_name,
-                col_name,
-                DatabaseType::SQLite,
-                options.categorical_limit,
-            );
-            let result = sqlx::query(&sql).fetch_all(pool).await;
-            if let Ok(rows) = result {
-                let values: Vec<(String, f64)> = rows
-                    .iter()
-                    .filter_map(|r| {
-                        let val: Option<String> = r.get("val");
-                        let freq: Option<f64> = r.get("freq");
-                        val.zip(freq)
-                    })
-                    .collect();
-                if !values.is_empty() {
-                    distributions
-                        .insert(col_name.clone(), ColumnDistribution::Categorical { values });
-                }
-            }
-        }
-    }
-
-    Ok(Some(DistributionProfile {
-        table_name: table_name.to_string(),
-        row_count,
-        column_distributions: distributions,
-    }))
+    SeedKitError::Other(format!(
+        "Could not sample {target} ({reason}). Check read permissions and column types."
+    ))
 }
 
 /// Compute ratio distributions from FK relationships.
@@ -661,9 +472,8 @@ mod tests {
     #[test]
     fn test_numeric_query_sqlite_population_variance() {
         let sql = numeric_query("products", "price", DatabaseType::SQLite);
-        assert!(sql.contains(
-            "AVG(CAST(\"price\" AS REAL) * \"price\") - AVG(\"price\") * AVG(\"price\") AS variance_val"
-        ));
+        assert!(sql.contains("means.m0"));
+        assert!(!sql.contains("- AVG("));
         assert!(!sql.contains("STDDEV"));
     }
 
