@@ -83,8 +83,9 @@ pub struct SchemaSource {
 }
 
 impl SchemaSource {
-    pub fn offline(&self) -> bool {
-        self.schema_file.is_some() || self.from.is_some()
+    pub fn prisma(&self, config: Option<&seedkit_core::config::SeedKitConfig>) -> bool {
+        self.schema_file.is_none()
+            && (self.from.is_some() || config.is_some_and(|c| c.source.is_some()))
     }
 }
 
@@ -100,7 +101,7 @@ pub enum Dialect {
 pub struct GenerationOptions {
     /// Database connection URL (postgres://, mysql://, sqlite://)
     /// Falls back to DATABASE_URL env var or .env file
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Number of rows to generate per table
@@ -145,8 +146,12 @@ pub struct GenerationOptions {
     pub source: SchemaSource,
 
     /// Start a Prisma fixture at this model and include its dependencies
-    #[arg(long, requires = "from", conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset"])]
+    #[arg(long, conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset", "fixture", "schema_file"])]
     pub root: Option<String>,
+
+    /// Select a named Prisma fixture from [fixtures] in seedkit.toml
+    #[arg(long, conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset", "schema_file"])]
+    pub fixture: Option<String>,
 
     /// Exact children per parent, e.g. --with posts=3,posts.comments=2
     #[arg(long, requires = "root", value_name = "RELATION=COUNT", value_delimiter = ',', value_parser = parse_table_rows_entry)]
@@ -202,7 +207,7 @@ pub struct ResetArgs {
 #[derive(Parser, Debug)]
 pub struct IntrospectArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name to introspect
@@ -244,7 +249,7 @@ pub struct PreviewArgs {
 #[derive(Parser, Debug)]
 pub struct CheckArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name
@@ -262,7 +267,7 @@ pub struct CheckArgs {
 #[derive(Parser, Debug)]
 pub struct GraphArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name

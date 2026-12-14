@@ -80,6 +80,8 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
 
+    let selection = super::prisma::selection(args, config.as_ref())?;
+
     // Phase 1: Introspect
     let pb = ProgressBar::new_spinner();
     pb.set_style(
@@ -160,7 +162,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             .unwrap_or_default(),
     };
     let original_schema = (!relationships.is_empty()).then(|| schema.clone());
-    if args.source.offline() && !relationships.is_empty() {
+    if db_url.is_empty() && !relationships.is_empty() {
         return Err(super::database::needs_database(
             "[[existing_parents]] reads parent keys from the database and",
         ));
@@ -240,6 +242,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         // Row count: CLI --rows takes priority, then seedkit.toml, then default (100)
         let rows = args
             .rows
+            .or_else(|| selection.as_ref().and_then(|f| f.rows))
             .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
             .unwrap_or(100);
 
@@ -273,8 +276,8 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             },
         )
     };
-    let fixture = match (&args.root, &prisma) {
-        (Some(root), Some(models)) => Some(models.fixture(root, args, &schema, row_count)?),
+    let fixture = match (&selection, &prisma) {
+        (Some(fixture), Some(models)) => Some(models.fixture(fixture, &schema, row_count)?),
         _ => None,
     };
     let (include, exclude) = if let Some((tables, _)) = &fixture {
@@ -519,7 +522,9 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
-    if args.output.as_deref() == Some("direct") && args.options.source.offline() {
+    if args.output.as_deref() == Some("direct")
+        && (args.options.source.schema_file.is_some() || args.options.source.from.is_some())
+    {
         return Err(super::database::needs_database("--output direct"));
     }
     let csv_dir = args.csv_directory();
@@ -532,6 +537,9 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         }
     }
     let prepared = prepare(&args.options).await?;
+    if args.output.as_deref() == Some("direct") && prepared.db_url().is_empty() {
+        return Err(super::database::needs_database("--output direct"));
+    }
     let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
     // Phase 3: Generate data

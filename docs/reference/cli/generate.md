@@ -35,7 +35,8 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 
 | Option | Meaning |
 | --- | --- |
-| `--root MODEL` | Start with this Prisma model and include its dependencies. Requires `--from prisma`. |
+| `--fixture NAME` | Select a saved Prisma fixture. Defaults to `[generate] fixture`. |
+| `--root MODEL` | Start with this Prisma model and include its dependencies. Requires Prisma input via `--from prisma` or `[source]`. |
 | `--with RELATION=N` | Children per parent, such as `--with posts=4,posts.comments=2`. Requires `--root`. |
 | `--pin FIELD=VALUE` | Set one scalar field on the first root record. Repeat for additional fields. Requires `--root`. |
 | `--rows N` | Rows per table. Default: `[generate] rows` in `seedkit.toml`, or 100. |

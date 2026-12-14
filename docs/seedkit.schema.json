@@ -6,6 +6,31 @@
   "type": "object",
   "additionalProperties": false,
   "properties": {
+    "source": {
+      "description": "Default schema input. Commands can read Prisma models without a database.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from"],
+      "properties": {
+        "from": { "type": "string", "enum": ["prisma"] },
+        "schema": { "type": "string", "description": "Path to the Prisma schema file or directory." }
+      }
+    },
+    "fixtures": {
+      "description": "Named Prisma fixtures selected with --fixture.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "required": ["root"],
+        "additionalProperties": false,
+        "properties": {
+          "root": { "type": "string", "description": "Prisma model at the root of the fixture." },
+          "rows": { "$ref": "#/definitions/rowCount" },
+          "with": { "type": "object", "description": "Child counts per parent, keyed by relation path.", "additionalProperties": { "$ref": "#/definitions/rowCount" } },
+          "pin": { "type": "object", "description": "Scalar values for the first root record.", "additionalProperties": { "$ref": "#/definitions/literal" } }
+        }
+      }
+    },
     "database": {
       "description": "Connection settings for a live database.",
       "type": "object",
@@ -27,6 +52,7 @@
       "type": "object",
       "additionalProperties": false,
       "properties": {
+        "fixture": { "type": "string", "description": "Default named Prisma fixture for fresh runs." },
         "rows": {
           "description": "Number of rows per table.",
           "type": "integer",

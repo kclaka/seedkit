@@ -4,7 +4,8 @@ use std::collections::BTreeSet;
 
 use seedkit_core::classify::semantic::SemanticType;
 use seedkit_core::config::{
-    ColumnConfig, DatabaseConfig, GenerateConfig, GraphConfig, SeedKitConfig, TableConfig,
+    ColumnConfig, DatabaseConfig, GenerateConfig, GraphConfig, PrismaFixture, SeedKitConfig,
+    SourceConfig, SourceKind, TableConfig,
 };
 use seedkit_core::generate::existing::ExistingParent;
 use seedkit_core::generate::locale::Locale;
@@ -81,6 +82,15 @@ fn editor_completions_match_config() {
     let column = &root["columns"]["additionalProperties"];
     let scenario = &root["scenarios"]["additionalProperties"];
     assert_eq!(keys(&schema), names::<SeedKitConfig>());
+    assert_eq!(keys(&root["source"]), names::<SourceConfig>());
+    assert_eq!(
+        choices(&root["source"]["properties"]["from"]),
+        names::<SourceKind>()
+    );
+    assert_eq!(
+        keys(&root["fixtures"]["additionalProperties"]),
+        names::<PrismaFixture>()
+    );
     assert_eq!(keys(&root["database"]), names::<DatabaseConfig>());
     assert_eq!(keys(&root["generate"]), names::<GenerateConfig>());
     assert_eq!(

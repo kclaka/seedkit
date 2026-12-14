@@ -15,6 +15,27 @@ SeedKit reads `seedkit.toml` from the current directory. All top-level sections 
 | `url` | string | Connection URL, used when `--db`, `DATABASE_URL`, and `.env` don't provide one. |
 | `schema` | string | PostgreSQL schema to read. Default: `public`. |
 
+## `[source]` and `[fixtures.<name>]`
+
+Set `from = "prisma"` once to use the local Prisma CLI for schema input. The optional `schema` is a file or directory relative to the project. Each fixture uses Prisma names for the root model, child paths and first-row pins.
+
+```toml
+[source]
+from = "prisma"
+schema = "prisma/schema.prisma"
+
+[generate]
+fixture = "blog"
+
+[fixtures.blog]
+root = "User"
+rows = 3
+with = { posts = 4, "posts.comments" = 2 }
+pin = { email = "owner@example.com", role = "OWNER" }
+```
+
+Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` overrides the fixture count. An explicit `--root`, `--scenario`, `--include`, `--exclude`, `--table-rows` or `--subset` replaces the default fixture. When the source is Prisma, SeedKit warns if you also supply `--db` for schema input. Replay reads the saved counts and fields from the lock. See [Prisma fixtures](/guides/seed-prisma.md).
+
 ## `[generate]`
 
 | Key | Type | Meaning |
@@ -23,6 +44,7 @@ SeedKit reads `seedkit.toml` from the current directory. All top-level sections 
 | `seed` | integer | Random seed. Default: random, recorded in the lock. |
 | `locale` | string | `en`, `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, or `zh_TW`. See [Locales](/guides/localized-fake-data.md). |
 | `ai` | boolean | Classify unrecognized columns with an LLM, as `--ai` does. |
+| `fixture` | string | Default named Prisma fixture for fresh runs. |
 | `include` | array of strings | Only generate these tables. |
 | `exclude` | array of strings | Skip these tables. |
 
