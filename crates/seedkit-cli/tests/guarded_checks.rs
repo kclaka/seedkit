@@ -142,9 +142,39 @@ fn plans_warn_only_when_the_lock_leaves_the_check_to_the_database() {
     assert!(replay.contains(WARNING), "{replay}");
 }
 
+/// Replays a lock pinned to each released generator that validates row
+/// checks, and compares the export with bytes captured from v2.6.0.
+fn assert_released(schema: &str, dialect: &str, schema_hash: &str, sql: &str, json: &str) {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"), schema).unwrap();
+    generate(&dir, dialect, "sql");
+    let mut lock = lock(&dir);
+    assert_eq!(lock["schema_hash"], schema_hash, "{dialect}");
+    for version in ["constraints-v4", "semantics-v5"] {
+        lock["generator_version"] = version.into();
+        fs::write(
+            dir.path().join("seedkit.lock"),
+            serde_json::to_vec(&lock).unwrap(),
+        )
+        .unwrap();
+        for (format, expected) in [("sql", sql), ("json", json)] {
+            let bytes = run(
+                &dir,
+                dialect,
+                &["generate", "--from-lock", "--format", format],
+            );
+            assert_eq!(
+                hex::encode(Sha256::digest(bytes)),
+                expected,
+                "{dialect} {version} {format}"
+            );
+        }
+    }
+}
+
 #[test]
 fn released_locks_keep_their_output_and_schema_hash() {
-    // Captured with the v2.6.0 release, which left this check to the database.
+    // v2.6.0 left this check to the database.
     const JSON: &str = "121344d3ffc4f76ee45e87007f6cbee10f8f9cbbc855f4e7e361ed0e2818c4a8";
     for (dialect, schema_hash, sql) in [
         (
@@ -163,31 +193,61 @@ fn released_locks_keep_their_output_and_schema_hash() {
             "d3d33a4e3b1bbcf02b13de9a1f7848e530ab4898da2c638cf2cf2bfacb34dfc8",
         ),
     ] {
+        assert_released(SCHEMA, dialect, schema_hash, sql, JSON);
+    }
+}
+
+fn cast_schema(dialect: &str) -> String {
+    let text = if dialect == "mysql" { "CHAR" } else { "TEXT" };
+    format!("CREATE TABLE t (a INTEGER NOT NULL, b INTEGER, CHECK (CAST(a AS {text}) < CAST(b AS {text})));")
+}
+
+#[test]
+fn released_locks_keep_their_rule_for_text_casts() {
+    // v2.6.0 compared the integers themselves. Old locks keep doing so.
+    const JSON: &str = "74be19565aed053aba500164af6b7ec309415c86509750dc45e0d51a1383acf3";
+    for (dialect, schema_hash, sql) in [
+        (
+            "postgres",
+            "e64542175991e1c960ca2c08c5e198a84089a3523f4c92890b32ce6581ab4667",
+            "69e09f9147cd915db43b56338a08859e43ed391d599f56ed8849b51df3144f2f",
+        ),
+        (
+            "mysql",
+            "1c3cc1a3c3cd32f27ccabcd1ecef477e021cc2c594b52e5fde475874c311fd47",
+            "ce7d907cda4025fe0baf3f7d145dbebe209e98d4f58406d0f39bcd8bfc512c48",
+        ),
+        (
+            "sqlite",
+            "3246354e4330edc2849e7c1b415031d267fdaaf535c3cb0cda7841d4926592db",
+            "95ee7c9d779751db6a4eaaacdbc73498288d9f94c27988e8ee1f601ccc7b5b01",
+        ),
+    ] {
+        assert_released(&cast_schema(dialect), dialect, schema_hash, sql, JSON);
+    }
+}
+
+#[test]
+fn text_casts_are_left_to_the_database_and_reported() {
+    const WARNING: &str = "only the database can validate";
+    for dialect in ["postgres", "mysql", "sqlite"] {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("schema.sql"), SCHEMA).unwrap();
-        generate(&dir, dialect, "sql");
+        fs::write(dir.path().join("schema.sql"), cast_schema(dialect)).unwrap();
+        let plan = |args: &[&str]| String::from_utf8(run(&dir, dialect, args)).unwrap();
+        let fresh = plan(&["plan", "--rows", "10", "--seed", "42"]);
+        assert!(fresh.contains(WARNING), "{dialect}: {fresh}");
+        // New plans stop applying the numeric order.
+        generate(&dir, dialect, "json");
         let mut lock = lock(&dir);
-        assert_eq!(lock["schema_hash"], schema_hash, "{dialect}");
-        // Versions that validate row checks must still ignore this one.
-        for version in ["constraints-v4", "semantics-v5"] {
-            lock["generator_version"] = version.into();
-            fs::write(
-                dir.path().join("seedkit.lock"),
-                serde_json::to_vec(&lock).unwrap(),
-            )
-            .unwrap();
-            for (format, expected) in [("sql", sql), ("json", JSON)] {
-                let bytes = run(
-                    &dir,
-                    dialect,
-                    &["generate", "--from-lock", "--format", format],
-                );
-                assert_eq!(
-                    hex::encode(Sha256::digest(bytes)),
-                    expected,
-                    "{dialect} {version} {format}"
-                );
-            }
-        }
+        assert_eq!(lock["generator_version"], "domains-v6", "{dialect}");
+        // A released lock still applies it, and that does not validate the check.
+        lock["generator_version"] = "semantics-v5".into();
+        fs::write(
+            dir.path().join("seedkit.lock"),
+            serde_json::to_vec(&lock).unwrap(),
+        )
+        .unwrap();
+        let replay = plan(&["plan", "--from-lock"]);
+        assert!(replay.contains(WARNING), "{dialect}: {replay}");
     }
 }

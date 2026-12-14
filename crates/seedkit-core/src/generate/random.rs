@@ -34,16 +34,22 @@ impl GeneratorVersion {
         matches!(self, Self::SemanticsV5 | Self::DomainsV6)
     }
 
-    /// Released generators left NULL-guarded column orders to the database.
+    /// Whether generation applies a parsed check. Released generators left
+    /// NULL-guarded column orders to the database, and compared the stored
+    /// values of an order written through a reordering cast. domains-v6
+    /// enforces the former and leaves the latter to the database.
     pub fn enforces(self, check: &crate::schema::types::ParsedCheck) -> bool {
-        self == Self::DomainsV6
-            || !matches!(
-                check,
-                crate::schema::types::ParsedCheck::ColumnLessThan {
-                    null_guard: true,
-                    ..
-                }
-            )
+        use crate::schema::types::ParsedCheck;
+        match check {
+            ParsedCheck::ColumnLessThan {
+                reordering_cast: true,
+                ..
+            } => self != Self::DomainsV6,
+            ParsedCheck::ColumnLessThan {
+                null_guard: true, ..
+            } => self == Self::DomainsV6,
+            _ => true,
+        }
     }
 
     pub(crate) fn legacy() -> Self {

@@ -64,7 +64,7 @@ A unique foreign key takes parent IDs in order. For a partial unique index, Seed
 
 If you exclude a local parent table, supply known IDs with `values` or load keys from [existing rows](/guides/existing-rows.md). Otherwise SeedKit leaves a nullable reference empty and stops on a required reference.
 
-SeedKit retries rows that fail supported numeric and temporal comparisons. That includes a comparison guarded by `IS NULL` on one of its columns, such as `CHECK (left_on IS NULL OR hired_on < left_on)`, which allows an empty end date and otherwise keeps the dates in order. The database checks text ordering using its own collation, and any other `OR` condition.
+SeedKit retries rows that fail supported numeric and temporal comparisons. That includes a comparison guarded by `IS NULL` on one of its columns, such as `CHECK (left_on IS NULL OR hired_on < left_on)`, which allows an empty end date and otherwise keeps the dates in order. The database checks text ordering using its own collation, including a comparison through a cast to text such as `CAST(a AS TEXT) < CAST(b AS TEXT)`, and any other `OR` condition. [`seedkit plan`](/reference/cli/plan.md) lists tables with checks that only the database validates.
 
 Some columns are generated as a group so they agree with each other:
 

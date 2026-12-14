@@ -105,9 +105,20 @@ impl TableGenerationPlan {
         if !version.enforces(check) {
             return false;
         }
-        let ParsedCheck::ColumnLessThan { left, right, .. } = check else {
+        let ParsedCheck::ColumnLessThan {
+            left,
+            right,
+            reordering_cast,
+            ..
+        } = check
+        else {
             return true;
         };
+        // Released locks compare the stored values instead, which is not
+        // the order the database checks.
+        if *reordering_cast {
+            return false;
+        }
         let kind = |name: &String| {
             let column = table.columns.get(name)?;
             self.column_plans
@@ -567,14 +578,23 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
-                    // A guarded order that released generators left to the
-                    // database and that the engine can compare.
+                    // A guarded order the engine can compare, which released
+                    // generators left to the database, or an order through a
+                    // reordering cast, which they compared incorrectly.
                     t.check_constraints.iter().any(|check| {
                         matches!(&check.parsed, Some(ParsedCheck::ColumnLessThan {
                             left,
                             right,
                             null_guard: true,
+                            ..
                         }) if orderable(t, left, right))
+                            || matches!(
+                                check.parsed,
+                                Some(ParsedCheck::ColumnLessThan {
+                                    reordering_cast: true,
+                                    ..
+                                })
+                            )
                     }) || t.columns.values().any(|c| {
                         if c.is_auto_increment
                             || c.is_generated
@@ -1125,13 +1145,15 @@ fn fresh_version(
         if constraints {
             continue;
         }
-        // Guarded orders select domains-v6 before this point.
+        // Guarded orders and reordering casts select domains-v6 before
+        // this point.
         let row_checks = table.check_constraints.iter().any(|check| {
             matches!(
                 check.parsed,
                 Some(
                     ParsedCheck::ColumnLessThan {
                         null_guard: false,
+                        reordering_cast: false,
                         ..
                     } | ParsedCheck::MinLength { .. }
                 )

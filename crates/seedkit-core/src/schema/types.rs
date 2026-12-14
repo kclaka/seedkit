@@ -514,6 +514,12 @@ pub enum ParsedCheck {
         /// enforces them, and the schema hash ignores them.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         null_guard: bool,
+        /// Compared through a cast that can reorder values, as in
+        /// `CAST(a AS TEXT) < CAST(b AS TEXT)`: as text, '10' sorts before
+        /// '9'. Released generators compared the stored values instead. Only
+        /// they apply that rule, and the schema hash ignores the flag.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        reordering_cast: bool,
     },
 }
 

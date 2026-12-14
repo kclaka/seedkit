@@ -129,16 +129,18 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         for col in table.columns.values_mut() {
             col.mysql_unsigned = None;
         }
-        // Released versions could not parse NULL-guarded column orders.
+        // Released versions could not parse NULL-guarded column orders, and
+        // read a reordering cast as a plain order.
         for check in &mut table.check_constraints {
-            if matches!(
-                check.parsed,
+            match &mut check.parsed {
                 Some(crate::schema::types::ParsedCheck::ColumnLessThan {
                     null_guard: true,
                     ..
-                })
-            ) {
-                check.parsed = None;
+                }) => check.parsed = None,
+                Some(crate::schema::types::ParsedCheck::ColumnLessThan {
+                    reordering_cast, ..
+                }) => *reordering_cast = false,
+                _ => {}
             }
         }
         // Old PostgreSQL snapshots used None for their implicit public schema.

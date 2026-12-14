@@ -163,25 +163,58 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
     }
 }
 
+/// Whether a cast keeps the order of the values it converts: to a number, a
+/// date, a time or a timestamp. Text and other types can reorder them.
+fn keeps_order(target: &sqlparser::ast::DataType) -> bool {
+    use super::types::DataType;
+    let name = target.to_string().to_ascii_lowercase();
+    // MySQL casts integers to SIGNED or UNSIGNED.
+    if name.starts_with("signed") || name.starts_with("unsigned") {
+        return true;
+    }
+    let data_type = DataType::from_raw(&name);
+    data_type.is_numeric()
+        || matches!(
+            data_type,
+            DataType::Date | DataType::Time | DataType::Timestamp | DataType::TimestampTz
+        )
+}
+
+/// A compared column, through any parentheses and casts, and whether a cast
+/// can reorder its values. As text, '10' sorts before '9'.
+fn compared_column(expr: &Expr) -> Option<(String, bool)> {
+    match expr {
+        Expr::Nested(expr) => compared_column(expr),
+        Expr::Cast {
+            expr, data_type, ..
+        } => {
+            let (name, reordering) = compared_column(expr)?;
+            Some((name, reordering || !keeps_order(data_type)))
+        }
+        Expr::Identifier(name) => Some((name.value.clone(), false)),
+        Expr::CompoundIdentifier(parts) => Some((parts.last()?.value.clone(), false)),
+        _ => None,
+    }
+}
+
 /// `left < right` between two columns, such as `start_date < end_date`.
 fn column_order(expr: &Expr) -> Option<ParsedCheck> {
     let Expr::BinaryOp { left, op, right } = inner(expr) else {
         return None;
     };
-    let (left, right) = (column_name(left)?, column_name(right)?);
-    match op {
-        BinaryOperator::Lt => Some(ParsedCheck::ColumnLessThan {
-            left,
-            right,
-            null_guard: false,
-        }),
-        BinaryOperator::Gt => Some(ParsedCheck::ColumnLessThan {
-            left: right,
-            right: left,
-            null_guard: false,
-        }),
-        _ => None,
-    }
+    let ((left, left_cast), (right, right_cast)) =
+        (compared_column(left)?, compared_column(right)?);
+    let (left, right) = match op {
+        BinaryOperator::Lt => (left, right),
+        BinaryOperator::Gt => (right, left),
+        _ => return None,
+    };
+    Some(ParsedCheck::ColumnLessThan {
+        left,
+        right,
+        null_guard: false,
+        reordering_cast: left_cast || right_cast,
+    })
 }
 
 /// An expression without its parentheses, keeping any cast.
@@ -189,16 +222,6 @@ fn unparenthesized(expr: &Expr) -> &Expr {
     match expr {
         Expr::Nested(expr) => unparenthesized(expr),
         _ => expr,
-    }
-}
-
-/// A column reference compared as stored. A cast can change the ordering:
-/// as text, '10' sorts before '9'.
-fn bare_column(expr: &Expr) -> Option<String> {
-    match unparenthesized(expr) {
-        Expr::Identifier(name) => Some(name.value.clone()),
-        Expr::CompoundIdentifier(parts) => parts.last().map(|p| p.value.clone()),
-        _ => None,
     }
 }
 
@@ -226,15 +249,19 @@ fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
     let (guards, orders): (Vec<_>, Vec<_>) = terms
         .into_iter()
         .partition(|term| matches!(term, Expr::IsNull(_)));
-    let ([Expr::BinaryOp { left, op, right }], false) = (orders.as_slice(), guards.is_empty())
-    else {
+    let ([order], false) = (orders.as_slice(), guards.is_empty()) else {
         return None;
     };
-    let (left, right) = (bare_column(left)?, bare_column(right)?);
-    let (left, right) = match op {
-        BinaryOperator::Lt => (left, right),
-        BinaryOperator::Gt => (right, left),
-        _ => return None,
+    // Released generators never parsed guarded orders, so none relies on
+    // a reordering cast. SeedKit could not honor one.
+    let Some(ParsedCheck::ColumnLessThan {
+        left,
+        right,
+        reordering_cast: false,
+        ..
+    }) = column_order(order)
+    else {
+        return None;
     };
     // Match guards as the database resolves names: PostgreSQL folds unquoted
     // names, and MySQL and SQLite columns ignore case. Should a quoted name
@@ -251,6 +278,7 @@ fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
             left,
             right,
             null_guard: true,
+            reordering_cast: false,
         })
 }
 
@@ -485,7 +513,7 @@ mod tests {
             matches!(parse_check(&pg, "(balance >= (- 5))"), Some(ParsedCheck::GreaterThanOrEqual { value, .. }) if value == -5.0)
         );
         assert!(
-            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false }) if left == "start_date" && right == "end_date")
+            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false, .. }) if left == "start_date" && right == "end_date")
         );
         assert!(
             matches!(parse_check(&pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
@@ -537,14 +565,44 @@ mod tests {
     }
 
     #[test]
-    fn guarded_orders_compare_bare_columns_only() {
-        // A cast can change the ordering: as text, '10' < '9'. PostgreSQL also
-        // renders an implicit date-to-timestamp cast this way.
+    fn casts_that_can_reorder_values_are_marked() {
+        // As text, '10' sorts before '9'. Numeric and temporal casts keep the
+        // order. The renderings are PostgreSQL's and MySQL's catalog text.
         let pg = PostgreSqlDialect {};
+        let mysql = MySqlDialect {};
+        for (dialect, sql, reordering) in [
+            (
+                &pg as &dyn Dialect,
+                "CAST(a AS TEXT) < CAST(b AS TEXT)",
+                true,
+            ),
+            (&pg, "((a)::text < (b)::text)", true),
+            (&mysql, "CAST(a AS CHAR) < CAST(b AS CHAR)", true),
+            (&pg, "((a)::numeric < b)", false),
+            (&pg, "((a)::timestamp without time zone < b)", false),
+            (&mysql, "(cast(`a` as signed) < cast(`b` as signed))", false),
+            (&pg, "((b IS NULL) OR ((a)::numeric < b))", false),
+        ] {
+            assert!(
+                matches!(
+                    parse_check(dialect, sql),
+                    Some(ParsedCheck::ColumnLessThan { ref left, ref right, reordering_cast, .. })
+                        if left == "a" && right == "b" && reordering_cast == reordering
+                ),
+                "{sql}: {:?}",
+                parse_check(dialect, sql)
+            );
+        }
+        // MySQL's catalog adds a character set the parser does not read, so
+        // the database validates that rendering, as it did in v2.6.0.
+        assert!(mysql_check(
+            "(cast(`a` as char charset latin1) < cast(`b` as char charset latin1))"
+        )
+        .is_none());
+        // A guarded order SeedKit could not honor stays with the database.
         for sql in [
             "b IS NULL OR CAST(a AS TEXT) < CAST(b AS TEXT)",
             "((b IS NULL) OR ((a)::text < (b)::text))",
-            "((left_on IS NULL) OR ((hired_on)::timestamp without time zone < left_on))",
             "b IS NULL OR lower(a) < lower(b)",
         ] {
             assert!(parse_check(&pg, sql).is_none(), "{sql}");
