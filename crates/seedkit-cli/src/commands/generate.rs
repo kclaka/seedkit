@@ -116,23 +116,36 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     pb.set_message("Introspecting schema...");
     pb.enable_steady_tick(std::time::Duration::from_millis(100));
 
-    let super::database::Resolved {
-        db_url,
-        mut schema,
-        prisma,
-    } = super::database::introspect(
+    let resolved = super::database::introspect(
         args.db.as_deref(),
         args.schema.as_deref(),
         config.as_ref(),
         &args.source,
     )
     .await?;
+    let schema = &resolved.schema;
 
     pb.finish_with_message(format!(
         "Introspecting schema... ✓ {} tables, {} foreign keys",
         schema.table_count(),
         schema.foreign_key_count()
     ));
+
+    prepare_resolved(args, allow_ai, config, resolved, selection).await
+}
+
+pub(super) async fn prepare_resolved(
+    args: &GenerationOptions,
+    allow_ai: bool,
+    config: Option<seedkit_core::config::SeedKitConfig>,
+    resolved: super::database::Resolved,
+    selection: Option<seedkit_core::config::PrismaFixture>,
+) -> Result<Prepared> {
+    let super::database::Resolved {
+        db_url,
+        mut schema,
+        prisma,
+    } = resolved;
 
     // A mistyped table would silently produce an empty or unchanged dataset.
     let flag_tables = [

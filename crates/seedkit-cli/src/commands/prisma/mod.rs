@@ -2,6 +2,7 @@
 //! Work on a private copy so neither project configuration nor application
 //! generators run, and no generated clients or migrations are written.
 mod fixture;
+pub(super) mod init;
 mod target;
 pub(super) use fixture::selection;
 
@@ -144,10 +145,10 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
         .as_str()
         .context("Missing Prisma CLI version")?;
     let target = match version.split('.').next() {
-        Some("6") => "--to-schema-datamodel",
+        Some("5" | "6") => "--to-schema-datamodel",
         Some("7") => "--to-schema",
         _ => bail!(
-            "Unsupported Prisma CLI {version}. Use Prisma 6 or 7, or export SQL with --schema-file"
+            "Unsupported Prisma CLI {version}. Use Prisma 5, 6 or 7, or export SQL with --schema-file"
         ),
     };
 

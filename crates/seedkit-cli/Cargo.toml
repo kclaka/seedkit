@@ -34,3 +34,4 @@ dotenvy.workspace = true
 sqlx.workspace = true
 tempfile.workspace = true
 url.workspace = true
+toml.workspace = true

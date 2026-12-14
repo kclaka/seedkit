@@ -336,3 +336,116 @@ model Tag {
     assert!(String::from_utf8_lossy(&plan.stdout).contains("--with articles=COUNT"));
     assert!(!dir.join("seedkit.lock").exists());
 }
+
+#[test]
+fn init_requires_a_project_and_preserves_existing_config() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path();
+    assert!(!run(dir, &["init", "--yes"]).status.success());
+    fs::write(dir.join("package.json"), "{}").unwrap();
+    let path = dir.join("seedkit.toml");
+    let original = "[generate]\nrows = 10\n";
+    fs::write(&path, original).unwrap();
+    let out = run(dir, &["init", "--yes"]);
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Kept existing seedkit.toml"));
+    assert_eq!(fs::read_to_string(path).unwrap(), original);
+    assert_eq!(fs::read_to_string(dir.join("package.json")).unwrap(), "{}");
+}
+
+#[test]
+fn init_previews_and_connects_the_existing_prisma_project_once() {
+    let Some(project) = std::env::var_os("TEST_PRISMA_DIR") else {
+        return;
+    };
+    let tmp = tempfile::tempdir_in(project).unwrap();
+    let dir = tmp.path();
+    let config = dir.join("prisma.config.ts");
+    let package = dir.join("package.json");
+    let toml = dir.join("seedkit.toml");
+    fs::create_dir(dir.join("db")).unwrap();
+    fs::write(
+        dir.join("db/app.prisma"),
+        include_str!("../../../examples/prisma/schema.prisma"),
+    )
+    .unwrap();
+    let original = r#"export default {
+  schema: "db/app.prisma",
+  migrations: { path: "db/migrations" },
+  datasource: { url: "file:./app.db" },
+};"#;
+    let pkg = r#"{"scripts":{"test":"echo ok"}}"#;
+    fs::write(&config, original).unwrap();
+    fs::write(&package, pkg).unwrap();
+    let dry = ok(run(dir, &["init", "--dry-run"]));
+    assert!(dry.contains("posts.comments") && dry.contains("comments · 18 rows"));
+    assert!(dry.contains("db:refresh") && dry.contains("seedkit seed"));
+    assert!(!toml.exists());
+    assert_eq!(fs::read_to_string(&config).unwrap(), original);
+    assert_eq!(fs::read_to_string(&package).unwrap(), pkg);
+
+    ok(run(dir, &["init", "--yes"]));
+    let saved = fs::read_to_string(&toml).unwrap();
+    assert!(saved.contains("db/app.prisma") && saved.contains("root = \"User\""));
+    let after = fs::read_to_string(&config).unwrap();
+    assert!(after.contains("db/migrations") && after.contains("npx --no-install seedkit seed"));
+    let manifest = fs::read_to_string(&package).unwrap();
+    let json: serde_json::Value = serde_json::from_str(&manifest).unwrap();
+    assert_eq!(json["scripts"]["test"], "echo ok");
+    assert_eq!(
+        json["scripts"]["db:refresh"],
+        "prisma migrate reset && prisma db seed"
+    );
+    assert!(ok(run(dir, &["init", "--yes"])).contains("No changes needed"));
+    assert_eq!(fs::read_to_string(&config).unwrap(), after);
+    assert_eq!(fs::read_to_string(&package).unwrap(), manifest);
+    assert_eq!(fs::read_to_string(&toml).unwrap(), saved);
+
+    let custom = after.replace("npx --no-install seedkit seed", "tsx db/seed.ts");
+    fs::write(&config, &custom).unwrap();
+    fs::write(&package, pkg).unwrap();
+    let out = ok(run(dir, &["init", "--yes"]));
+    assert!(out.contains("Kept your existing Prisma seed"));
+    assert_eq!(fs::read_to_string(&config).unwrap(), custom);
+    assert_eq!(fs::read_to_string(&package).unwrap(), pkg);
+    assert!(!dir.join("app.db").exists());
+    assert!(!dir.join("seedkit.lock").exists());
+}
+
+#[test]
+fn legacy_prisma_uses_package_settings_and_seeds_once_on_refresh() {
+    for key in ["TEST_PRISMA5_DIR", "TEST_PRISMA6_DIR"] {
+        let Some(project) = std::env::var_os(key) else {
+            continue;
+        };
+        let tmp = tempfile::tempdir_in(project).unwrap();
+        let dir = tmp.path();
+        let package = dir.join("package.json");
+        fs::write(
+            &package,
+            r#"{"prisma":{"schema":"custom.prisma"},"scripts":{"test":"echo test"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            dir.join("custom.prisma"),
+            r#"datasource db {
+  provider = "sqlite"
+  url = "file:./demo.db"
+}
+model Item {
+  id Int @id @default(autoincrement())
+  title String
+}
+"#,
+        )
+        .unwrap();
+        ok(run(dir, &["init", "--yes"]));
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read(package).unwrap()).unwrap();
+        assert_eq!(pkg["prisma"]["schema"], "custom.prisma");
+        assert_eq!(pkg["prisma"]["seed"], "npx --no-install seedkit seed");
+        assert_eq!(pkg["scripts"]["db:refresh"], "prisma migrate reset");
+        assert!(!dir.join("prisma.config.ts").exists());
+        assert!(!dir.join("demo.db").exists());
+        assert!(ok(run(dir, &["init", "--yes"])).contains("No changes needed"));
+    }
+}

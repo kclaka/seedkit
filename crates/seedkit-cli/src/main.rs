@@ -25,6 +25,7 @@ async fn main() {
         .init();
 
     let result = match cli.command {
+        Command::Init(ref args) => commands::init(args).await,
         Command::Seed(options) => {
             commands::generate::run(&args::GenerateArgs {
                 options,

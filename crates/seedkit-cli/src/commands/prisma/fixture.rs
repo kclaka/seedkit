@@ -97,19 +97,71 @@ impl Models {
             .column)
     }
 
+    fn children<'a>(&'a self, name: &'a str) -> impl Iterator<Item = (&'a String, &'a Field)> {
+        let mut seen = std::collections::BTreeSet::new();
+        self.models[name].fields.iter().filter(move |(_, f)| {
+            f.relation.is_some()
+                && name != f.kind
+                && self.child_key(name, f).is_ok()
+                && seen.insert(&f.kind)
+        })
+    }
+
+    pub(super) fn starter(&self, root: Option<&str>) -> Result<PrismaFixture> {
+        let root = match root {
+            Some(name) if self.models.contains_key(name) => name,
+            Some(name) => bail!("Unknown Prisma model '{name}'"),
+            None => self
+                .models
+                .keys()
+                .max_by_key(|name| {
+                    let parents = self.models[*name]
+                        .fields
+                        .values()
+                        .filter(|f| !f.keys.is_empty())
+                        .count();
+                    (self.children(name).count(), std::cmp::Reverse(parents))
+                })
+                .context("No models available for a starter fixture")?,
+        };
+        let mut with = BTreeMap::new();
+        let mut seen = std::collections::BTreeSet::from([root]);
+        let mut pending = std::collections::VecDeque::from([(root, String::new())]);
+        // Limit the example to two levels and four relations, including on
+        // large schemas and graphs with multiple paths to the same model.
+        while let Some((parent, prefix)) = pending.pop_front() {
+            for (key, field) in self.children(parent) {
+                if with.len() == 4 || !seen.insert(&field.kind) {
+                    continue;
+                }
+                let path = format!("{prefix}{key}");
+                if prefix.is_empty() {
+                    pending.push_back((&field.kind, format!("{key}.")));
+                }
+                let count = if !field.list {
+                    1
+                } else if prefix.is_empty() {
+                    3
+                } else {
+                    2
+                };
+                with.insert(path, count);
+            }
+        }
+        Ok(PrismaFixture {
+            root: root.into(),
+            rows: Some(3),
+            with,
+            pin: BTreeMap::new(),
+        })
+    }
+
     pub(in crate::commands) fn print_recipes(&self) {
         println!("Prisma fixture options");
         for (name, model) in &self.models {
             print!("  {} → --root {name} --rows 2", model.table);
-            let mut seen = std::collections::BTreeSet::new();
-            for (key, field) in &model.fields {
-                if field.relation.is_some()
-                    && name != &field.kind
-                    && self.child_key(name, field).is_ok()
-                    && seen.insert(&field.kind)
-                {
-                    print!(" --with {key}={}", if field.list { 3 } else { 1 });
-                }
+            for (key, field) in self.children(name) {
+                print!(" --with {key}={}", if field.list { 3 } else { 1 });
             }
             println!();
         }

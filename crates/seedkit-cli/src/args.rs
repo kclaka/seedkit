@@ -18,6 +18,9 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
+    /// Configure a starter fixture and Prisma seed command for this project
+    Init(InitArgs),
+
     /// Generate seed data for a database
     Generate(GenerateArgs),
 
@@ -44,6 +47,22 @@ pub enum Command {
 
     /// Delete the rows of the generated tables and reseed them in one transaction
     Reset(ResetArgs),
+}
+
+#[derive(Parser, Debug)]
+pub struct InitArgs {
+    /// Prisma schema file or directory
+    #[arg(long, value_name = "PATH")]
+    pub prisma_schema: Option<std::path::PathBuf>,
+    /// Choose the starter model instead of using the suggested one
+    #[arg(long)]
+    pub root: Option<String>,
+    /// Show proposed changes without writing files
+    #[arg(long, conflicts_with = "yes")]
+    pub dry_run: bool,
+    /// Apply the proposed setup without an interactive prompt
+    #[arg(short, long)]
+    pub yes: bool,
 }
 
 #[derive(Parser, Debug)]
@@ -100,7 +119,7 @@ pub enum Dialect {
     Sqlite,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Parser, Debug, Default)]
 pub struct GenerationOptions {
     /// Database connection URL (postgres://, mysql://, sqlite://)
     /// Falls back to DATABASE_URL env var or .env file

@@ -81,10 +81,15 @@ jobs:
           node-version: 24
           package-manager-cache: false
       - name: Install Prisma for the schema and fixture tests
-        run: npm install --prefix "$RUNNER_TEMP/seedkit-prisma" --no-fund --no-audit prisma@7.10.1
+        run: |
+          npm install --prefix "$RUNNER_TEMP/seedkit-prisma" --no-fund --no-audit prisma@7.10.1
+          npm install --prefix "$RUNNER_TEMP/seedkit-prisma5" --no-fund --no-audit prisma@5.22.0
+          npm install --prefix "$RUNNER_TEMP/seedkit-prisma6" --no-fund --no-audit prisma@6.19.3
       - name: Run integration tests
         env:
           TEST_PRISMA_DIR: ${{ runner.temp }}/seedkit-prisma
+          TEST_PRISMA5_DIR: ${{ runner.temp }}/seedkit-prisma5
+          TEST_PRISMA6_DIR: ${{ runner.temp }}/seedkit-prisma6
           TEST_POSTGRES_URL: postgres://seedkit:seedkit@localhost:5432/seedkit_test
           TEST_MYSQL_ADMIN_URL: mysql://root:seedkit@localhost:3306/seedkit_test
           TEST_MYSQL_URL: mysql://seedkit:seedkit@localhost:3306/seedkit_test

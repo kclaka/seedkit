@@ -64,7 +64,7 @@ impl Models {
         } else if let Some(file) = &self.sqlite_file {
             format!("file:{file}")
         } else {
-            bail!("Use env() for the Prisma 6 datasource URL or specify --db.");
+            bail!("Use env() for the schema datasource URL or specify --db.");
         };
         let base = if self.path.is_dir() {
             &self.path
