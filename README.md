@@ -46,7 +46,7 @@ Prebuilt binaries for Linux, macOS, and Windows are on the [releases page](https
 
 ## Using Prisma?
 
-The [Prisma guide](https://seedkit.org/guides/seed-prisma/) covers Prisma 5, 6 and 7. The commands below require a release after 2.3.0 with Prisma support. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma) from source today.
+SeedKit 2.4.0 and later support Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 
 ```sh
 npm install -D @seed-kit/cli
