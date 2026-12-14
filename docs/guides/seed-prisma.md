@@ -80,4 +80,4 @@ SeedKit uses the local Prisma 6 or 7 CLI with a temporary copy of the schema. It
 - Supported providers are PostgreSQL, MySQL and SQLite. For a PostgreSQL namespace other than `public`, pass `--schema NAME`.
 - SeedKit reads `@map`, `@@map`, enum labels, `@updatedAt` and relations including `relationMode = "prisma"`. It generates reproducible fixture IDs in the shapes used by CUID, CUID2, UUID v4 and v7, ULID and Nano ID.
 - Constraints added only in migration SQL are absent from the Prisma model. Use [SQL input](/guides/generate-data-from-sql-schema.md) or a live database when those constraints matter.
-- Direct writes, reset, sampling and existing parent pools require a live connection. For a Prisma fixture, export a file and load it separately.
+- Use `npx seedkit seed --from prisma` to insert into a migrated project database. `reset --dry-run` inspects the tables that would be cleared. Sampling uses a live connection. Existing parent pools still require live schema input.

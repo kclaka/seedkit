@@ -10,7 +10,7 @@ use crate::args::{Dialect, SchemaSource};
 /// Message for commands that need a live connection.
 pub fn needs_database(action: &str) -> anyhow::Error {
     anyhow::anyhow!(
-        "{action} writes to or reads from a database, so it can't be used with --schema-file or --from prisma"
+        "{action} writes to or reads from a database, so it can't be used with --schema-file"
     )
 }
 
@@ -41,7 +41,7 @@ pub async fn introspect(
         .unwrap_or("public");
     if file.prisma(config) {
         if db.is_some() {
-            eprintln!("Warning: using Prisma models for schema input. --db is ignored when reading the schema.");
+            eprintln!("Warning: using Prisma models for schema input. --db is ignored for schema input and only sets the target for writes and reset inspection.");
         }
         let path = file
             .prisma_schema

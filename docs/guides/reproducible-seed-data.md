@@ -27,7 +27,15 @@ seedkit generate --seed 42 --as-of 2025-01-01 --output seed.sql
 
 SeedKit treats a date as midnight UTC. You can also supply a timestamp with an explicit offset. For example, `2024-12-31T19:00:00-05:00` gives the same reference time as `2025-01-01`. Generated dates can fall before or after that time. Database defaults and triggers still use the database clock.
 
-The lock records the UTC reference time in `base_time`. Replay restores it automatically, so omit `--as-of` with `--from-lock`. The lock's creation timestamp still reflects when you ran the command.
+The lock records the UTC reference time in `base_time`. Replay restores it automatically, so omit `--as-of` with `--from-lock`. To make fresh runs repeatable across the team, commit both settings in `seedkit.toml`.
+
+```toml
+[generate]
+seed = 42
+as_of = "2025-01-01"
+```
+
+If the only difference would be the lock's creation timestamp, SeedKit leaves the existing file untouched. Changing the fixture, seed or reference date still updates the lock.
 
 ## What it records
 

@@ -74,7 +74,8 @@ impl Report {
                 DatabaseType::MySQL => "DELETE children first and keep AUTO_INCREMENT counters",
             }),
             tables: Vec::new(),
-            preserved_tables: schema
+            preserved_tables: prepared
+                .introspected()
                 .tables
                 .keys()
                 .filter(|name| !counts.contains_key(name.as_str()))

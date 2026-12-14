@@ -21,11 +21,10 @@ fn ok(out: Output) -> String {
 }
 
 #[test]
-fn rejects_mixed_sources_writes_and_incomplete_fixtures_before_running_prisma() {
+fn rejects_mixed_sources_and_incomplete_fixtures_before_running_prisma() {
     let tmp = tempfile::tempdir().unwrap();
     for args in [
-        &["generate", "--from", "prisma", "--output", "direct"][..],
-        &["reset", "--from", "prisma", "--yes"],
+        &["seed", "--schema-file", "test.sql", "--dialect", "sqlite"][..],
         &[
             "plan",
             "--from",
@@ -175,7 +174,13 @@ async fn prisma_models_to_related_rows_and_replay() {
         sql,
         ok(run(dir, &["generate", "--from", "prisma", "--from-lock"]))
     );
-    assert_eq!(sql, ok(run(dir, &["generate", "--as-of", "2025-01-01"])));
+    let lock = dir.join("seedkit.lock");
+    let saved = fs::read(&lock).unwrap();
+    assert_eq!(sql, ok(run(dir, &["generate"])));
+    assert_eq!(fs::read(&lock).unwrap(), saved);
+    assert_ne!(sql, ok(run(dir, &["generate", "--fixture", "small"])));
+    assert_ne!(fs::read(&lock).unwrap(), saved);
+    assert_eq!(sql, ok(run(dir, &["generate"])));
     fs::write(
         dir.join("seedkit.toml"),
         "[source]\nfrom='prisma'\n[generate]\nfixture='small'\n",
@@ -231,6 +236,74 @@ async fn prisma_models_to_related_rows_and_replay() {
         .await
         .unwrap();
     assert_eq!(owners, 1);
+    let file = dir.join("unused.db");
+    let live = sqlx::SqlitePool::connect_with(
+        sqlx::sqlite::SqliteConnectOptions::new()
+            .filename(&file)
+            .create_if_missing(true),
+    )
+    .await
+    .unwrap();
+    sqlx::raw_sql(&format!("{ddl}\nCREATE TABLE _prisma_migrations (id INTEGER PRIMARY KEY); INSERT INTO _prisma_migrations VALUES(77);")).execute(&live).await.unwrap();
+    let locked = fs::read(dir.join("seedkit.lock")).unwrap();
+    let proxy = run(
+        dir,
+        &[
+            "seed",
+            "--locked",
+            "--db",
+            "prisma+postgres://localhost/?api_key=private-token",
+        ],
+    );
+    let error = String::from_utf8_lossy(&proxy.stderr);
+    assert!(
+        !proxy.status.success()
+            && error.contains("direct PostgreSQL URL")
+            && error.contains("--db")
+    );
+    assert!(!error.contains("private-token"));
+    ok(run(dir, &["seed", "--locked"]));
+    assert!(!run(dir, &["seed", "--locked"]).status.success());
+    let dry = ok(run(
+        dir,
+        &["reset", "--locked", "--dry-run", "--format", "json"],
+    ));
+    let report: serde_json::Value = serde_json::from_str(&dry).unwrap();
+    assert_eq!(report["total_delete_rows"], 39);
+    assert!(report["preserved_tables"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|n| n == "_prisma_migrations"));
+    ok(run(dir, &["reset", "--locked", "--yes"]));
+    assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), locked);
+    let untouched: i64 = sqlx::query_scalar("SELECT id FROM _prisma_migrations")
+        .fetch_one(&live)
+        .await
+        .unwrap();
+    assert_eq!(untouched, 77);
+    sqlx::raw_sql("CREATE TABLE audit (actor TEXT REFERENCES users(id) ON DELETE CASCADE)")
+        .execute(&live)
+        .await
+        .unwrap();
+    let blocked = run(dir, &["reset", "--locked", "--yes"]);
+    assert!(
+        !blocked.status.success() && String::from_utf8_lossy(&blocked.stderr).contains("audit")
+    );
+    sqlx::raw_sql("ALTER TABLE users RENAME COLUMN login TO username")
+        .execute(&live)
+        .await
+        .unwrap();
+    let mismatch = run(dir, &["seed", "--locked"]);
+    assert!(
+        !mismatch.status.success()
+            && String::from_utf8_lossy(&mismatch.stderr).contains("Missing column 'login'")
+    );
+    let remaining: i64 = sqlx::query_scalar("SELECT count(*) FROM users")
+        .fetch_one(&live)
+        .await
+        .unwrap();
+    assert_eq!(remaining, 3);
     assert_eq!(fs::read_to_string(&path).unwrap(), schema);
     fs::write(&path, schema.replace("cuid()", "uuid()")).unwrap();
     let drift = run(dir, &["check", "--from", "prisma", "--format", "json"]);
@@ -324,4 +397,55 @@ model Tag {
     assert!(!plan.status.success());
     assert!(String::from_utf8_lossy(&plan.stdout).contains("--with articles=COUNT"));
     assert!(!dir.join("seedkit.lock").exists());
+}
+
+#[test]
+fn legacy_direct_url_wins_and_never_falls_back_to_the_pool() {
+    for name in ["TEST_PRISMA5_DIR", "TEST_PRISMA6_DIR"] {
+        let Some(project) = std::env::var_os(name) else {
+            continue;
+        };
+        let dir = tempfile::tempdir_in(project).unwrap();
+        let schema = dir.path().join("prisma");
+        fs::create_dir(&schema).unwrap();
+        fs::write(
+            schema.join("schema.prisma"),
+            r#"datasource db {
+  provider = "postgresql"
+  url = env("DATABASE_URL")
+  directUrl = env("SEEDKIT_TEST_DIRECT_URL")
+}
+model Item {
+  id Int @id
+}
+"#,
+        )
+        .unwrap();
+        let seed = || {
+            Command::new(env!("CARGO_BIN_EXE_seedkit"))
+                .current_dir(dir.path())
+                .env("DATABASE_URL", "file:./never-use.db")
+                .env_remove("SEEDKIT_TEST_DIRECT_URL")
+                .args(["seed", "--from", "prisma"])
+                .output()
+                .unwrap()
+        };
+        let missing = seed();
+        assert!(!missing.status.success());
+        let reason = String::from_utf8_lossy(&missing.stderr);
+        assert!(reason.contains("Set SEEDKIT_TEST_DIRECT_URL"), "{reason}");
+        fs::write(
+            schema.join(".env"),
+            "SEEDKIT_TEST_DIRECT_URL=prisma+postgres://localhost/?api_key=private-token\n",
+        )
+        .unwrap();
+        let indirect = seed();
+        let message = String::from_utf8_lossy(&indirect.stderr);
+        assert!(
+            !indirect.status.success() && message.contains("direct PostgreSQL URL"),
+            "{message}"
+        );
+        assert!(!message.contains("private-token"));
+        assert!(!dir.path().join("seedkit.lock").exists());
+    }
 }

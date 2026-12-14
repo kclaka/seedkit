@@ -12,6 +12,7 @@ seedkit [OPTIONS] <COMMAND>
 
 | Command | What it does |
 | --- | --- |
+| [`seed`](/reference/cli/generate.md) | Generate and insert data into the live database |
 | [`generate`](/reference/cli/generate.md) | Generate seed data and write it to a file, stdout, or the database |
 | [`plan`](/reference/cli/plan.md) | Inspect dependencies, row counts, and constraint risks before generation |
 | [`preview`](/reference/cli/preview.md) | Show a few generated rows per table without writing anything |

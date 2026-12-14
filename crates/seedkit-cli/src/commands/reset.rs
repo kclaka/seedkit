@@ -27,7 +27,7 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
     let rows: usize = data.tables.values().map(Vec::len).sum();
     output::direct::replace_direct(
         &data,
-        &prepared.schema,
+        prepared.target_schema(),
         prepared.db_url(),
         &tables,
         prepared.plan.sequence_offset,
@@ -39,17 +39,15 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
 }
 
 async fn prepare(args: &ResetArgs) -> Result<(Prepared, Vec<String>)> {
-    if args.options.source.schema_file.is_some() || args.options.source.from.is_some() {
+    if args.options.source.schema_file.is_some() {
         return Err(super::database::needs_database("seedkit reset"));
     }
-    let prepared = if args.dry_run {
+    let mut prepared = if args.dry_run {
         generate::prepare_report(&args.options).await?
     } else {
         generate::prepare(&args.options).await?
     };
-    if prepared.db_url().is_empty() {
-        return Err(super::database::needs_database("seedkit reset"));
-    }
+    prepared.connect(&args.options).await?;
     let tables: Vec<String> = prepared
         .plan
         .table_plans

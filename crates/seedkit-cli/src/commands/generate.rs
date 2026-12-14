@@ -31,37 +31,73 @@ pub(super) struct Prepared {
     pub skipped_ai: bool,
     pub schema: DatabaseSchema,
     db_url: String,
+    prisma: Option<super::prisma::Models>,
+    target: Option<DatabaseSchema>,
     original_schema: Option<DatabaseSchema>,
     parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
-    lock_config: LockConfig,
+    lock_config: Option<LockConfig>,
     scenario: Option<seedkit_core::generate::scenario::NamedScenario>,
 }
 
 impl Prepared {
+    pub(super) fn target_schema(&self) -> &DatabaseSchema {
+        self.target.as_ref().unwrap_or(&self.schema)
+    }
     pub(super) fn db_url(&self) -> &str {
         &self.db_url
+    }
+
+    /// Keep live catalog details out of the lock, which describes the Prisma input.
+    pub(super) async fn connect(&mut self, args: &GenerationOptions) -> Result<()> {
+        if let Some(models) = &self.prisma {
+            let (url, live) = models
+                .target(args.db.as_deref(), &self.schema, &self.plan)
+                .await?;
+            self.db_url = url;
+            self.target = Some(live);
+        }
+        Ok(())
     }
 
     /// The schema as introspected, before `[[existing_parents]]` detached
     /// any relationships.
     pub(super) fn introspected(&self) -> &DatabaseSchema {
-        self.original_schema.as_ref().unwrap_or(&self.schema)
+        self.target
+            .as_ref()
+            .or(self.original_schema.as_ref())
+            .unwrap_or(&self.schema)
     }
 
     /// Write `seedkit.lock` so teammates can reproduce this run.
     pub(super) fn write_lock(self) -> Result<()> {
+        let Some(config) = self.lock_config else {
+            return Ok(());
+        };
         let lock_schema = self.original_schema.unwrap_or(self.schema);
         let mut lock_file = LockFile::new(
             compute_schema_hash(&lock_schema),
             self.plan.seed,
             self.plan.base_time,
-            self.lock_config,
+            config,
             lock_schema,
         );
         lock_file.generator_version = self.plan.generator_version;
         lock_file.existing_parents = self.parent_locks;
         lock_file.scenario = self.scenario;
-        lock::write_lock_file(&lock_file, Path::new(lock::LOCK_FILE_NAME))?;
+        let path = Path::new(lock::LOCK_FILE_NAME);
+        // Repeated fresh runs with a pinned reference time can be identical.
+        // Compare the full document so new settings and lock upgrades still persist.
+        if let Some(mut previous) = std::fs::read(path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
+            .filter(|old| old["base_time"] == lock_file.base_time && old["created_at"].is_string())
+        {
+            previous["created_at"] = lock_file.created_at.clone().into();
+            if previous == serde_json::to_value(&lock_file)? {
+                return Ok(());
+            }
+        }
+        lock::write_lock_file(&lock_file, path)?;
         eprintln!("Lock file written to {}", lock::LOCK_FILE_NAME);
         Ok(())
     }
@@ -208,6 +244,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     };
 
     // Build generation plan — use lock file values when restoring
+    let as_of = args.as_of.or_else(|| config.as_ref()?.generate.as_of);
     let (seed, row_count, table_row_overrides, base_time) = if let Some(ref lf) = restored_lock {
         let overrides = lf.config.table_row_overrides.clone();
         let bt = lf
@@ -246,7 +283,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
             .or_else(|| config.as_ref().and_then(|c| c.generate.rows))
             .unwrap_or(100);
 
-        (seed, rows, overrides, args.as_of)
+        (seed, rows, overrides, as_of)
     };
 
     // Apply --include / --exclude table filtering.
@@ -396,7 +433,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     }
     let parent_locks =
         seedkit_core::generate::existing::load(&mut plan, introspected, &external, &db_url).await?;
-    if let Some(time) = args.as_of {
+    if let Some(time) = as_of.filter(|_| restored_lock.is_none()) {
         for table in plan.table_plans.iter().filter(|t| t.row_count > 0) {
             let columns = &schema.tables[&table.table_name].columns;
             for field in &table.column_plans {
@@ -427,7 +464,10 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         }
     }
 
-    let lock_config = LockConfig {
+    // Preserve current snapshots on replay, but upgrade unversioned locks
+    // so later runs can detect changes to defaults and generated expressions.
+    let save_lock = args.force || restored_lock.as_ref().is_none_or(|lf| lf.lock_version == 0);
+    let lock_config = save_lock.then(|| LockConfig {
         subset,
         default_row_count: row_count,
         table_row_overrides,
@@ -453,13 +493,15 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
                     .collect(),
             )
         },
-    };
+    });
     Ok(Prepared {
         plan,
         skipped_ai: requested_ai && !allow_ai,
         schema,
         db_url,
         original_schema,
+        prisma,
+        target: None,
         parent_locks,
         lock_config,
         scenario,
@@ -522,9 +564,7 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
 }
 
 pub async fn run(args: &GenerateArgs) -> Result<()> {
-    if args.output.as_deref() == Some("direct")
-        && (args.options.source.schema_file.is_some() || args.options.source.from.is_some())
-    {
+    if args.output.as_deref() == Some("direct") && args.options.source.schema_file.is_some() {
         return Err(super::database::needs_database("--output direct"));
     }
     let csv_dir = args.csv_directory();
@@ -536,9 +576,9 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             );
         }
     }
-    let prepared = prepare(&args.options).await?;
-    if args.output.as_deref() == Some("direct") && prepared.db_url().is_empty() {
-        return Err(super::database::needs_database("--output direct"));
+    let mut prepared = prepare(&args.options).await?;
+    if args.output.as_deref() == Some("direct") {
+        prepared.connect(&args.options).await?;
     }
     let (plan, schema, db_url) = (&prepared.plan, &prepared.schema, prepared.db_url());
 
@@ -656,10 +696,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         }
     }
 
-    // Write lock file (always, so teammates can reproduce)
-    prepared.write_lock()?;
-
-    Ok(())
+    prepared.write_lock()
 }
 
 /// Enhance rule-based classifications with LLM analysis.

@@ -21,6 +21,9 @@ pub enum Command {
     /// Generate seed data for a database
     Generate(GenerateArgs),
 
+    /// Generate rows and insert them into the configured database
+    Seed(GenerationOptions),
+
     /// Introspect a database schema and display analysis
     Introspect(IntrospectArgs),
 
@@ -113,7 +116,7 @@ pub struct GenerationOptions {
     pub seed: Option<u64>,
 
     /// Reference date (YYYY-MM-DD at midnight UTC) or RFC 3339 timestamp
-    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = parse_as_of)]
+    #[arg(long, conflicts_with = "from_lock", value_name = "DATE_OR_TIME", value_parser = seedkit_core::config::parse_as_of)]
     pub as_of: Option<chrono::NaiveDateTime>,
 
     /// Named relational fixture from [scenarios] in seedkit.toml
@@ -169,8 +172,8 @@ pub struct GenerationOptions {
     #[arg(long)]
     pub model: Option<String>,
 
-    /// Regenerate from a lock file
-    #[arg(long)]
+    /// Regenerate from the recorded lock instead of reading fresh fixture settings
+    #[arg(long, visible_alias = "locked")]
     pub from_lock: bool,
 
     /// Force regeneration even if schema has changed
@@ -336,24 +339,6 @@ pub enum ReportFormat {
 pub enum GraphFormat {
     Mermaid,
     Dot,
-}
-
-fn parse_as_of(value: &str) -> Result<chrono::NaiveDateTime, String> {
-    use chrono::Datelike;
-    // Chrono also accepts signed years and unpadded month/day fields.
-    let time = if value.len() == 10 {
-        chrono::NaiveDate::parse_from_str(value, "%Y-%m-%d")
-            .ok()
-            .filter(|date| date.to_string() == value)
-            .map(|date| date.and_time(chrono::NaiveTime::MIN))
-    } else {
-        chrono::DateTime::parse_from_rfc3339(value)
-            .ok()
-            .filter(|time| (1..=9999).contains(&time.year()))
-            .map(|time| time.naive_utc())
-    };
-    time.filter(|time| (1..=9999).contains(&time.year()))
-        .ok_or_else(|| "expected YYYY-MM-DD or an RFC 3339 timestamp with a time zone, in years 0001–9999 before and after conversion to UTC".into())
 }
 
 fn parse_table_rows_entry(value: &str) -> Result<(String, usize), String> {
