@@ -72,7 +72,7 @@ If the only difference would be the lock's creation timestamp, SeedKit leaves th
 
 ## Replaying
 
-`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `plan`, `preview`, and `reset`. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
+`--from-lock` uses the lock's settings in place of flags and `seedkit.toml`. It works with `generate`, `seed`, `plan`, `preview`, and `reset`. The alias `--locked` does the same thing. Flags that would change the data, such as `--rows`, `--seed`, `--include`, or `--locale`, can't be combined with it. You still choose where the output goes with `--output`.
 
 If the schema has changed since the lock was written, replay stops:
 

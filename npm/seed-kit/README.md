@@ -20,6 +20,19 @@ npx @seed-kit/cli --help
 
 npm installs only the binary for your platform: Linux (x64, ARM64), macOS (Intel, Apple silicon), or Windows (x64). SeedKit is also on [PyPI](https://pypi.org/project/seedkit/) and [crates.io](https://crates.io/crates/seedkit).
 
+## Using Prisma?
+
+The [Prisma guide](https://seedkit.org/guides/seed-prisma/) covers Prisma 5, 6 and 7. The commands below require a release after 2.3.0 with Prisma support. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma) from source today.
+
+```sh
+npm install -D @seed-kit/cli
+npx seedkit init
+npx seedkit preview
+npx prisma db seed
+```
+
+Run these in a project with a migrated, empty development database. SeedKit suggests a fixture from your relations and keeps existing seed commands. Edit `seedkit.toml` to give every user four posts and every post two comments, or pin an account your tests can find by email.
+
 ## Quick start
 
 ```sh
