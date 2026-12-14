@@ -123,6 +123,8 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
+    permissions:
+      id-token: write
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -130,10 +132,9 @@ jobs:
           path: dist
           merge-multiple: true
 
-      - uses: PyO3/maturin-action@v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
-          command: upload
-          args: --non-interactive --skip-existing dist/*
+          skip-existing: true
 
   publish-npm:
     name: Publish to npm
