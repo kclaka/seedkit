@@ -3,8 +3,9 @@ name: CI
 on:
   push:
     branches: [main]
+  # Test stacked PRs too. Retargeting a PR after its base merges is an edit.
   pull_request:
-    branches: [main]
+    types: [opened, synchronize, reopened, edited]
 
 env:
   CARGO_TERM_COLOR: always

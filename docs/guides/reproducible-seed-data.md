@@ -128,7 +128,7 @@ New plans that need bounded numeric generation, configured ranges or unique nume
 
 For an unclassified unique integer, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
 
-V6 derives a random key per column or related group and separates rows and retries. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
+V6 derives a random key per column or related group and separates rows and retries. A unique range or enum starts at a position derived from the seed, table and column. Two columns with a small set of values can still start at the same position by chance. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
 
 ## Merge conflicts
 
