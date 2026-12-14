@@ -76,7 +76,7 @@ For MySQL, choose a reference time that fits the columns you generate. `TIMESTAM
 | `--from-lock`, `--locked` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--fixture`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
 
-When you read PostgreSQL directly, the updated CLI excludes the synthetic `IS NOT NULL` checks recorded by SeedKit 2.5.0. It can replay those older locks without rewriting them. SeedKit 2.5.0 can report false drift on a fresh lock from the updated CLI. Upgrade teammates and CI together before replacing a shared PostgreSQL lock.
+When you read PostgreSQL directly, SeedKit 2.6.0 excludes the synthetic `IS NOT NULL` checks recorded by SeedKit 2.5.0. It can replay those older locks without rewriting them. SeedKit 2.5.0 can report false drift on a fresh lock from 2.6.0. Upgrade teammates and CI together before replacing a shared PostgreSQL lock.
 
 ## Output
 
