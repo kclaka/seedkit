@@ -1,5 +1,6 @@
 // A private Prisma generator. Keep only model metadata absent from the SQL
-// export. Never persist datasource URLs, environment values or literal defaults.
+// export. The working copy stays in the private temporary directory. Never
+// copy a resolved environment secret into metadata or the schema snapshot.
 const { createInterface } = require("node:readline");
 const { writeFileSync } = require("node:fs");
 const { join } = require("node:path");
@@ -32,11 +33,16 @@ function metadata({ datasources, dmmf: { datamodel } }) {
       }])),
     },
   ]));
-  const { provider, url } = datasources[0];
+  const { provider, url, directUrl } = datasources[0];
+  const source = directUrl ?? url;
+  const literal = source?.fromEnvVar ? undefined : source?.value;
   return {
     provider, models,
-    url_env: url?.fromEnvVar,
-    sqlite_file: provider === "sqlite" && url?.value?.startsWith("file:") ? url.value.slice(5) : undefined,
+    url_env: source?.fromEnvVar,
+    // Retain the explicit direct connection or the local SQLite path. Normal
+    // server URLs still require env() or an explicit --db.
+    literal_url: directUrl || literal?.startsWith("file:") ? literal : undefined,
+    proxy: literal?.startsWith("prisma+postgres:") || literal?.startsWith("prisma:"),
   };
 }
 

@@ -24,7 +24,9 @@ use serde::Deserialize;
 pub(super) struct Models {
     provider: String,
     url_env: Option<String>,
-    sqlite_file: Option<String>,
+    literal_url: Option<String>,
+    #[serde(default)]
+    proxy: bool,
     #[serde(skip)]
     path: PathBuf,
     #[serde(skip)]

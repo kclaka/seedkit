@@ -12,7 +12,11 @@ seedkit generate [OPTIONS]
 
 Reads the schema and generates rows for every selected table. `seedkit seed` is shorthand for `seedkit generate --output direct`. It accepts the generation options without the output flags.
 
-With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 5 and 6 read the schema's URL environment variable or a local SQLite file. Use `--db` for a literal server URL in Prisma 5 or 6. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
+With Prisma input, an explicit `--db` sets the live target. SeedKit still reads the schema from Prisma. Before inserting, SeedKit checks the selected tables, columns, primary keys and relationships against the live database. Run migrations first.
+
+- Prisma 7 loads the project configuration for writes and reset inspection.
+- Prisma 5 and 6 use `directUrl` when configured and `url` otherwise. A missing direct variable stops the write. SeedKit looks in the process environment and project `.env`, then beside the schema and in `prisma/.env`.
+- For `prisma+postgres://` or `prisma://`, provide a direct database connection string with `--db`. Also use `--db` for a literal server `url` in a Prisma 5 or 6 schema.
 
 ```sh
 seedkit generate --rows 1000 --output seed.sql
@@ -48,7 +52,7 @@ For [Prisma projects](/guides/seed-prisma.md), run `npx seedkit init` once, then
 | `--include TABLE,...` | Only these tables. |
 | `--exclude TABLE,...` | All tables except these. |
 | `--seed N` | Random seed. Combine with `--as-of` to reproduce timestamps on fresh runs. Default: random, recorded in the lock. |
-| `--as-of DATE_OR_TIME` | Reference date at midnight UTC (`2025-01-01`) or RFC 3339 timestamp with an offset (`2025-01-01T09:00:00+01:00`). Defaults to the current time. |
+| `--as-of DATE_OR_TIME` | Reference date at midnight UTC (`2025-01-01`) or RFC 3339 timestamp with an offset (`2025-01-01T09:00:00+01:00`). Defaults to `[generate] as_of` or the current time. |
 | `--scenario NAME` | A named fixture from `[scenarios]` in `seedkit.toml`. See [Scenarios](/guides/relational-test-fixtures.md). |
 | `--locale CODE` | Localize names, places, companies, and phone numbers, such as `de_DE`. See [Locales](/guides/localized-fake-data.md). |
 | `--subset PATH` | Follow distributions from a profile written by [`seedkit sample`](/reference/cli/sample.md). |

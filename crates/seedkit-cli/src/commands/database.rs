@@ -40,6 +40,9 @@ pub async fn introspect(
         .or_else(|| config.and_then(|cfg| cfg.database.schema.as_deref()))
         .unwrap_or("public");
     if file.prisma(config) {
+        if db.is_some() {
+            eprintln!("Warning: using Prisma models for schema input. --db is ignored for schema input and only sets the target for writes and reset inspection.");
+        }
         let path = file
             .prisma_schema
             .as_deref()

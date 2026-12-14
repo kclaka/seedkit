@@ -38,6 +38,17 @@ fn reference_time_is_utc_reproducible_and_replayed() {
     let lock = dir.path().join("seedkit.lock");
     let metadata: Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
     assert_eq!(metadata["base_time"], "2024-02-29T00:00:00");
+    let config = dir.path().join("seedkit.toml");
+    fs::write(
+        &config,
+        "[generate]\nrows=5\nseed=42\nas_of='2024-02-28T19:00:00-05:00'\n",
+    )
+    .unwrap();
+    let before = fs::read(&lock).unwrap();
+    let same = run("generate", &["--format", "json"]);
+    assert_eq!(original, same.stdout);
+    assert_eq!(fs::read(&lock).unwrap(), before);
+    assert!(!String::from_utf8_lossy(&same.stderr).contains("Lock file written"));
     let next = fresh("2024-03-01T06:07:08.123Z");
     assert_ne!(original, next);
     let data = |bytes: &[u8]| serde_json::from_slice::<Value>(bytes).unwrap();
@@ -57,6 +68,10 @@ fn reference_time_is_utc_reproducible_and_replayed() {
         run("generate", &["--from-lock", "--format", "json"]).stdout,
         next
     );
+    fs::write(&config, "[generate]\nas_of='2023-02-29'").unwrap();
+    let invalid = run("plan", &[]);
+    assert!(!invalid.status.success());
+    assert!(String::from_utf8_lossy(&invalid.stderr).contains("as_of"));
     for args in [
         &["--as-of", "2023-02-29"][..],
         &["--as-of", "0000-01-01"],
