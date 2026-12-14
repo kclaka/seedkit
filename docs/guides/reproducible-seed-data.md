@@ -81,7 +81,7 @@ Error: Schema has changed since seedkit.lock was created.
 Schema drift detected:
   ~ items.price: default_changed (default expression changed)
 
-Run with --force to regenerate, or delete seedkit.lock and run fresh.
+After reviewing the changes, run `seedkit generate --from-lock --force` to update the lock.
 ```
 
 Run [`seedkit check`](/reference/cli/check.md) to see what changed. `--force` replays the lock's seed and settings against the current schema, and the lock is rewritten with the new schema snapshot, so the next replay passes:
@@ -89,6 +89,8 @@ Run [`seedkit check`](/reference/cli/check.md) to see what changed. `--force` re
 ```sh
 seedkit generate --from-lock --force --output seed.sql
 ```
+
+For direct seeding, `seedkit seed --locked --force` **inserts rows** and updates the lock on success. Check the target database and review the schema changes before using it.
 
 Locks with `lock_version: 1` compare default and generated expressions separately from the structural schema hash. This keeps existing AI classification cache keys stable. SeedKit stores fingerprints of the expressions so the lock doesn't contain literal defaults.
 

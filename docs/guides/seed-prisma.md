@@ -40,7 +40,7 @@ cargo build -p seedkit
 export PATH="$PWD/target/debug:$PATH"
 ```
 
-In your Prisma 8 project, inspect the proposed fixture before applying it.
+If you’ve only run `npx prisma init`, run `npx prisma orm init` first to choose a database and create the contract. Once your project has an `orm` section in `prisma.config.ts`, inspect the proposed fixture before applying it.
 
 ```sh
 seedkit init --dry-run

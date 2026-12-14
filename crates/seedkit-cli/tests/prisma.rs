@@ -576,6 +576,21 @@ model Item {
     }
 }
 
+#[test]
+fn prisma8_reports_the_installed_version_even_if_the_toolchain_cannot_load() {
+    let tmp = tempfile::tempdir().unwrap();
+    let cli = tmp.path().join("node_modules/prisma");
+    fs::create_dir_all(&cli).unwrap();
+    fs::write(cli.join("package.json"), r#"{"version":"8.0.0-rc.99"}"#).unwrap();
+    let out = run(tmp.path(), &["plan", "--from", "prisma"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert!(
+        error.contains("tested with 8.0.0-rc.43, found 8.0.0-rc.99"),
+        "{error}"
+    );
+}
+
 // Load real v8 contracts and create the SQLite database with Prisma's own CLI.
 #[tokio::test]
 async fn prisma8_reads_source_without_emit_and_keeps_the_contract_signature() {
@@ -588,6 +603,18 @@ async fn prisma8_reads_source_without_emit_and_keeps_the_contract_signature() {
     let config = dir.join("prisma.config.ts");
     let schema = dir.join("contract.prisma");
     fs::write(&pkg, r#"{"type":"module","scripts":{"test":"test-app"}}"#).unwrap();
+    fs::write(
+        &config,
+        r#"import {definePrismaConfig} from 'prisma/config';
+export default definePrismaConfig({skills:{agents:[]}});"#,
+    )
+    .unwrap();
+    let missing = run(dir, &["init", "--dry-run"]);
+    let error = String::from_utf8_lossy(&missing.stderr);
+    assert!(
+        !missing.status.success() && error.contains("npx prisma orm init"),
+        "{error}"
+    );
     let source = r#"import {definePrismaConfig} from 'prisma/config';
 import {defineConfig} from '@prisma/orm-sqlite/config';
 export default definePrismaConfig({orm:defineConfig({
@@ -675,7 +702,13 @@ model Post {
     // Leave the emitted artifact stale. Replay must still see the edited source.
     fs::write(&schema, blog.replace("login", "user_email")).unwrap();
     assert!(!run(dir, &["check"]).status.success());
-    assert!(!run(dir, &["seed", "--locked"]).status.success());
+    let drift = run(dir, &["seed", "--locked"]);
+    let error = String::from_utf8_lossy(&drift.stderr);
+    assert!(
+        !drift.status.success() && error.contains("seedkit seed --locked --force"),
+        "{error}"
+    );
+    assert!(!error.contains("seedkit generate"));
     assert_eq!(fs::read(dir.join("seedkit.lock")).unwrap(), lock);
     fs::write(
         &config,
@@ -685,7 +718,12 @@ model Post {
     let out = run(dir, &["plan", "--format", "json"]);
     assert!(!out.status.success());
     assert!(!String::from_utf8_lossy(&out.stdout).contains("private-token"));
-    assert!(!String::from_utf8_lossy(&out.stderr).contains("private-token"));
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!error.contains("private-token") && !error.contains("prisma orm init"));
+    assert!(
+        error.contains("tested with 8.0.0-rc.43, found 8."),
+        "{error}"
+    );
 }
 
 #[test]

@@ -775,6 +775,21 @@ async fn enhance_with_llm(
     Ok((merged, ai_cache))
 }
 
+/// Let the CLI suggest a retry for the command the user actually ran.
+#[derive(Debug)]
+pub struct LockDrift(seedkit_core::check::DriftReport);
+
+impl std::fmt::Display for LockDrift {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Schema has changed since {} was created.\n{}",
+            lock::LOCK_FILE_NAME,
+            self.0.summary()
+        )
+    }
+}
+
 pub(super) fn read_verified_lock(schema: &DatabaseSchema, force: bool) -> Result<LockFile> {
     let lock_path = Path::new(lock::LOCK_FILE_NAME);
     if !lock_path.exists() {
@@ -788,13 +803,7 @@ pub(super) fn read_verified_lock(schema: &DatabaseSchema, force: bool) -> Result
     if !force {
         let report = seedkit_core::check::check_lock(&lf, schema);
         if report.has_drift {
-            bail!(
-                "Schema has changed since {} was created.\n{}\n\n\
-                     Run `seedkit generate --from-lock --force` to regenerate, or delete {} and run fresh.",
-                lock::LOCK_FILE_NAME,
-                report.summary(),
-                lock::LOCK_FILE_NAME,
-            );
+            bail!(LockDrift(report));
         }
     }
     Ok(lf)

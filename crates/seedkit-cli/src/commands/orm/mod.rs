@@ -151,8 +151,9 @@ fn prisma(path: Option<&Path>, namespace: &str) -> Result<(String, Models)> {
     let target = match major {
         8 => {
             let config = path.unwrap_or(Path::new("prisma.config.ts"));
+            let label = format!("Prisma 8 (tested with 8.0.0-rc.43, found {version})");
             let (sql, mut models) =
-                project_export("Prisma 8", include_str!("prisma8.cjs"), config, namespace)?;
+                project_export(&label, include_str!("prisma8.cjs"), config, namespace)?;
             models.prisma_major = 8;
             return Ok((sql, models));
         }

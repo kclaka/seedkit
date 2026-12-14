@@ -75,8 +75,15 @@ async function read() {
   problem = "Cannot load Prisma 8 configuration. Check prisma.config.ts, orm and required environment variables.";
   const legacy = input.endsWith(".prisma");
   const loaded = await loadConfig(path.resolve(legacy ? "prisma.config.ts" : input));
-  check(loaded.ok && !loaded.value.diagnostics.some(d => d.severity === "error"), problem);
-  const {config} = loaded.value;
+  check(loaded.ok, problem);
+  const {config, diagnostics} = loaded.value;
+  // After prisma init the config is valid but has no ORM descriptors yet.
+  // Inspect structured diagnostics, never the project's source or error text.
+  const missingOrm = !config.contract && ["target", "adapter", "family"].every(
+    key => !config[key] && diagnostics.some(d => d.meta?.field === key)
+  );
+  check(!missingOrm, "No ORM configured. Run `npx prisma orm init` first.");
+  check(!diagnostics.some(d => d.severity === "error"), problem);
   if (legacy) {
     check(config.contract.source.inputs.includes(path.resolve(input)),
       "This schema is not the configured Prisma 8 contract. Point [source] schema at prisma.config.ts.");
