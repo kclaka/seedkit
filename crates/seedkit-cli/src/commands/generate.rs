@@ -31,7 +31,7 @@ pub(super) struct Prepared {
     pub skipped_ai: bool,
     pub schema: DatabaseSchema,
     db_url: String,
-    prisma: Option<super::prisma::Models>,
+    orm: Option<super::orm::Models>,
     target: Option<DatabaseSchema>,
     original_schema: Option<DatabaseSchema>,
     parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
@@ -47,9 +47,9 @@ impl Prepared {
         &self.db_url
     }
 
-    /// Keep live catalog details out of the lock, which describes the Prisma input.
+    /// Keep live catalog details out of the lock, which describes the model input.
     pub(super) async fn connect(&mut self, args: &GenerationOptions) -> Result<()> {
-        if let Some(models) = &self.prisma {
+        if let Some(models) = &self.orm {
             let (url, live) = models
                 .target(args.db.as_deref(), &self.schema, &self.plan)
                 .await?;
@@ -116,7 +116,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
     // Load optional seedkit.toml config
     let config = seedkit_core::config::read_config(Path::new("."))?;
 
-    let selection = super::prisma::selection(args, config.as_ref())?;
+    let selection = super::orm::selection(args, config.as_ref())?;
 
     // Phase 1: Introspect
     let pb = ProgressBar::new_spinner();
@@ -152,12 +152,12 @@ pub(super) async fn prepare_resolved(
     allow_ai: bool,
     config: Option<seedkit_core::config::SeedKitConfig>,
     resolved: super::database::Resolved,
-    selection: Option<seedkit_core::config::PrismaFixture>,
+    selection: Option<seedkit_core::config::ModelFixture>,
 ) -> Result<Prepared> {
     let super::database::Resolved {
         db_url,
         mut schema,
-        prisma,
+        orm,
     } = resolved;
 
     // A mistyped table would silently produce an empty or unchanged dataset.
@@ -326,7 +326,7 @@ pub(super) async fn prepare_resolved(
             },
         )
     };
-    let fixture = match (&selection, &prisma) {
+    let fixture = match (&selection, &orm) {
         (Some(fixture), Some(models)) => Some(models.fixture(fixture, &schema, row_count)?),
         _ => None,
     };
@@ -352,7 +352,7 @@ pub(super) async fn prepare_resolved(
             .unwrap_or_default(),
     };
 
-    if let (Some(models), None) = (&prisma, &restored_lock) {
+    if let (Some(models), None) = (&orm, &restored_lock) {
         models.apply_defaults(&schema, &mut column_overrides);
     }
     let scenario = if let Some(lf) = &restored_lock {
@@ -432,14 +432,14 @@ pub(super) async fn prepare_resolved(
     }
     // A short relation path can multiply into millions of rows. Validate the
     // resolved counts before the engine allocates any child pools.
-    if prisma.is_some() {
+    if orm.is_some() {
         if let Some(table) = plan
             .table_plans
             .iter()
             .find(|t| t.row_count > 1_000_000 && plan.scenario.contains_key(&t.table_name))
         {
             bail!(
-                "Prisma fixture would generate {} rows for {}, above the limit of 1000000. Reduce the parent or relation count.",
+                "The fixture would generate {} rows for {}, above the limit of 1000000. Reduce the parent or relation count.",
                 table.row_count, table.table_name
             );
         }
@@ -513,7 +513,7 @@ pub(super) async fn prepare_resolved(
         schema,
         db_url,
         original_schema,
-        prisma,
+        orm,
         target: None,
         parent_locks,
         lock_config,

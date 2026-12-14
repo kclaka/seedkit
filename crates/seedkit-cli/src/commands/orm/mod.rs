@@ -1,6 +1,4 @@
-//! Resolve Prisma's physical SQL schema and logical model names together.
-//! Work on a private copy so neither project configuration nor application
-//! generators run, and no generated clients or migrations are written.
+//! Compile ORM schemas into the same physical model and generation plan as SQL.
 mod fixture;
 pub(super) mod init;
 mod target;
@@ -14,7 +12,7 @@ use std::process::Command;
 use anyhow::{bail, ensure, Context, Result};
 use seedkit_core::classify::rules::classify_column;
 use seedkit_core::classify::semantic::SemanticType;
-use seedkit_core::config::ColumnConfig;
+use seedkit_core::config::{ColumnConfig, SeedKitConfig, SourceKind};
 use seedkit_core::schema::types::{
     ClientId, DatabaseSchema, DatabaseType, ForeignKey, ForeignKeyAction,
 };
@@ -22,7 +20,9 @@ use serde::Deserialize;
 
 #[derive(Deserialize)]
 pub(super) struct Models {
+    source: SourceKind,
     provider: String,
+    migration_table: Option<String>,
     url_env: Option<String>,
     literal_url: Option<String>,
     #[serde(default)]
@@ -46,6 +46,7 @@ struct Model {
     table: String,
     schema: Option<String>,
     primary: Option<String>,
+    foreign_key_count: Option<usize>,
     fields: BTreeMap<String, Field>,
 }
 
@@ -121,7 +122,8 @@ fn schema_text(path: &Path) -> Result<String> {
     Ok(schema)
 }
 
-pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSchema, Models)> {
+// Prisma runs on a private copy, without invoking application generators.
+fn prisma(path: Option<&Path>) -> Result<(String, Models)> {
     let path = path
         .or_else(|| {
             ["prisma/schema.prisma", "schema.prisma"]
@@ -215,15 +217,6 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
     models.package = package.clone();
     models.path = absolute;
     models.v7 = target == "--to-schema";
-    models.namespace = namespace.to_owned();
-    let db = match models.provider.as_str() {
-        "postgresql" => DatabaseType::PostgreSQL,
-        "mysql" => DatabaseType::MySQL,
-        "sqlite" => DatabaseType::SQLite,
-        provider => {
-            bail!("Unsupported Prisma provider '{provider}'. Choose postgresql, mysql or sqlite")
-        }
-    };
     let sql = String::from_utf8(run(&[
         "migrate",
         "diff",
@@ -237,8 +230,111 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
         "Prisma returned no SQL for {}",
         path.display()
     );
-    let mut schema = seedkit_core::schema::ddl::parse_schema(&sql, db, "prisma", namespace)
-        .with_context(|| format!("Reading Prisma SQL from {}", path.display()))?;
+    Ok((sql, models))
+}
+
+fn drizzle_config() -> Option<&'static Path> {
+    [
+        "drizzle.config.ts",
+        "drizzle.config.js",
+        "drizzle.config.mts",
+        "drizzle.config.mjs",
+        "drizzle.config.cts",
+        "drizzle.config.cjs",
+    ]
+    .into_iter()
+    .map(Path::new)
+    .find(|path| path.is_file())
+}
+
+pub(super) fn source_path<'a>(
+    kind: SourceKind,
+    prisma: Option<&'a Path>,
+    drizzle: Option<&'a Path>,
+    config: Option<&'a SeedKitConfig>,
+) -> Result<Option<&'a Path>> {
+    ensure!(
+        prisma.is_none() || kind == SourceKind::Prisma,
+        "--prisma-schema requires --from prisma"
+    );
+    ensure!(
+        drizzle.is_none() || kind == SourceKind::Drizzle,
+        "--drizzle-config requires --from drizzle"
+    );
+    let path = prisma.or(drizzle).or_else(|| {
+        config?
+            .source
+            .as_ref()
+            .filter(|s| s.from == kind)?
+            .schema
+            .as_deref()
+    });
+    if kind == SourceKind::Drizzle && path.is_none() {
+        return Ok(drizzle_config());
+    }
+    Ok(path)
+}
+
+fn drizzle(path: &Path, namespace: &str) -> Result<(String, Models)> {
+    // stdout may also contain application logging. Only consume the final
+    // record. Neither project diagnostics nor credentials go into errors.
+    let out = Command::new("node")
+        .args(["-e", include_str!("drizzle.cjs"), "--"])
+        .arg(path)
+        .arg(namespace)
+        .output()
+        .context("Drizzle requires Node.js 22.14 or newer on PATH")?;
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Export {
+        Schema { sql: String, metadata: Box<Models> },
+        Error { error: String },
+    }
+    let result = std::str::from_utf8(&out.stdout)
+        .ok()
+        .and_then(|output| output.lines().last())
+        .and_then(|line| serde_json::from_str::<Export>(line).ok());
+    match result {
+        Some(Export::Schema { sql, metadata }) if out.status.success() => Ok((sql, *metadata)),
+        Some(Export::Error { error }) => bail!("Drizzle: {error}"),
+        _ => bail!(
+            "Unable to read {}. Check Node.js and your local drizzle-kit and drizzle-orm versions.",
+            path.display()
+        ),
+    }
+}
+
+pub(super) fn load(
+    kind: SourceKind,
+    path: Option<&Path>,
+    namespace: &str,
+) -> Result<(DatabaseSchema, Models)> {
+    let (sql, mut models) = match kind {
+        SourceKind::Prisma => prisma(path)?,
+        SourceKind::Drizzle => drizzle(
+            path.context("No Drizzle config found. Pass --from drizzle --drizzle-config PATH")?,
+            namespace,
+        )?,
+    };
+    models.namespace = namespace.to_owned();
+    let db = match models.provider.as_str() {
+        "postgresql" => DatabaseType::PostgreSQL,
+        "mysql" => DatabaseType::MySQL,
+        "sqlite" => DatabaseType::SQLite,
+        provider => {
+            bail!(
+                "Unsupported {} provider '{provider}'. Choose postgresql, mysql or sqlite",
+                models.source
+            )
+        }
+    };
+    let mut schema = seedkit_core::schema::ddl::parse_schema(
+        &sql,
+        db,
+        &kind.to_string().to_lowercase(),
+        namespace,
+    )
+    .with_context(|| format!("Reading {kind} SQL"))?;
     models.physical_fk_counts = schema
         .tables
         .iter()
@@ -266,9 +362,7 @@ impl Model {
 }
 
 impl Models {
-    /// Prisma emulates some relationships in the client. Use its explicit
-    /// field references, never a guess based on names such as "userId".
-    fn enrich(&self, schema: &mut DatabaseSchema, namespace: &str) -> Result<()> {
+    fn implicit_joins(&self, schema: &mut DatabaseSchema, namespace: &str) -> Result<()> {
         // In relationMode = "prisma", even implicit many-to-many join
         // tables lack SQL foreign keys. Prisma assigns A and B by model name.
         for (name, model) in &self.models {
@@ -306,14 +400,28 @@ impl Models {
                 }
             }
         }
+        Ok(())
+    }
+
+    /// Keep application relationships even when there is no SQL constraint.
+    fn enrich(&self, schema: &mut DatabaseSchema, namespace: &str) -> Result<()> {
+        if self.source == SourceKind::Prisma {
+            self.implicit_joins(schema, namespace)?;
+        }
         for model in self.models.values() {
             if model.schema.as_deref().is_some_and(|ns| ns != namespace) {
                 continue;
             }
-            let table = schema
-                .tables
-                .get_mut(&model.table)
-                .with_context(|| format!("Prisma SQL did not include table {}", model.table))?;
+            let table = schema.tables.get_mut(&model.table).with_context(|| {
+                format!("{} SQL did not include table {}", self.source, model.table)
+            })?;
+            if let Some(expected) = model.foreign_key_count {
+                ensure!(
+                    expected == table.foreign_keys.len(),
+                    "Could not read all Drizzle foreign keys on {}",
+                    model.table
+                );
+            }
             for field in model.fields.values() {
                 if field.relation.is_none() {
                     if let Some(column) = table.columns.get_mut(&field.column) {
@@ -332,7 +440,7 @@ impl Models {
                 let parent = self
                     .models
                     .get(&field.kind)
-                    .context("Missing Prisma relation target")?;
+                    .context("Missing relation target")?;
                 let source = model.columns(&field.keys)?;
                 let target = parent.columns(&field.references)?;
                 add_reference(

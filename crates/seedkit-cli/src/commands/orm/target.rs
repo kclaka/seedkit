@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use anyhow::{bail, ensure, Context, Result};
+use seedkit_core::config::SourceKind;
 use seedkit_core::generate::plan::GenerationPlan;
 use seedkit_core::schema::introspect::database_type_from_url;
 use seedkit_core::schema::types::{DataType, DatabaseSchema, Table};
@@ -57,6 +58,14 @@ fn schema_env(var: &str, base: &Path) -> Result<String> {
 
 impl Models {
     fn configured_url(&self) -> Result<String> {
+        if self.source == SourceKind::Drizzle {
+            let url = self.literal_url.as_deref().filter(|s| !s.is_empty())
+                .context("Set dbCredentials.url in the Drizzle config or specify --db with a direct connection URL.")?;
+            if self.provider == "sqlite" && !url.contains("://") && !url.starts_with("file:") {
+                return resolve_file(&format!("file:{url}"), Path::new("."));
+            }
+            return resolve_file(url, Path::new("."));
+        }
         if self.v7 {
             let out = Command::new("node")
                 .args(["-e", CONFIG])
@@ -106,6 +115,7 @@ impl Models {
         schema: &DatabaseSchema,
         plan: &GenerationPlan,
     ) -> Result<(String, DatabaseSchema)> {
+        let source = self.source;
         let url = match explicit {
             Some(url) => resolve_file(url, Path::new("."))?,
             None => self.configured_url()?,
@@ -116,7 +126,7 @@ impl Models {
         );
         ensure!(
             database_type_from_url(&url).ok() == Some(schema.database_type),
-            "Database URL does not match Prisma provider '{}'. Check your datasource or --db.",
+            "Database URL does not match {source} provider '{}'. Check your datasource or --db.",
             self.provider
         );
         if self.provider == "postgresql" {
@@ -124,12 +134,12 @@ impl Models {
                 .query_pairs()
                 .filter(|(key, _)| key == "schema")
             {
-                ensure!(ns == self.namespace, "Prisma URL selects schema '{ns}', expected '{}'. Set --schema to match before writing.",self.namespace);
+                ensure!(ns == self.namespace, "{source} URL selects schema '{ns}', expected '{}'. Set --schema to match before writing.",self.namespace);
             }
         }
         let mut live = database::live(url, &self.namespace).await?;
-        // Include unselected tables in reset safety checks. In relationMode =
-        // prisma the database has no foreign keys of its own to protect them.
+        // Include unselected tables in reset safety checks. The database
+        // has no physical constraints to protect application-only relations.
         for (name, model) in &schema.tables {
             let Some(actual) = live.schema.tables.get_mut(name) else {
                 continue;
@@ -147,13 +157,20 @@ impl Models {
         for selected in &plan.table_plans {
             let name = &selected.table_name;
             ensure!(
-                !name.eq_ignore_ascii_case("_prisma_migrations"),
-                "Cannot seed Prisma migration history"
+                !name.eq_ignore_ascii_case("_prisma_migrations")
+                    && !name.eq_ignore_ascii_case("__drizzle_migrations")
+                    && !self
+                        .migration_table
+                        .as_ref()
+                        .is_some_and(|t| t.eq_ignore_ascii_case(name)),
+                "Cannot seed {source} migration history"
             );
             let actual = live.schema.tables.get(name).with_context(|| {
-                format!("Missing database table '{name}'. Apply Prisma migrations before seeding.")
+                format!(
+                    "Missing database table '{name}'. Apply {source} migrations before seeding."
+                )
             })?;
-            validate(&schema.tables[name],actual).with_context(|| format!("Database table '{name}' differs from Prisma. Check the target and apply migrations before seeding."))?;
+            validate(&schema.tables[name],actual).with_context(|| format!("Database table '{name}' differs from {source}. Check the target and apply migrations before seeding."))?;
         }
         Ok((live.db_url, live.schema))
     }
@@ -170,7 +187,7 @@ fn resolve_file(url: &str, base: &Path) -> Result<String> {
     let path = base
         .join(path)
         .canonicalize()
-        .context("SQLite database does not exist. Run Prisma migrations first.")?;
+        .context("SQLite database does not exist. Run migrations first.")?;
     Ok(format!("sqlite://{}", path.display()))
 }
 

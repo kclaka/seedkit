@@ -1,4 +1,4 @@
-//! Set up Prisma projects without opening a database or replacing existing hooks.
+//! Set up ORM projects without opening a database or replacing existing hooks.
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{self, IsTerminal, Write};
@@ -17,7 +17,7 @@ use crate::commands::{database::Resolved, generate};
 #[derive(Deserialize)]
 struct Setup {
     schema: PathBuf,
-    major: u8,
+    major: Option<u8>,
     changes: Vec<Edit>,
     notes: Vec<String>,
     integrated: bool,
@@ -71,26 +71,73 @@ pub async fn run(args: &InitArgs) -> Result<()> {
     let existing = read_config(Path::new("."))?;
     if let Some(config) = &existing {
         ensure!(config.source.is_some() && config.generate.fixture.is_some(),
-            "Kept existing seedkit.toml. Configure [source] and [generate] fixture before connecting Prisma's seed command.");
+            "Kept existing seedkit.toml. Configure [source] and [generate] fixture before connecting a seed command.");
         ensure!(
-            args.root.is_none() && args.prisma_schema.is_none(),
+            args.root.is_none() && args.prisma_schema.is_none() && args.drizzle_config.is_none(),
             "Edit the existing seedkit.toml to change the schema or starter model."
         );
     }
-    let path = args
-        .prisma_schema
-        .as_deref()
-        .or_else(|| existing.as_ref()?.source.as_ref()?.schema.as_deref());
     ensure!(
         Path::new("package.json").is_file(),
-        "Run npx seedkit init from your Prisma project directory containing package.json."
+        "Run npx seedkit init in your project directory containing package.json."
     );
+    let configured = existing
+        .as_ref()
+        .and_then(|c| c.source.as_ref())
+        .map(|s| s.from);
+    let kind = if let Some(kind) = args.from.or(configured) {
+        ensure!(
+            configured.is_none_or(|from| from == kind),
+            "Kept existing seedkit.toml. Its [source] conflicts with --from."
+        );
+        kind
+    } else if args.prisma_schema.is_some() {
+        SourceKind::Prisma
+    } else if args.drizzle_config.is_some() {
+        SourceKind::Drizzle
+    } else if super::drizzle_config().is_some() {
+        let pkg: serde_json::Value = serde_json::from_slice(&fs::read("package.json")?)?;
+        let prisma = [
+            "prisma/schema.prisma",
+            "schema.prisma",
+            "prisma.config.ts",
+            "prisma.config.js",
+            "prisma.config.mts",
+            "prisma.config.mjs",
+            "prisma.config.cts",
+            "prisma.config.cjs",
+            ".config/prisma.ts",
+        ]
+        .iter()
+        .any(|p| Path::new(p).is_file())
+            || pkg.get("prisma").is_some();
+        ensure!(
+            !prisma,
+            "Found Prisma and Drizzle. Choose --from prisma or --from drizzle."
+        );
+        SourceKind::Drizzle
+    } else {
+        SourceKind::Prisma
+    };
+    let path = super::source_path(
+        kind,
+        args.prisma_schema.as_deref(),
+        args.drizzle_config.as_deref(),
+        existing.as_ref(),
+    )?;
+    let path = match kind {
+        SourceKind::Drizzle => {
+            path.context("No Drizzle configuration found. Pass --drizzle-config PATH.")?
+        }
+        SourceKind::Prisma => path.unwrap_or(Path::new("")),
+    };
     let out = Command::new("node")
         .args(["-e", include_str!("init.cjs"), "--"])
-        .arg(path.unwrap_or(Path::new("")))
+        .arg(path)
+        .arg(kind.to_string())
         .output()
-        .context("Prisma setup requires Node.js on PATH")?;
-    ensure!(out.status.success(),"Could not load this project. Check package.json, the local Prisma CLI and the environment variables required by prisma.config.ts.");
+        .context("Project setup requires Node.js on PATH")?;
+    ensure!(out.status.success(),"Could not load this project. Check package.json, the local {kind} installation and configuration.");
     let mut setup: Setup = serde_json::from_str(
         std::str::from_utf8(&out.stdout)?
             .lines()
@@ -101,10 +148,10 @@ pub async fn run(args: &InitArgs) -> Result<()> {
         .as_ref()
         .and_then(|c| c.database.schema.as_deref())
         .unwrap_or("public");
-    let (schema, models) = super::load(Some(&setup.schema), namespace)?;
+    let (schema, models) = super::load(kind, Some(&setup.schema), namespace)?;
     println!(
-        "Prisma {} · {} · {} models",
-        setup.major,
+        "{kind}{} · {} · {} models",
+        setup.major.map(|m| format!(" {m}")).unwrap_or_default(),
         schema.database_type,
         models.models.len()
     );
@@ -114,7 +161,7 @@ pub async fn run(args: &InitArgs) -> Result<()> {
     } else {
         let fixture = models.starter(args.root.as_deref())?;
         let source = SourceConfig {
-            from: SourceKind::Prisma,
+            from: kind,
             schema: Some(setup.schema),
         };
         let fixtures = BTreeMap::from([("fixtures", BTreeMap::from([("demo", fixture)]))]);
@@ -143,7 +190,7 @@ pub async fn run(args: &InitArgs) -> Result<()> {
     let input = Resolved {
         db_url: String::new(),
         schema,
-        prisma: Some(models),
+        orm: Some(models),
     };
     let options = GenerationOptions::default();
     let selection = super::selection(&options, Some(&config))?;
@@ -193,7 +240,9 @@ pub async fn run(args: &InitArgs) -> Result<()> {
             edit.apply()?;
         }
     }
-    let command = if setup.integrated {
+    let command = if setup.integrated && kind == SourceKind::Drizzle {
+        "npm run db:seed"
+    } else if setup.integrated {
         "npx prisma db seed"
     } else {
         "npx seedkit seed"
