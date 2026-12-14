@@ -355,6 +355,9 @@ impl Builder {
             DatabaseType::SQLite => declared.clone(),
         };
         let mut column = Column::new(self.ident(&def.name), data_type.clone(), raw_type);
+        if db == DatabaseType::MySQL {
+            column.record_mysql_integer(&declared);
+        }
         column.enum_values = enum_values;
         column.ordinal_position = match db {
             DatabaseType::SQLite => index as u32,

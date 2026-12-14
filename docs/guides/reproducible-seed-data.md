@@ -126,7 +126,9 @@ Generators from `ratios-v3` onward scale each table using its parent’s final r
 
 New plans that need bounded numeric generation, configured ranges or unique numeric, enum or sampled fields can write `domains-v6` locks. Use the same SeedKit version across your team. Earlier releases cannot read this generator name.
 
-For an unclassified unique integer, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
+For an automatically generated single-column integer key, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
+
+MySQL snapshots record integer signedness when available. SeedKit can read older snapshots without this information. Generated `BIGINT UNSIGNED` keys are limited to the nonnegative portion of the signed 64-bit range.
 
 V6 derives a random key per column or related group and separates rows and retries. A unique range or enum starts at a position derived from the seed, table and column. Two columns with a small set of values can still start at the same position by chance. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
 

@@ -126,6 +126,9 @@ pub struct Column {
     pub name: String,
     pub data_type: DataType,
     pub raw_type: String,
+    /// Older snapshots and non-MySQL sources do not record signedness.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mysql_unsigned: Option<bool>,
     pub nullable: bool,
     pub has_default: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,6 +148,15 @@ pub struct Column {
 }
 
 impl Column {
+    pub(crate) fn record_mysql_integer(&mut self, declared: &str) {
+        if self.data_type.is_integer() {
+            self.mysql_unsigned =
+                Some(declared.split_ascii_whitespace().any(|s| {
+                    s.eq_ignore_ascii_case("unsigned") || s.eq_ignore_ascii_case("zerofill")
+                }));
+        }
+    }
+
     pub(crate) fn record_expression(&mut self, expression: &str) {
         use sha2::{Digest, Sha256};
         self.expression_hash = Some(hex::encode(Sha256::digest(expression.as_bytes())));
@@ -155,6 +167,7 @@ impl Column {
             name,
             data_type,
             raw_type,
+            mysql_unsigned: None,
             nullable: true,
             has_default: false,
             client_id: None,

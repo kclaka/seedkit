@@ -46,7 +46,17 @@ impl NumericFallback {
     }
 
     pub fn sample(&self, rng: &mut impl Rng, checks: &[ParsedCheck]) -> Option<Value> {
-        let (low, high) = check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+        self.sample_bounds(
+            rng,
+            check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY)),
+        )
+    }
+
+    pub(super) fn sample_bounds(
+        &self,
+        rng: &mut impl Rng,
+        (low, high): (f64, f64),
+    ) -> Option<Value> {
         match *self {
             Self::Integer { min, max } => {
                 let (a, b) = window(low.ceil().max(min as f64), high.floor().min(max as f64))?;
@@ -146,7 +156,19 @@ impl Ticks {
         scale: Option<u32>,
     ) -> Option<Self> {
         let (mut lo, mut hi) = match NumericFallback::for_column(col)? {
-            NumericFallback::Integer { min, max } => (i128::from(min), i128::from(max)),
+            NumericFallback::Integer { min, max } => {
+                let (min, max) = if col.raw_type.eq_ignore_ascii_case("mediumint") {
+                    (-8_388_608, 8_388_607)
+                } else {
+                    (min, max)
+                };
+                if col.mysql_unsigned == Some(true) {
+                    // Generated integers and foreign keys are represented by i64.
+                    (0, (i128::from(max) * 2 + 1).min(i128::from(i64::MAX)))
+                } else {
+                    (i128::from(min), i128::from(max))
+                }
+            }
             _ => {
                 let digits = col
                     .numeric_precision

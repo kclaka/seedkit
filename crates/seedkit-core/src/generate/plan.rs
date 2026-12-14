@@ -819,19 +819,42 @@ impl GenerationPlan {
                     && allowed_values.is_none()
                     && (matches!(strategy, GenerationStrategy::NumericFallback(_))
                         || (matches!(strategy, GenerationStrategy::SemanticProvider)
-                            && super::numeric::check_bounds(&check_constraints).is_some()
-                            && semantic_type != SemanticType::BooleanFlag))
+                            && !unix_seconds
+                            && semantic_type != SemanticType::BooleanFlag
+                            && (super::numeric::check_bounds(&check_constraints).is_some()
+                                || (semantic_type != SemanticType::SortOrder
+                                    && column_config.is_none_or(|cfg| cfg.semantic.is_none())))))
                 {
                     use rand::Rng;
                     let domain = Ticks::for_range(column, &check_constraints, None, None);
                     let offset = domain.map_or(0, |d| {
                         let mut streams = RandomStreams::new(seed, generator_version);
                         let rng = streams.stream(table_name, 0, 0, "integer-key", col_name);
-                        let start = if d.low <= 0 && d.high > 0 {
-                            rng.random_range(1..=d.high)
-                        } else {
-                            rng.random_range(d.low..=d.high)
+                        // Prefer plausible starting values for inferred roles. A
+                        // name alone cannot impose an artificial key limit.
+                        let preferred = match semantic_type {
+                            SemanticType::Age => Some((18, 89)),
+                            SemanticType::Rating => Some((1, 5)),
+                            SemanticType::Quantity => Some((1, 100)),
+                            SemanticType::Score | SemanticType::Percentage => Some((0, 100)),
+                            SemanticType::Price | SemanticType::Amount => Some((1, 1000)),
+                            _ => None,
                         };
+                        let start = preferred
+                            .and_then(|(low, high)| {
+                                let lower = d.low.max(low);
+                                let upper = d.high.min(high).saturating_sub(
+                                    i64::try_from(row_count.saturating_sub(1)).ok()?,
+                                );
+                                (lower <= upper).then(|| rng.random_range(lower..=upper))
+                            })
+                            .unwrap_or_else(|| {
+                                if d.low <= 0 && d.high > 0 {
+                                    rng.random_range(1..=d.high)
+                                } else {
+                                    rng.random_range(d.low..=d.high)
+                                }
+                            });
                         (i128::from(start) - i128::from(d.low)) as u64
                     });
                     GenerationStrategy::UniqueInteger { domain, offset }
