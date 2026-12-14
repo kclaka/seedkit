@@ -184,9 +184,27 @@ fn column_order(expr: &Expr) -> Option<ParsedCheck> {
     }
 }
 
+/// An expression without its parentheses, keeping any cast.
+fn unparenthesized(expr: &Expr) -> &Expr {
+    match expr {
+        Expr::Nested(expr) => unparenthesized(expr),
+        _ => expr,
+    }
+}
+
+/// A column reference compared as stored. A cast can change the ordering:
+/// as text, '10' sorts before '9'.
+fn bare_column(expr: &Expr) -> Option<String> {
+    match unparenthesized(expr) {
+        Expr::Identifier(name) => Some(name.value.clone()),
+        Expr::CompoundIdentifier(parts) => parts.last().map(|p| p.value.clone()),
+        _ => None,
+    }
+}
+
 /// The operands of a chain of `OR`s, without their parentheses.
 fn disjuncts<'a>(expr: &'a Expr, terms: &mut Vec<&'a Expr>) {
-    match inner(expr) {
+    match unparenthesized(expr) {
         Expr::BinaryOp {
             left,
             op: BinaryOperator::Or,
@@ -208,17 +226,26 @@ fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
     let (guards, orders): (Vec<_>, Vec<_>) = terms
         .into_iter()
         .partition(|term| matches!(term, Expr::IsNull(_)));
-    let ([order], false) = (orders.as_slice(), guards.is_empty()) else {
+    let ([Expr::BinaryOp { left, op, right }], false) = (orders.as_slice(), guards.is_empty())
+    else {
         return None;
     };
-    let Some(ParsedCheck::ColumnLessThan { left, right, .. }) = column_order(order) else {
-        return None;
+    let (left, right) = (bare_column(left)?, bare_column(right)?);
+    let (left, right) = match op {
+        BinaryOperator::Lt => (left, right),
+        BinaryOperator::Gt => (right, left),
+        _ => return None,
     };
+    // Match guards as the database resolves names: PostgreSQL folds unquoted
+    // names, and MySQL and SQLite columns ignore case. Should a quoted name
+    // differ, keeping the order still satisfies the check.
     guards
         .iter()
         .all(|guard| {
             matches!(guard, Expr::IsNull(operand)
-                if column_name(operand).is_some_and(|c| c == left || c == right))
+            if column_name(operand).is_some_and(|c| {
+                c.eq_ignore_ascii_case(&left) || c.eq_ignore_ascii_case(&right)
+            }))
         })
         .then_some(ParsedCheck::ColumnLessThan {
             left,
@@ -481,6 +508,10 @@ mod tests {
                 &pg,
                 "hired_on IS NULL OR left_on IS NULL OR hired_on < left_on",
             ),
+            // Unquoted names fold in PostgreSQL. MySQL and SQLite columns
+            // ignore case.
+            (&pg, "LEFT_ON IS NULL OR hired_on < left_on"),
+            (&mysql, "(`LEFT_ON` is null) or (`hired_on` < `left_on`)"),
         ] {
             assert!(
                 matches!(
@@ -500,6 +531,21 @@ mod tests {
             "left_on IS NULL OR hired_on < left_on OR hired_on > 5",
             "left_on IS NULL OR left_on IS NULL",
             "left_on IS NULL AND hired_on < left_on",
+        ] {
+            assert!(parse_check(&pg, sql).is_none(), "{sql}");
+        }
+    }
+
+    #[test]
+    fn guarded_orders_compare_bare_columns_only() {
+        // A cast can change the ordering: as text, '10' < '9'. PostgreSQL also
+        // renders an implicit date-to-timestamp cast this way.
+        let pg = PostgreSqlDialect {};
+        for sql in [
+            "b IS NULL OR CAST(a AS TEXT) < CAST(b AS TEXT)",
+            "((b IS NULL) OR ((a)::text < (b)::text))",
+            "((left_on IS NULL) OR ((hired_on)::timestamp without time zone < left_on))",
+            "b IS NULL OR lower(a) < lower(b)",
         ] {
             assert!(parse_check(&pg, sql).is_none(), "{sql}");
         }

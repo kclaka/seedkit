@@ -97,6 +97,56 @@ impl TableGenerationPlan {
             )
         })
     }
+
+    /// Whether generation keeps to a parsed check rather than leaving it to
+    /// the database. Row checks compare two columns' generated values, which
+    /// works only for values of the same orderable kind.
+    pub fn honors(&self, table: &Table, check: &ParsedCheck, version: GeneratorVersion) -> bool {
+        if !version.enforces(check) {
+            return false;
+        }
+        let ParsedCheck::ColumnLessThan { left, right, .. } = check else {
+            return true;
+        };
+        let kind = |name: &String| {
+            let column = table.columns.get(name)?;
+            self.column_plans
+                .iter()
+                .find(|c| c.column_name == *name)?
+                .order_kind(column)
+        };
+        version.uses_constraints() && kind(left).is_some_and(|k| kind(right) == Some(k))
+    }
+}
+
+/// The kinds of value whose order the engine checks within a row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OrderKind {
+    Number,
+    Date,
+    Timestamp,
+    Time,
+}
+
+fn order_kind(data_type: &DataType) -> Option<OrderKind> {
+    match data_type {
+        t if t.is_numeric() => Some(OrderKind::Number),
+        DataType::Date => Some(OrderKind::Date),
+        DataType::Timestamp | DataType::TimestampTz => Some(OrderKind::Timestamp),
+        DataType::Time => Some(OrderKind::Time),
+        _ => None,
+    }
+}
+
+/// Both columns store values the engine can order against each other.
+fn orderable(table: &Table, left: &str, right: &str) -> bool {
+    let kind = |name| {
+        table
+            .columns
+            .get(name)
+            .and_then(|c| order_kind(&c.data_type))
+    };
+    kind(left).is_some_and(|k| kind(right) == Some(k))
 }
 
 /// Generation plan for a single column.
@@ -225,6 +275,42 @@ pub(super) fn integer_bounds(min: f64, max: f64) -> (i64, i64) {
 }
 
 impl ColumnGenerationPlan {
+    /// The kind of value this plan writes, if the engine can order it.
+    /// Literal lists and labels stay text, and omitted columns belong to the
+    /// database.
+    fn order_kind(&self, column: &Column) -> Option<OrderKind> {
+        use crate::config::FixtureValue;
+        let kind = order_kind(&column.data_type)?;
+        let numbers = |all: bool| (kind == OrderKind::Number && all).then_some(kind);
+        if let Some(allowed) = &self.allowed_values {
+            return numbers(
+                allowed
+                    .iter()
+                    .all(|v| matches!(v, Value::Int(_) | Value::Float(_))),
+            );
+        }
+        match &self.strategy {
+            GenerationStrategy::ValueList { values, .. } => numbers(
+                values
+                    .iter()
+                    .all(|v| matches!(v, FixtureValue::Integer(_) | FixtureValue::Float(_))),
+            ),
+            GenerationStrategy::Distribution {
+                distribution: ColumnDistribution::Categorical { .. },
+            }
+            | GenerationStrategy::AutoIncrement
+            | GenerationStrategy::Skip
+            | GenerationStrategy::ExternalReference { .. }
+            | GenerationStrategy::ReferenceKeys(_)
+            | GenerationStrategy::Pattern(_)
+            | GenerationStrategy::EnumValue { .. }
+            | GenerationStrategy::UniqueText { .. }
+            | GenerationStrategy::ClientId(_)
+            | GenerationStrategy::Typed(_) => None,
+            _ => Some(kind),
+        }
+    }
+
     /// Upper bounds for providers with a finite domain. Integer ranges use the
     /// same inclusive endpoints as the sampler, even at the limits of i64.
     pub fn distinct_capacity(&self) -> Option<usize> {
@@ -481,12 +567,14 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
-                    // A check that released generators left to the database.
+                    // A guarded order that released generators left to the
+                    // database and that the engine can compare.
                     t.check_constraints.iter().any(|check| {
-                        check
-                            .parsed
-                            .as_ref()
-                            .is_some_and(|p| !GeneratorVersion::SemanticsV5.enforces(p))
+                        matches!(&check.parsed, Some(ParsedCheck::ColumnLessThan {
+                            left,
+                            right,
+                            null_guard: true,
+                        }) if orderable(t, left, right))
                     }) || t.columns.values().any(|c| {
                         if c.is_auto_increment
                             || c.is_generated

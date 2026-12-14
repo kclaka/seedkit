@@ -52,9 +52,15 @@ fn lock(dir: &tempfile::TempDir) -> Value {
 
 #[test]
 fn fresh_plans_honor_null_guarded_ordering_checks() {
-    for dialect in ["postgres", "mysql", "sqlite"] {
+    let mixed_case = SCHEMA.replace("left_on IS NULL", "LEFT_ON IS NULL");
+    for (schema, dialect) in [
+        (SCHEMA, "postgres"),
+        (SCHEMA, "mysql"),
+        (SCHEMA, "sqlite"),
+        (&mixed_case, "postgres"),
+    ] {
         let dir = tempfile::tempdir().unwrap();
-        fs::write(dir.path().join("schema.sql"), SCHEMA).unwrap();
+        fs::write(dir.path().join("schema.sql"), schema).unwrap();
         let data: Value = serde_json::from_slice(&generate(&dir, dialect, "json")).unwrap();
         let rows = data["staff"].as_array().unwrap();
         assert_eq!(rows.len(), 100);
@@ -69,6 +75,50 @@ fn fresh_plans_honor_null_guarded_ordering_checks() {
             );
         }
         assert_eq!(lock(&dir)["generator_version"], "domains-v6", "{dialect}");
+    }
+}
+
+#[test]
+fn plans_warn_when_seedkit_cannot_compare_the_values() {
+    const WARNING: &str = "only the database can validate";
+    let check = |a: &str, b: &str, rule: &str| {
+        format!("CREATE TABLE staff (a {a} NOT NULL, b {b}, CHECK ({rule}));")
+    };
+    let guarded = "b IS NULL OR a < b";
+    let text_values = "[columns.\"staff.a\"]\nvalues = [\"2025-06-01\"]\n\
+                       [columns.\"staff.b\"]\nvalues = [\"2025-01-01\"]";
+    // (schema, seedkit.toml, whether SeedKit could still use domains-v6)
+    for (schema, config, v6) in [
+        (check("DATE", "TIMESTAMP", guarded), "", false),
+        (check("TIMESTAMP", "DATE", guarded), "", false),
+        (
+            check(
+                "INTEGER",
+                "INTEGER",
+                "b IS NULL OR CAST(a AS TEXT) < CAST(b AS TEXT)",
+            ),
+            "",
+            false,
+        ),
+        // Configured literals stay text, which the engine does not order.
+        (check("DATE", "DATE", guarded), text_values, true),
+        // Released generators never compared these types either.
+        (check("DATE", "TIMESTAMP", "a < b"), "", false),
+    ] {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("schema.sql"), &schema).unwrap();
+        fs::write(dir.path().join("seedkit.toml"), config).unwrap();
+        let plan = String::from_utf8(run(
+            &dir,
+            "postgres",
+            &["plan", "--rows", "10", "--seed", "42"],
+        ))
+        .unwrap();
+        assert!(plan.contains(WARNING), "{schema} {config}\n{plan}");
+        generate(&dir, "postgres", "json");
+        if !v6 {
+            assert_ne!(lock(&dir)["generator_version"], "domains-v6", "{schema}");
+        }
     }
 }
 
