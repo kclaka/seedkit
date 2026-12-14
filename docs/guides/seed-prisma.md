@@ -23,6 +23,8 @@ npx prisma db seed
 
 The last command **inserts rows** through the configured seed command. Check your datasource first. If you already have a seed script, SeedKit keeps it. Run `npx seedkit seed` separately in that case.
 
+Commit `seedkit.toml` and `seedkit.lock` after the first seed. The starter saves both the seed and the setup date in UTC. When teammates seed fresh databases with the same schema and fixture, their generated timestamps agree and the lock stays untouched. Editing the fixture changes the next run. For strict replay, use [locked seeding in CI](#replay-in-ci).
+
 ## Inspect the setup first
 
 ```sh
@@ -45,6 +47,7 @@ from = "prisma"
 [generate]
 fixture = "blog"
 seed = 42
+as_of = "2025-01-01"
 
 [fixtures.blog]
 root = "User"
@@ -78,7 +81,7 @@ npx prisma db seed -- --fixture small
 npx seedkit seed --fixture small
 ```
 
-For a one-off experiment, `--root` replaces the default fixture. You can also run this before setup by adding `--from prisma`.
+For a one-off experiment, `--root` replaces the default fixture. Table flags such as `--include`, `--exclude` and `--table-rows` also replace it and use physical table names. You can run the following command before setup by adding `--from prisma`.
 
 ```sh
 npx seedkit preview --root User --rows 3 \
@@ -105,14 +108,14 @@ For a **full rebuild of a disposable development database**, `init` can add `npm
 
 ## Replay in CI
 
-Commit `seedkit.toml`, `seedkit.lock` and the Prisma schema after a successful seed. On a fresh migrated CI database, run the following.
+Check out the committed Prisma schema, `seedkit.toml` and `seedkit.lock`. On a fresh migrated CI database, run the following.
 
 ```sh
 npx seedkit check --format json
 npx seedkit seed --locked
 ```
 
-The lock records the resolved fixture, pinned fields, seed and reference time. A locked run checks the schema and replays that fixture even if the default has changed. Switching a client ID from `cuid()` to `uuid()` counts as drift. For a fresh run with a fixed reference date, use `--as-of 2025-01-01`.
+The lock records the resolved fixture, pinned fields, seed and reference time. A locked run checks the schema and replays that fixture even if the default has changed. Switching a client ID from `cuid()` to `uuid()` counts as drift. For an existing project without a reference time, add `as_of = "2025-01-01"` under `[generate]` alongside a fixed seed, then seed a fresh database once. `--as-of` overrides that setting for a fresh run.
 
 To review SQL offline, use `npx seedkit generate --locked --output seed.sql`. Standalone SQL assumes fresh auto-increment sequences.
 
@@ -152,6 +155,23 @@ Add `owner` to the file created by `init` and run `npx seedkit preview --fixture
 Use a trusted project with Node.js and a locally installed Prisma 5, 6 or 7 CLI. SeedKit supports PostgreSQL, MySQL and SQLite.
 
 - **Model input.** SeedKit uses a temporary schema copy, a dedicated metadata generator and [Prisma Migrate](https://www.prisma.io/docs/cli/v7/migrate/diff). It skips application generators. `npx seedkit introspect` suggests relation paths and `npx seedkit graph --format mermaid` shows the dependencies.
-- **Datasource.** Setup and Prisma 7 datasource discovery can execute the project's Prisma configuration. Prisma 7 reads `datasource.url`. Prisma 5 and 6 read the environment variable named in the schema, often `DATABASE_URL` from the project `.env`, or a local SQLite file. Relative SQLite paths resolve from the schema on 5 and 6 and from the configuration file on 7. An explicit `--db` wins. Use it for a literal server URL on 5 or 6.
+- **Datasource.** Prisma 7 uses `datasource.url` from the project configuration. Setup and Prisma 7 connection discovery can run project code. For SQLite, relative files resolve from the schema on Prisma 5 and 6 and from the configuration file on 7.
+- **Schema and target.** An explicit `--db` selects the target for writes and reset inspection. Commands that only read the schema warn that `--db` has no effect on schema input. The saved Prisma source remains active.
 - **Live checks.** Before writing, SeedKit checks the provider, selected tables, columns, primary keys and relationships against the migrated database. For PostgreSQL outside `public`, set `[database] schema` to match the target. Constraints added only in migration SQL can still block inserts. Use [SQL input](/guides/generate-data-from-sql-schema.md) or a live schema for those constraints.
 - **Mappings and IDs.** SeedKit reads `@map`, `@@map`, enum labels, `@updatedAt` and `relationMode = "prisma"`. It generates reproducible fixture IDs in the shapes used by CUID, CUID2, UUID v4 and v7, ULID and Nano ID. Existing parent pools require live schema input.
+
+## Connect through a direct database URL
+
+On Prisma 5 and 6, SeedKit prefers the schema's [`directUrl`](https://www.prisma.io/docs/orm/v6/reference/prisma-schema-reference#datasource) when it is defined. If your app uses a pool, keep the pooled address in `DATABASE_URL` and put the direct address in a separate environment variable.
+
+```text
+datasource db {
+  provider  = "postgresql"
+  url       = env("DATABASE_URL")
+  directUrl = env("DIRECT_URL")
+}
+```
+
+With this configuration, a missing `DIRECT_URL` stops the write. Without `directUrl`, SeedKit uses the variable named in `url` or a local SQLite file. It checks the process environment and project `.env` first, followed by the schema directory's `.env` and `prisma/.env`. For a literal server `url`, use `--db`.
+
+For a `prisma+postgres://` or `prisma://` URL, get a [direct connection string](https://www.prisma.io/docs/postgres/database/connecting-to-your-database) from your provider. For PostgreSQL this starts with `postgresql://` or `postgres://`. On Prisma 7, set the direct connection in `datasource.url`. To override the target for one run, export `DIRECT_URL` in your shell and run `npx seedkit seed --db "$DIRECT_URL"`. Keep credentials out of source control.

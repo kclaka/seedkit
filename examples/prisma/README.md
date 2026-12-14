@@ -1,6 +1,6 @@
 # Seed a Prisma blog
 
-The `blog` fixture in [seedkit.toml](seedkit.toml) creates 3 users, 12 posts and 24 comments. The `small` fixture creates one user and one post. Both use the models in [schema.prisma](schema.prisma).
+The `blog` fixture in [seedkit.toml](seedkit.toml) creates 3 users, 12 posts and 24 comments. The `small` fixture creates one user and one post. Both use the models in [schema.prisma](schema.prisma). The seed and reference date in `seedkit.toml` keep generated values and timestamps stable across fresh databases.
 
 ## Try the development build
 

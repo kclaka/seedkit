@@ -26,7 +26,7 @@ npx seedkit init --root User
 
 ## Files and commands
 
-- **`seedkit.toml`** stores the schema path, a default fixture called `demo` and seed `42`. The starter uses three root rows and up to four child relations across two levels. SeedKit generates the starter in memory to verify it.
+- **`seedkit.toml`** stores the schema path, a default fixture called `demo`, seed `42` and the setup date in UTC as `[generate] as_of`. Commit this file to reproduce timestamps on fresh databases. SeedKit leaves the lock untouched when only its creation time would change. The starter uses three root rows and up to four child relations across two levels. SeedKit generates the starter in memory to verify it.
 - **Prisma's seed command** runs `npx --no-install seedkit seed`. SeedKit adds `migrations.seed` to a simple Prisma configuration or creates `prisma.config.ts` for Prisma 7. Projects on Prisma 5 or 6 without a configuration file use `prisma.seed` in `package.json`.
 - **`package.json`** gets a `db:refresh` script when SeedKit is the seed command and the script name is free. It runs `prisma migrate reset` on Prisma 5 and 6. On Prisma 7 it runs `prisma migrate reset && prisma db seed`. Running this script **destroys the contents of the development database**.
 
