@@ -34,6 +34,37 @@ fn ok(out: Output) -> String {
 
 const FILE: [&str; 4] = ["--schema-file", "schema.sql", "--dialect", "sqlite"];
 
+#[cfg(unix)]
+#[test]
+fn exports_follow_umask_and_preserve_existing_modes() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"), SCHEMA).unwrap();
+    let export = |mask: &str, path: &str| {
+        // Change only the child process's mask, never the test runner's.
+        ok(Command::new("sh")
+            .current_dir(dir.path())
+            .env_remove("DATABASE_URL")
+            .args(["-c", r#"umask "$1" && shift && exec "$@""#, "sh", mask])
+            .arg(env!("CARGO_BIN_EXE_seedkit"))
+            .arg("generate")
+            .args(FILE)
+            .args(["--rows", "2", "--output", path])
+            .output()
+            .unwrap());
+        fs::metadata(dir.path().join(path))
+            .unwrap()
+            .permissions()
+            .mode()
+            & 0o777
+    };
+    assert_eq!(export("022", "seed.sql"), 0o644);
+    assert_eq!(export("027", "team.csv"), 0o640);
+    assert_eq!(export("077", "private.json"), 0o600);
+    assert_eq!(export("022", "private.json"), 0o600);
+    assert_eq!(export("077", "team.csv"), 0o640);
+}
+
 #[test]
 fn the_first_explicit_sequence_default_is_drift_even_if_the_hash_is_unchanged() {
     let temp = tempfile::tempdir().unwrap();

@@ -130,7 +130,7 @@ For an automatically generated single-column integer key, SeedKit chooses a star
 
 MySQL snapshots record integer signedness when available. SeedKit can read older snapshots without this information. Generated `BIGINT UNSIGNED` keys are limited to the nonnegative portion of the signed 64-bit range.
 
-V6 derives a random key per column or related group and separates rows and retries. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
+V6 derives a random key per column or related group and separates rows and retries. A unique range or enum starts at a position derived from the seed, table and column. Two columns with a small set of values can still start at the same position by chance. Existing locks keep their original generators. Generate a fresh lock to adopt the new behavior.
 
 ## Merge conflicts
 

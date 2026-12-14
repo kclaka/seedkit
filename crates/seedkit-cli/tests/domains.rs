@@ -212,6 +212,51 @@ fn reject_empty_ranges_before_writing() {
 }
 
 #[test]
+fn v6_unique_sequences_are_keyed_by_column_and_stable_on_replay() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("schema.sql"),
+        "CREATE TABLE tokens (
+        first_code INTEGER NOT NULL UNIQUE, second_code INTEGER NOT NULL UNIQUE,
+        first_label ENUM('a','b','c','d','e','f','g') NOT NULL UNIQUE,
+        second_label ENUM('a','b','c','d','e','f','g') NOT NULL UNIQUE);",
+    )
+    .unwrap();
+    fs::write(
+        dir.path().join("seedkit.toml"),
+        r#"
+[columns."tokens.first_code"]
+range = [1, 1000]
+[columns."tokens.second_code"]
+range = [1, 1000]
+"#,
+    )
+    .unwrap();
+    let bytes = ok(run(
+        &dir,
+        "mysql",
+        &[
+            "generate", "--rows", "7", "--seed", "42", "--format", "json",
+        ],
+    ));
+    let json: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(
+        json["tokens"][0],
+        serde_json::json!({
+            "first_code":168, "second_code":280, "first_label":"d", "second_label":"g"
+        })
+    );
+    assert_eq!(
+        bytes,
+        ok(run(
+            &dir,
+            "mysql",
+            &["generate", "--from-lock", "--format", "json"]
+        ))
+    );
+}
+
+#[test]
 fn enum_collisions_stay_within_declared_labels() {
     let dir = tempfile::tempdir().unwrap();
     fs::write(
