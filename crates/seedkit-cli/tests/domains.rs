@@ -148,6 +148,45 @@ fn large_integer_keys_and_sampled_retries_remain_typed() {
 }
 
 #[test]
+fn inferred_numeric_roles_do_not_limit_unique_integer_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"),
+        "CREATE TABLE coupons(quantity INTEGER NOT NULL UNIQUE, rating INTEGER NOT NULL UNIQUE, age INTEGER NOT NULL UNIQUE, code MEDIUMINT NOT NULL UNIQUE);"
+    ).unwrap();
+    for count in [4, 20001] {
+        let out = ok(run(
+            &dir,
+            "mysql",
+            &[
+                "generate",
+                "--rows",
+                &count.to_string(),
+                "--seed",
+                "42",
+                "--format",
+                "json",
+            ],
+        ));
+        let json: Value = serde_json::from_slice(&out).unwrap();
+        for column in ["quantity", "age", "rating", "code"] {
+            let values = json["coupons"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|r| r[column].as_i64().unwrap())
+                .collect::<std::collections::HashSet<_>>();
+            assert_eq!(values.len(), count);
+            if column == "code" {
+                assert!(values.iter().all(|n| (-8_388_608..=8_388_607).contains(n)));
+            }
+            if column == "rating" && count <= 5 {
+                assert!(values.iter().all(|n| (1..=5).contains(n)));
+            }
+        }
+    }
+}
+
+#[test]
 fn reject_empty_ranges_before_writing() {
     let dir = tempfile::tempdir().unwrap();
     for (ty, range) in [("INTEGER", "1.2,1.8"), ("NUMERIC(5,2)", "1.001,1.004")] {
@@ -231,4 +270,45 @@ fn cycles_without_primary_keys_need_an_export_that_preserves_the_relationship() 
             .all(|(_, parent)| parent.is_empty() || rows.iter().any(|(id, _)| id == parent)),
         "{csv}"
     );
+}
+
+#[test]
+fn mysql_unsigned_key_capacity_and_drift_respect_legacy_snapshots() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("schema.sql");
+    fs::write(
+        &path,
+        "CREATE TABLE keys_t(code TINYINT UNSIGNED NOT NULL UNIQUE);",
+    )
+    .unwrap();
+    let bytes = ok(run(
+        &dir,
+        "mysql",
+        &[
+            "generate", "--seed", "42", "--rows", "256", "--format", "json",
+        ],
+    ));
+    let data: Value = serde_json::from_slice(&bytes).unwrap();
+    let keys = data["keys_t"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["code"].as_i64().unwrap())
+        .collect::<std::collections::BTreeSet<_>>();
+    assert!(keys.into_iter().eq(0..=255));
+    assert!(!run(&dir, "mysql", &["plan", "--rows", "257"])
+        .status
+        .success());
+    fs::write(&path, "CREATE TABLE keys_t(code TINYINT NOT NULL UNIQUE);").unwrap();
+    assert!(!run(&dir, "mysql", &["generate", "--from-lock"])
+        .status
+        .success());
+    let lock = dir.path().join("seedkit.lock");
+    let mut snapshot: Value = serde_json::from_slice(&fs::read(&lock).unwrap()).unwrap();
+    snapshot["schema_snapshot"]["tables"]["keys_t"]["columns"]["code"]
+        .as_object_mut()
+        .unwrap()
+        .remove("mysql_unsigned");
+    fs::write(&lock, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+    ok(run(&dir, "mysql", &["check"]));
 }

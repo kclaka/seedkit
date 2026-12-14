@@ -97,6 +97,7 @@ impl MySqlIntrospector {
             let is_auto = extra.contains("auto_increment");
 
             let mut column = Column::new(column_name.clone(), data_type, data_type_str);
+            column.record_mysql_integer(&column_type);
             column.nullable = is_nullable == "YES";
             let maria = row.get::<i64, _>("is_mariadb") != 0;
             // MariaDB spells a missing nullable default as the unquoted text NULL.

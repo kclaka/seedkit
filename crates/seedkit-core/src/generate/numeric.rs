@@ -146,7 +146,19 @@ impl Ticks {
         scale: Option<u32>,
     ) -> Option<Self> {
         let (mut lo, mut hi) = match NumericFallback::for_column(col)? {
-            NumericFallback::Integer { min, max } => (i128::from(min), i128::from(max)),
+            NumericFallback::Integer { min, max } => {
+                let (min, max) = if col.raw_type.eq_ignore_ascii_case("mediumint") {
+                    (-8_388_608, 8_388_607)
+                } else {
+                    (min, max)
+                };
+                if col.mysql_unsigned == Some(true) {
+                    // Generated integers and foreign keys are represented by i64.
+                    (0, (i128::from(max) * 2 + 1).min(i128::from(i64::MAX)))
+                } else {
+                    (i128::from(min), i128::from(max))
+                }
+            }
             _ => {
                 let digits = col
                     .numeric_precision

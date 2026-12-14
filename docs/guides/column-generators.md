@@ -88,6 +88,8 @@ pattern = '\#{row:04}'       # #0001, #0002, ...
 
 ## Ranges
 
+For a single-column integer primary key or unique key, SeedKit chooses a seeded starting point and advances through the legal values without repeating them. A name such as `rating` suggests typical values. Use a database `CHECK` or a configured `range` to enforce a hard limit. For example, a unique rating between 1 and 5 can hold five non-NULL rows. `seedkit plan` reports when a requested count exceeds the available values.
+
 `range = [min, max]` picks a number between `min` and `max`, inclusive. Integer columns get whole numbers. Decimal columns get as many decimal places as the column's scale, or 2 if it has none.
 
 ```toml

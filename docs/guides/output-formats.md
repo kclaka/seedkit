@@ -128,7 +128,7 @@ To empty the tables first, use [`seedkit reset`](/guides/reset-and-reseed-databa
 
 SeedKit reuses batches of up to 1,000 rows for single-file exports and direct inserts when tables can be generated in order. Direct inserts can start while the next batch is being generated. A late error rolls back the transaction. The database may still advance its identity counters.
 
-SeedKit publishes a regular output file after the last batch succeeds. Allow room for a temporary file alongside the destination. For stdout, temporary storage prevents incomplete scripts from reaching a pipe after a generation error.
+SeedKit publishes a regular output file after the last batch succeeds. Allow room for a temporary file alongside the destination. For large runs sent to stdout, temporary storage prevents incomplete scripts from reaching a pipe after a generation error.
 
 Parent keys and uniqueness checks can still use memory proportional to the number of distinct keys. Cycles, scenario relationships, changing column lists, CSV directory output and `reset` can require the full dataset in memory.
 

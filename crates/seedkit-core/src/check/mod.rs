@@ -125,6 +125,10 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
     clear_expressions(&mut normalized);
 
     for table in normalized.tables.values_mut() {
+        // Keep the structural hash stable for old locks and the AI cache.
+        for col in table.columns.values_mut() {
+            col.mysql_unsigned = None;
+        }
         // Old PostgreSQL snapshots used None for their implicit public schema.
         if normalized.database_type == crate::schema::types::DatabaseType::PostgreSQL
             && table.schema_name.as_deref() == Some("public")
@@ -223,7 +227,24 @@ pub fn check_drift(
         snapshot = &cleaned;
         hash_matches = current_hash == compute_schema_hash(snapshot);
     }
-    if hash_matches && fingerprints(snapshot).eq(fingerprints(current_schema)) {
+    let signedness_matches = || {
+        snapshot.database_type != DatabaseType::MySQL
+            || snapshot.tables.iter().all(|(name, table)| {
+                table.columns.iter().all(|(key, col)| {
+                    col.mysql_unsigned.is_none()
+                        || current_schema
+                            .tables
+                            .get(name)
+                            .and_then(|t| t.columns.get(key))
+                            .and_then(|c| c.mysql_unsigned)
+                            == col.mysql_unsigned
+                })
+            })
+    };
+    if hash_matches
+        && fingerprints(snapshot).eq(fingerprints(current_schema))
+        && signedness_matches()
+    {
         return DriftReport {
             has_drift: false,
             new_tables: Vec::new(),
@@ -344,6 +365,12 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                         "type_changed",
                         format!("{} → {}", old_col.raw_type, current_col.raw_type),
                     ));
+                }
+                if old_col.mysql_unsigned.is_some()
+                    && current_col.mysql_unsigned != old_col.mysql_unsigned
+                {
+                    changed_columns
+                        .push(change("type_changed", "integer signedness changed".into()));
                 }
                 if current_col.is_auto_increment != old_col.is_auto_increment {
                     changed_columns.push(change(
