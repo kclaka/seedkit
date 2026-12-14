@@ -5,7 +5,7 @@
 //! their PK values are recorded here. Child table columns with
 //! `GenerationStrategy::ForeignKeyReference` then sample from the pool.
 
-use crate::schema::types::{DatabaseSchema, Table};
+use crate::schema::types::Table;
 use indexmap::IndexMap;
 use rand::Rng;
 use std::collections::{BTreeSet, HashMap};
@@ -15,7 +15,7 @@ use crate::generate::value::Value;
 /// Manages pools of generated primary key values for FK references.
 pub struct ForeignKeyPool {
     /// Map from (table_name, column_name) to list of generated values.
-    pools: HashMap<(String, String), Vec<Value>>,
+    pools: HashMap<String, HashMap<String, Vec<Value>>>,
     tuples: HashMap<String, HashMap<Vec<String>, Vec<Vec<Value>>>>,
 }
 
@@ -34,46 +34,47 @@ impl ForeignKeyPool {
         &mut self,
         table: &Table,
         rows: &[IndexMap<String, Value>],
-        schema: &DatabaseSchema,
+        keys: &BTreeSet<&[String]>,
         offset: u64,
     ) {
-        let mut keys: BTreeSet<&[String]> = schema
-            .tables
-            .values()
-            .flat_map(|t| t.local_foreign_keys())
-            .filter(|fk| fk.referenced_table == table.name)
-            .map(|fk| fk.referenced_columns.as_slice())
-            .collect();
-        if let Some(pk) = &table.primary_key {
-            keys.extend(pk.columns.iter().map(std::slice::from_ref));
-        }
-        for columns in keys {
-            for (index, row) in rows.iter().enumerate() {
-                let tuple: Option<Vec<_>> = columns
-                    .iter()
-                    .map(|name| {
-                        row.get(name)
-                            .cloned()
-                            .or_else(|| {
-                                let col = table.columns.get(name)?;
-                                (col.is_auto_increment || col.data_type.is_serial())
-                                    .then(|| Value::Int((offset + index as u64 + 1) as i64))
-                            })
-                            .filter(|v| !v.is_null())
+        for &columns in keys {
+            let value = |i: usize, row: &IndexMap<String, Value>, name: &String| {
+                row.get(name)
+                    .cloned()
+                    .or_else(|| {
+                        let col = table.columns.get(name)?;
+                        (col.is_auto_increment || col.data_type.is_serial())
+                            .then(|| Value::Int((offset + i as u64 + 1) as i64))
                     })
-                    .collect();
-                if let Some(values) = tuple {
-                    if let [name] = columns {
-                        self.record_value(&table.name, name, values.into_iter().next().unwrap());
-                    } else {
-                        self.tuples
-                            .entry(table.name.clone())
-                            .or_default()
-                            .entry(columns.to_vec())
-                            .or_default()
-                            .push(values);
-                    }
-                }
+                    .filter(|v| !v.is_null())
+            };
+            if let [name] = columns {
+                let pool = self
+                    .pools
+                    .entry(table.name.clone())
+                    .or_default()
+                    .entry(name.clone())
+                    .or_default();
+                pool.reserve(rows.len());
+                pool.extend(
+                    rows.iter()
+                        .enumerate()
+                        .filter_map(|(i, row)| value(i, row, name)),
+                );
+            } else {
+                let pool = self
+                    .tuples
+                    .entry(table.name.clone())
+                    .or_default()
+                    .entry(columns.to_vec())
+                    .or_default();
+                pool.reserve(rows.len());
+                pool.extend(rows.iter().enumerate().filter_map(|(i, row)| {
+                    columns
+                        .iter()
+                        .map(|name| value(i, row, name))
+                        .collect::<Option<Vec<_>>>()
+                }));
             }
         }
     }
@@ -89,7 +90,9 @@ impl ForeignKeyPool {
     /// Record a generated value for a column (typically a PK column).
     pub fn record_value(&mut self, table_name: &str, column_name: &str, value: Value) {
         self.pools
-            .entry((table_name.to_string(), column_name.to_string()))
+            .entry(table_name.to_owned())
+            .or_default()
+            .entry(column_name.to_owned())
             .or_default()
             .push(value);
     }
@@ -102,7 +105,8 @@ impl ForeignKeyPool {
         rng: &mut impl Rng,
     ) -> Option<Value> {
         self.pools
-            .get(&(table_name.to_string(), column_name.to_string()))
+            .get(table_name)
+            .and_then(|pool| pool.get(column_name))
             .and_then(|pool| {
                 if pool.is_empty() {
                     None
@@ -115,7 +119,8 @@ impl ForeignKeyPool {
     /// Get the number of values in a pool.
     pub fn pool_size(&self, table_name: &str, column_name: &str) -> usize {
         self.pools
-            .get(&(table_name.to_string(), column_name.to_string()))
+            .get(table_name)
+            .and_then(|pool| pool.get(column_name))
             .map(|p| p.len())
             .unwrap_or(0)
     }
@@ -123,7 +128,8 @@ impl ForeignKeyPool {
     /// Get all values in a pool (for deferred FK resolution).
     pub fn get_pool(&self, table_name: &str, column_name: &str) -> Option<&[Value]> {
         self.pools
-            .get(&(table_name.to_string(), column_name.to_string()))
+            .get(table_name)
+            .and_then(|pool| pool.get(column_name))
             .map(|v| v.as_slice())
     }
 }

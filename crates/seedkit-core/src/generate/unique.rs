@@ -46,8 +46,9 @@ struct PartialUnique {
 /// Tracks generated values for unique constraint enforcement.
 pub struct UniqueTracker {
     version: GeneratorVersion,
-    /// Map from constraint key (table + columns) to set of seen values.
-    constraints: HashMap<(String, Vec<String>), HashSet<Vec<String>>>,
+    /// Compile constraint names once. Lookups borrow both names and slices.
+    ids: HashMap<String, HashMap<Vec<String>, usize>>,
+    seen: Vec<HashSet<Key>>,
     /// Partial unique indexes, by table.
     partial: HashMap<String, Vec<PartialUnique>>,
     /// Maximum retries before giving up.
@@ -62,7 +63,8 @@ impl UniqueTracker {
     pub(super) fn with_version(version: GeneratorVersion) -> Self {
         Self {
             version,
-            constraints: HashMap::new(),
+            ids: HashMap::new(),
+            seen: Vec::new(),
             partial: HashMap::new(),
             max_retries: 1000,
         }
@@ -88,9 +90,17 @@ impl UniqueTracker {
         mode
     }
 
+    pub(super) fn release(&mut self, table: &str) {
+        if let Some(ids) = self.ids.get(table) {
+            for &id in ids.values() {
+                self.seen[id] = HashSet::new();
+            }
+        }
+    }
+
     /// Recheck final rows after replacing temporary NULLs in cyclic references.
     pub(super) fn clear_values(&mut self) {
-        for seen in self.constraints.values_mut() {
+        for seen in &mut self.seen {
             seen.clear();
         }
     }
@@ -136,35 +146,54 @@ impl UniqueTracker {
 
     pub(super) fn reserve_row(&mut self, table: &Table, row: &IndexMap<String, Value>) {
         self.insert_partial(&table.name, row);
-        for (columns, values) in self.full_keys(table, row).collect::<Vec<_>>() {
-            self.try_insert(&table.name, columns, &values);
+        if let Some(keys) = self.ids.get(table.name.as_str()) {
+            for (cols, &id) in keys {
+                // Partial keys include a sentinel and are reserved above.
+                if cols.last().is_some_and(|c| c.starts_with('\0')) {
+                    continue;
+                }
+                let key = if let [col] = cols.as_slice() {
+                    row.get(col)
+                        .filter(|v| !v.is_null())
+                        .map(|v| Key::single(v, self.version))
+                } else {
+                    let values: Option<Box<[_]>> = cols
+                        .iter()
+                        .map(|col| {
+                            row.get(col)
+                                .filter(|v| !v.is_null())
+                                .map(|v| Key::single(v, self.version))
+                        })
+                        .collect();
+                    values.map(Key::Tuple)
+                };
+                if let Some(key) = key {
+                    self.seen[id].insert(key);
+                }
+            }
         }
     }
 
-    /// Register a unique constraint to track.
     pub fn register_constraint(&mut self, table_name: &str, columns: &[String]) {
-        let key = constraint_key(table_name, columns);
-        self.constraints.entry(key).or_default();
+        self.ids
+            .entry(table_name.to_owned())
+            .or_default()
+            .entry(columns.to_vec())
+            .or_insert_with(|| {
+                self.seen.push(HashSet::new());
+                self.seen.len() - 1
+            });
     }
-
-    /// Check a candidate without reserving its values before the whole row is accepted.
+    fn id(&self, table: &str, columns: &[String]) -> Option<usize> {
+        self.ids.get(table)?.get(columns).copied()
+    }
     pub fn contains(&self, table_name: &str, columns: &[String], values: &[&Value]) -> bool {
-        self.constraints
-            .get(&constraint_key(table_name, columns))
-            .is_some_and(|seen| seen.contains(&value_key(values)))
+        self.id(table_name, columns)
+            .is_some_and(|i| self.seen[i].contains(&Key::new(values, self.version)))
     }
-
-    /// Check if a value (or composite value) has been seen before.
-    /// If not, record it and return true. If duplicate, return false.
     pub fn try_insert(&mut self, table_name: &str, columns: &[String], values: &[&Value]) -> bool {
-        let key = constraint_key(table_name, columns);
-
-        if let Some(seen) = self.constraints.get_mut(&key) {
-            seen.insert(value_key(values))
-        } else {
-            // Constraint not registered, allow anything
-            true
-        }
+        self.id(table_name, columns)
+            .is_none_or(|i| self.seen[i].insert(Key::new(values, self.version)))
     }
 
     /// Check if a single-column value is unique.
@@ -241,21 +270,28 @@ impl UniqueTracker {
 
     /// Record the row's keys for the partial indexes it falls under.
     pub fn insert_partial(&mut self, table_name: &str, row: &IndexMap<String, Value>) {
-        let keys: Vec<(Vec<String>, Vec<String>)> = self
-            .partial_keys(table_name, row)
-            .map(|(key, values)| (key.clone(), value_key(&values)))
-            .collect();
-        for (key, values) in keys {
-            if let Some(seen) = self.constraints.get_mut(&constraint_key(table_name, &key)) {
-                seen.insert(values);
+        let Some(indexes) = self.partial.get(table_name) else {
+            return;
+        };
+        for p in indexes
+            .iter()
+            .filter(|p| p.filter.matches_for(row, self.version))
+        {
+            let values: Option<Vec<_>> = p
+                .columns
+                .iter()
+                .map(|c| row.get(c).filter(|v| !v.is_null()))
+                .collect();
+            if let Some(values) = values {
+                let id = self.ids[table_name][&p.key];
+                self.seen[id].insert(Key::new(&values, self.version));
             }
         }
     }
 
-    /// Get the number of unique values tracked for a constraint.
     pub fn count(&self, table_name: &str, columns: &[String]) -> usize {
-        let key = constraint_key(table_name, columns);
-        self.constraints.get(&key).map(|s| s.len()).unwrap_or(0)
+        self.id(table_name, columns)
+            .map_or(0, |i| self.seen[i].len())
     }
 }
 
@@ -265,12 +301,32 @@ impl Default for UniqueTracker {
     }
 }
 
-fn constraint_key(table_name: &str, columns: &[String]) -> (String, Vec<String>) {
-    (table_name.to_owned(), columns.to_vec())
+#[derive(Hash, PartialEq, Eq)]
+enum Key {
+    Int(i64),
+    Real(u64),
+    Text(Box<str>),
+    Tuple(Box<[Key]>),
 }
-
-fn value_key(values: &[&Value]) -> Vec<String> {
-    values.iter().map(|v| v.to_unique_key()).collect()
+impl Key {
+    fn single(value: &Value, version: GeneratorVersion) -> Self {
+        match value {
+            Value::Int(i) => Self::Int(*i),
+            Value::Float(f) if version == GeneratorVersion::DomainsV6 => {
+                Self::Real(if *f == 0.0 { 0 } else { f.to_bits() })
+            }
+            Value::Float(f) => Self::Text(format!("{f:.10}").into_boxed_str()),
+            Value::String(s) => Self::Text(s.as_ref().into()),
+            _ => Self::Text(value.to_unique_key().into_boxed_str()),
+        }
+    }
+    fn new(values: &[&Value], version: GeneratorVersion) -> Self {
+        if let [v] = values {
+            Self::single(v, version)
+        } else {
+            Self::Tuple(values.iter().map(|v| Self::single(v, version)).collect())
+        }
+    }
 }
 
 #[cfg(test)]

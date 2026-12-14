@@ -6,7 +6,7 @@ mod commands;
 
 use args::{Cli, Command};
 
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     // Load project defaults before resolving any datasource or CLI environment flags.
     let _ = dotenvy::dotenv();

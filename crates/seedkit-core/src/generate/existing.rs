@@ -34,6 +34,15 @@ pub struct LockedParent {
 pub fn detach(
     schema: &mut DatabaseSchema,
     specs: &[ExistingParent],
+) -> crate::error::Result<Vec<(ExistingParent, ForeignKey)>> {
+    detach_inner(schema, specs).map_err(|e| crate::error::SeedKitError::Config {
+        message: e.to_string(),
+    })
+}
+
+fn detach_inner(
+    schema: &mut DatabaseSchema,
+    specs: &[ExistingParent],
 ) -> Result<Vec<(ExistingParent, ForeignKey)>> {
     let mut external = Vec::new();
     for spec in specs {
@@ -84,6 +93,19 @@ pub fn detach(
 }
 
 pub async fn load(
+    plan: &mut GenerationPlan,
+    schema: &DatabaseSchema,
+    external: &[(ExistingParent, ForeignKey)],
+    db_url: &str,
+) -> crate::error::Result<Vec<LockedParent>> {
+    load_inner(plan, schema, external, db_url)
+        .await
+        .map_err(|e| crate::error::SeedKitError::Config {
+            message: e.to_string(),
+        })
+}
+
+async fn load_inner(
     plan: &mut GenerationPlan,
     schema: &DatabaseSchema,
     external: &[(ExistingParent, ForeignKey)],
@@ -272,7 +294,7 @@ async fn read_keys(
         }
         tuples.push(tuple);
     }
-    Ok((tuples, format!("{:x}", fingerprint.finalize())))
+    Ok((tuples, hex::encode(fingerprint.finalize())))
 }
 
 fn decode(s: String, ty: &DataType) -> Result<Value> {

@@ -12,7 +12,7 @@ use seedkit_core::classify::semantic::SemanticType;
 use seedkit_core::config::ColumnConfig;
 use seedkit_core::generate::engine;
 use seedkit_core::generate::plan::{
-    filter_insertion_order, time_range_error, GenerationPlan, GenerationStrategy,
+    filter_insertion_order, time_range_error, GenerationPlan, GenerationStrategy, PlanInputs,
 };
 use seedkit_core::graph::cycle::break_cycles;
 use seedkit_core::graph::dag::DependencyGraph;
@@ -403,19 +403,19 @@ pub(super) async fn prepare_resolved(
         (None, None)
     };
 
-    let mut plan = GenerationPlan::build_with_version(
-        &schema,
-        &classifications,
-        &filtered_order,
-        deferred,
-        row_count,
-        &table_row_overrides,
+    let mut plan = GenerationPlan::compile(PlanInputs {
+        schema: &schema,
+        classifications: &classifications,
+        insertion_order: &filtered_order,
+        deferred_edges: deferred,
+        default_row_count: row_count,
+        table_row_overrides: &table_row_overrides,
         seed,
         base_time,
-        &column_overrides,
-        dist_profiles.as_deref(),
+        column_overrides: &column_overrides,
+        distribution_profiles: dist_profiles.as_deref(),
         locked_version,
-    );
+    });
     plan.locale = match &restored_lock {
         Some(lf) => lf.config.locale.unwrap_or_default(),
         None => args
