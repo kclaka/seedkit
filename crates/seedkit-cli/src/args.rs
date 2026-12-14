@@ -1,4 +1,13 @@
 use clap::{Parser, Subcommand, ValueEnum};
+use seedkit_core::config::{SeedKitConfig, SourceKind};
+
+fn parse_source(value: &str) -> Result<SourceKind, String> {
+    match value {
+        "drizzle" => Ok(SourceKind::Drizzle),
+        "prisma" => Ok(SourceKind::Prisma),
+        _ => Err("Choose drizzle or prisma".into()),
+    }
+}
 
 #[derive(Parser, Debug)]
 #[command(
@@ -18,7 +27,7 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Configure a starter fixture and Prisma seed command for this project
+    /// Configure a starter fixture and seed command for Prisma or Drizzle
     Init(InitArgs),
 
     /// Generate seed data for a database
@@ -51,6 +60,12 @@ pub enum Command {
 
 #[derive(Parser, Debug)]
 pub struct InitArgs {
+    /// Select prisma or drizzle when both are present
+    #[arg(long, value_parser = parse_source)]
+    pub from: Option<SourceKind>,
+    /// Drizzle Kit configuration (defaults to drizzle.config.ts or .js)
+    #[arg(long, value_name = "PATH", conflicts_with = "prisma_schema")]
+    pub drizzle_config: Option<std::path::PathBuf>,
     /// Prisma schema file or directory
     #[arg(long, value_name = "PATH")]
     pub prisma_schema: Option<std::path::PathBuf>,
@@ -86,9 +101,18 @@ pub struct GenerateArgs {
 /// Alternate schema inputs that do not require a live database.
 #[derive(clap::Args, Debug, Clone, Default)]
 pub struct SchemaSource {
-    /// Read models from the project's installed Prisma CLI, without connecting
-    #[arg(long, value_parser = ["prisma"], conflicts_with = "schema_file")]
-    pub from: Option<String>,
+    /// Read prisma or drizzle models offline. Drizzle executes the project's config and schema modules.
+    #[arg(long, value_parser = parse_source, conflicts_with = "schema_file")]
+    pub from: Option<SourceKind>,
+
+    /// Drizzle Kit configuration (defaults to drizzle.config.ts or .js)
+    #[arg(
+        long,
+        requires = "from",
+        value_name = "PATH",
+        conflicts_with = "prisma_schema"
+    )]
+    pub drizzle_config: Option<std::path::PathBuf>,
 
     /// Prisma schema file or directory (defaults to prisma/schema.prisma or schema.prisma)
     #[arg(long, requires = "from", value_name = "PATH")]
@@ -105,9 +129,11 @@ pub struct SchemaSource {
 }
 
 impl SchemaSource {
-    pub fn prisma(&self, config: Option<&seedkit_core::config::SeedKitConfig>) -> bool {
-        self.schema_file.is_none()
-            && (self.from.is_some() || config.is_some_and(|c| c.source.is_some()))
+    pub fn source_kind(&self, config: Option<&SeedKitConfig>) -> Option<SourceKind> {
+        if self.schema_file.is_some() {
+            return None;
+        }
+        self.from.or_else(|| Some(config?.source.as_ref()?.from))
     }
 }
 
@@ -167,11 +193,11 @@ pub struct GenerationOptions {
     #[command(flatten)]
     pub source: SchemaSource,
 
-    /// Start a Prisma fixture at this model and include its dependencies
+    /// Start a fixture at this Prisma model or Drizzle table export and include its dependencies
     #[arg(long, conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset", "fixture", "schema_file"])]
     pub root: Option<String>,
 
-    /// Select a named Prisma fixture from [fixtures] in seedkit.toml
+    /// Select a named fixture from [fixtures] in seedkit.toml
     #[arg(long, conflicts_with_all = ["from_lock", "scenario", "include", "exclude", "table_rows", "subset", "schema_file"])]
     pub fixture: Option<String>,
 

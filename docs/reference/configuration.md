@@ -17,7 +17,7 @@ SeedKit reads `seedkit.toml` from the current directory. All top-level sections 
 
 ## `[source]` and `[fixtures.<name>]`
 
-Set `from = "prisma"` once to use the local Prisma CLI for schema input. The optional `schema` is a file or directory relative to the project. Each fixture uses Prisma names for the root model, child paths and first-row pins.
+Set `from = "prisma"` or `from = "drizzle"` to read a project's models. The optional `schema` is the path to a Prisma schema file or directory, or a Drizzle Kit config such as `drizzle.config.ts`. Paths are relative to the project. Fixtures use model names or TypeScript table exports for the root, relation names for child paths and field names for first-row pins. See [Drizzle fixtures](/guides/seed-drizzle.md) for a TypeScript example.
 
 ```toml
 [source]
@@ -34,7 +34,7 @@ with = { posts = 4, "posts.comments" = 2 }
 pin = { email = "owner@example.com", role = "OWNER" }
 ```
 
-Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` overrides the fixture count. An explicit `--root`, `--scenario`, `--include`, `--exclude`, `--table-rows` or `--subset` replaces the default fixture. When the source is Prisma, SeedKit warns if you also supply `--db` for schema input. Replay reads the saved counts and fields from the lock. See [Prisma fixtures](/guides/seed-prisma.md).
+Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` overrides the fixture count. An explicit `--root`, `--scenario`, `--include`, `--exclude`, `--table-rows` or `--subset` replaces the default fixture. With either source, SeedKit warns if you also supply `--db` for schema input. Replay reads the saved counts and fields from the lock. See [Prisma fixtures](/guides/seed-prisma.md).
 
 ## `[generate]`
 
@@ -45,7 +45,7 @@ Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` 
 | `seed` | integer | Random seed. Default: random, recorded in the lock. |
 | `locale` | string | `en`, `ar_SA`, `cy_GB`, `de_DE`, `fr_FR`, `it_IT`, `ja_JP`, `pt_BR`, `pt_PT`, `zh_CN`, or `zh_TW`. See [Locales](/guides/localized-fake-data.md). |
 | `ai` | boolean | Classify unrecognized columns with an LLM, as `--ai` does. |
-| `fixture` | string | Default named Prisma fixture for fresh runs. |
+| `fixture` | string | Default named fixture for fresh runs. |
 | `include` | array of strings | Only generate these tables. |
 | `exclude` | array of strings | Skip these tables. |
 

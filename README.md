@@ -57,6 +57,10 @@ npx prisma db seed
 
 Run these in a project with a migrated, empty development database. SeedKit suggests a fixture from your relations and keeps existing seed commands. Edit `seedkit.toml` to give every user four posts and every post two comments, or pin an account your tests can find by email.
 
+## Using Drizzle?
+
+Drizzle support is in development. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/drizzle) with a source build. Run `seedkit init` to create a fixture from your TypeScript tables and relations, then `npm run db:seed` to insert it into a migrated development database. The [Drizzle guide](https://seedkit.org/guides/seed-drizzle/) covers named fixtures, replay and reset.
+
 ## Quick start
 
 ```sh

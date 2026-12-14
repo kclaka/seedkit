@@ -1,9 +1,9 @@
-//! Compile Prisma relation paths into SeedKit's existing scenario rules.
+//! Compile logical relation paths into SeedKit's existing scenario rules.
 //! The lock stores physical names and counts, not a second replay format.
 use std::collections::BTreeMap;
 
 use anyhow::{bail, ensure, Context, Result};
-use seedkit_core::config::{FixtureValue, PrismaFixture, SeedKitConfig};
+use seedkit_core::config::{FixtureValue, ModelFixture, SeedKitConfig};
 use seedkit_core::generate::scenario::{NamedScenario, Scenario};
 use seedkit_core::schema::types::DatabaseSchema;
 
@@ -14,7 +14,7 @@ use crate::args::GenerationOptions;
 pub(in crate::commands) fn selection(
     args: &GenerationOptions,
     config: Option<&SeedKitConfig>,
-) -> Result<Option<PrismaFixture>> {
+) -> Result<Option<ModelFixture>> {
     // Explicit table selection takes precedence over a default fixture.
     // Clap rejects these options with an explicit --fixture or --root.
     if args.from_lock
@@ -29,8 +29,8 @@ pub(in crate::commands) fn selection(
     }
     if let Some(root) = &args.root {
         ensure!(
-            args.source.prisma(config),
-            "--root requires --from prisma or [source] in seedkit.toml"
+            args.source.source_kind(config).is_some(),
+            "--root requires --from prisma, --from drizzle or [source] in seedkit.toml"
         );
         let mut with = BTreeMap::new();
         for (path, count) in &args.with {
@@ -50,23 +50,27 @@ pub(in crate::commands) fn selection(
                 "Duplicate --pin for {root}.{field}"
             );
         }
-        return Ok(Some(PrismaFixture {
+        return Ok(Some(ModelFixture {
             root: root.clone(),
             rows: args.rows,
             with,
             pin,
         }));
     }
-    let Some(name) = args
-        .fixture
-        .as_ref()
-        .or_else(|| config?.generate.fixture.as_ref())
-    else {
+    let Some(name) = args.fixture.as_ref().or_else(|| {
+        let config = config?;
+        if let (Some(selected), Some(saved)) = (args.source.from, &config.source) {
+            if selected != saved.from {
+                return None;
+            }
+        }
+        config.generate.fixture.as_ref()
+    }) else {
         return Ok(None);
     };
     ensure!(
-        args.source.prisma(config),
-        "Fixture '{name}' requires --from prisma or [source] in seedkit.toml"
+        args.source.source_kind(config).is_some(),
+        "Fixture '{name}' requires --from prisma, --from drizzle or [source] in seedkit.toml"
     );
     let fixture = config
         .and_then(|c| c.fixtures.get(name))
@@ -109,10 +113,10 @@ impl Models {
         })
     }
 
-    pub(super) fn starter(&self, root: Option<&str>) -> Result<PrismaFixture> {
+    pub(super) fn starter(&self, root: Option<&str>) -> Result<ModelFixture> {
         let root = match root {
             Some(name) if self.models.contains_key(name) => name,
-            Some(name) => bail!("Unknown Prisma model '{name}'"),
+            Some(name) => bail!("Unknown {} model '{name}'", self.source),
             None => self
                 .models
                 .keys()
@@ -150,7 +154,7 @@ impl Models {
                 with.insert(path, count);
             }
         }
-        Ok(PrismaFixture {
+        Ok(ModelFixture {
             root: root.into(),
             rows: Some(3),
             with,
@@ -159,7 +163,7 @@ impl Models {
     }
 
     pub(in crate::commands) fn print_recipes(&self) {
-        println!("Prisma fixture options");
+        println!("{} fixture options", self.source);
         for (name, model) in &self.models {
             print!("  {} → --root {name} --rows 2", model.table);
             for (key, field) in self.children(name) {
@@ -172,14 +176,15 @@ impl Models {
 
     pub(in crate::commands) fn fixture(
         &self,
-        fixture: &PrismaFixture,
+        fixture: &ModelFixture,
         schema: &DatabaseSchema,
         rows: usize,
     ) -> Result<(Vec<String>, NamedScenario)> {
         let root = fixture.root.as_str();
         let model = self.models.get(root).with_context(|| {
             format!(
-                "Unknown Prisma model '{root}'. Available models: {}",
+                "Unknown {} model '{root}'. Available models: {}",
+                self.source,
                 self.models.keys().cloned().collect::<Vec<_>>().join(", ")
             )
         })?;
@@ -198,7 +203,9 @@ impl Models {
                 .fields
                 .get(name)
                 .filter(|field| field.relation.is_some())
-                .with_context(|| format!("Unknown Prisma relation {parent}.{name} in --with"))?;
+                .with_context(|| {
+                    format!("Unknown {} relation {parent}.{name} in --with", self.source)
+                })?;
             let key = self
                 .child_key(parent, relation)
                 .with_context(|| format!("Invalid --with {path}"))?;
@@ -237,7 +244,7 @@ impl Models {
         Ok((
             tables,
             NamedScenario {
-                name: format!("prisma:{root}"),
+                name: format!("{}:{root}", self.source.to_string().to_lowercase()),
                 definition: scenario,
             },
         ))

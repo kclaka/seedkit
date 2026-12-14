@@ -17,6 +17,7 @@ seedkit preview
 seedkit preview --include users --limit 10
 seedkit preview --from-lock
 seedkit preview --scenario workspace
+seedkit preview --from drizzle --root users --rows 3 --with articles=4
 seedkit preview --from prisma --root User --rows 3 --with posts=4
 ```
 

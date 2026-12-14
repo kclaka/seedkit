@@ -52,6 +52,8 @@ Download the archive for Linux, macOS, or Windows from [GitHub Releases](https:/
 
 Each option installs the same `seedkit` command. **Using Prisma?** Install it in your project with `npm install -D @seed-kit/cli` and follow the [Prisma guide](/guides/seed-prisma.md).
 
+**Using Drizzle?** Try the [Drizzle guide](/guides/seed-drizzle.md) and SQLite example with a development build.
+
 ## See it work
 
 ```{image} ../examples/sqlite/demo.gif
@@ -148,6 +150,7 @@ guides/column-generators
 guides/localized-fake-data
 guides/generate-data-from-sql-schema
 guides/seed-prisma
+guides/seed-drizzle
 guides/output-formats
 guides/reproducible-seed-data
 guides/reset-and-reseed-database

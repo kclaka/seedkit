@@ -57,8 +57,8 @@ pub const CONFIG_FILE_NAME: &str = "seedkit.toml";
 pub struct SeedKitConfig {
     /// A schema source shared by commands that can operate without a database.
     pub source: Option<SourceConfig>,
-    /// Fixtures addressed by logical Prisma model and relation names.
-    pub fixtures: BTreeMap<String, PrismaFixture>,
+    /// Fixtures addressed by logical model and relation names.
+    pub fixtures: BTreeMap<String, ModelFixture>,
     /// Database connection settings.
     pub database: DatabaseConfig,
     /// Default generation settings.
@@ -82,15 +82,25 @@ pub struct SourceConfig {
     pub schema: Option<std::path::PathBuf>,
 }
 
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SourceKind {
     Prisma,
+    Drizzle,
 }
+
+impl std::fmt::Display for SourceKind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+/// Backwards-compatible name for fixtures defined before Drizzle support.
+pub type PrismaFixture = ModelFixture;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct PrismaFixture {
+pub struct ModelFixture {
     pub root: String,
     pub rows: Option<usize>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]

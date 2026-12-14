@@ -37,7 +37,7 @@ function metadata({ datasources, dmmf: { datamodel } }) {
   const source = directUrl ?? url;
   const literal = source?.fromEnvVar ? undefined : source?.value;
   return {
-    provider, models,
+    source: "prisma", provider, models,
     url_env: source?.fromEnvVar,
     // Retain the explicit direct connection or the local SQLite path. Normal
     // server URLs still require env() or an explicit --db.

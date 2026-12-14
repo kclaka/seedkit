@@ -6,7 +6,7 @@ use seedkit_core::classify::rules::{classify_schema, classify_schema_for_version
 use crate::args::IntrospectArgs;
 
 pub async fn run(args: &IntrospectArgs) -> Result<()> {
-    let super::database::Resolved { schema, prisma, .. } = super::database::introspect_configured(
+    let super::database::Resolved { schema, orm, .. } = super::database::introspect_configured(
         args.db.as_deref(),
         args.schema.as_deref(),
         &args.source,
@@ -25,7 +25,7 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
         }
         crate::args::IntrospectFormat::Table => {
             let mut hints = std::collections::BTreeMap::new();
-            if let Some(models) = &prisma {
+            if let Some(models) = &orm {
                 models.apply_defaults(&schema, &mut hints);
                 models.print_recipes();
             }

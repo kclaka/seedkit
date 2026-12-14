@@ -26,10 +26,10 @@ pub async fn introspect_configured(
 pub(super) struct Resolved {
     pub db_url: String,
     pub schema: DatabaseSchema,
-    pub prisma: Option<super::prisma::Models>,
+    pub orm: Option<super::orm::Models>,
 }
 
-/// Offline sources never resolve a database URL, even if DATABASE_URL is set.
+/// Offline schema inputs do not open a connection to the target.
 pub async fn introspect(
     db: Option<&str>,
     namespace: Option<&str>,
@@ -39,19 +39,21 @@ pub async fn introspect(
     let namespace = namespace
         .or_else(|| config.and_then(|cfg| cfg.database.schema.as_deref()))
         .unwrap_or("public");
-    if file.prisma(config) {
+    if let Some(kind) = file.source_kind(config) {
         if db.is_some() {
-            eprintln!("Warning: using Prisma models for schema input. --db is ignored for schema input and only sets the target for writes and reset inspection.");
+            eprintln!("Warning: using {kind} models for schema input. --db is ignored for schema input and only sets the target for writes and reset inspection.");
         }
-        let path = file
-            .prisma_schema
-            .as_deref()
-            .or_else(|| config?.source.as_ref()?.schema.as_deref());
-        let (schema, models) = super::prisma::load(path, namespace)?;
+        let path = super::orm::source_path(
+            kind,
+            file.prisma_schema.as_deref(),
+            file.drizzle_config.as_deref(),
+            config,
+        )?;
+        let (schema, models) = super::orm::load(kind, path, namespace)?;
         return Ok(Resolved {
             db_url: String::new(),
             schema,
-            prisma: Some(models),
+            orm: Some(models),
         });
     }
     if let (Some(path), Some(dialect)) = (&file.schema_file, file.dialect) {
@@ -71,7 +73,7 @@ pub async fn introspect(
         return Ok(Resolved {
             db_url: String::new(),
             schema,
-            prisma: None,
+            orm: None,
         });
     }
     let db_url = resolve_db_url(db, config)?;
@@ -115,7 +117,7 @@ pub(super) async fn live(db_url: String, namespace: &str) -> Result<Resolved> {
     Ok(Resolved {
         db_url,
         schema,
-        prisma: None,
+        orm: None,
     })
 }
 

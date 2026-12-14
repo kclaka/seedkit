@@ -1,4 +1,4 @@
-// Build an edit plan using the project's own Prisma config loader. Rust
+// Build an edit plan for the selected project. Rust
 // validates the fixture and asks for confirmation before writing any files.
 const fs = require("node:fs");
 const path = require("node:path");
@@ -23,11 +23,30 @@ function addHook(text) {
 async function setup() {
   const changes = [];
   const notes = [];
+  const original = fs.readFileSync("package.json", "utf8");
+  const pkg = JSON.parse(original);
+  function savePackage() {
+    const indent = original.match(/\n([ \t]+)"/)?.[1] || "  ";
+    const text = JSON.stringify(pkg,null,indent).replace(/\n/g, original.includes("\r\n") ? "\r\n" : "\n") + (original.endsWith("\n") ? "\n" : "");
+    changes.push({file:"package.json",before:original,text});
+  }
+  if (process.argv[2] === "Drizzle") {
+    const seed = pkg.scripts?.["db:seed"];
+    const integrated = seed == null || seed === "seedkit seed";
+    if (seed == null) {
+      pkg.scripts ??= {};
+      pkg.scripts["db:seed"] = "seedkit seed";
+      notes.push("Add db:seed to run seedkit seed");
+      savePackage();
+    } else if (!integrated) {
+      notes.push("Kept your existing db:seed script. Use npx seedkit seed to run this fixture separately.");
+    }
+    console.log(JSON.stringify({schema: process.argv[1],changes,notes,integrated}));
+    return;
+  }
   const packagePath = require.resolve("prisma/package.json");
   const major = Number(require(packagePath).version.split(".")[0]);
   if (![5, 6, 7].includes(major)) throw Error("Unsupported Prisma version");
-  const original = fs.readFileSync("package.json", "utf8");
-  const pkg = JSON.parse(original);
   const local = require("node:module").createRequire(packagePath);
   // Prisma 5 and early Prisma 6 keep their settings in package.json.
   let config = {};
@@ -81,11 +100,7 @@ async function setup() {
     notes.push("Add db:refresh to rebuild a development database with " + pkg.scripts["db:refresh"]);
     modified = true;
   }
-  if (modified) {
-    const indent = original.match(/\n([ \t]+)"/)?.[1] || "  ";
-    const text = JSON.stringify(pkg,null,indent).replace(/\n/g, original.includes("\r\n") ? "\r\n" : "\n") + (original.endsWith("\n") ? "\n" : "");
-    changes.push({file:"package.json",before:original,text});
-  }
+  if (modified) savePackage();
   console.log(JSON.stringify({schema,major,changes,notes,integrated}));
 }
 setup().catch(() => process.exit(1));
