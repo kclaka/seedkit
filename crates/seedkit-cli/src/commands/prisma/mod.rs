@@ -23,7 +23,9 @@ use serde::Deserialize;
 pub(super) struct Models {
     provider: String,
     url_env: Option<String>,
-    sqlite_file: Option<String>,
+    literal_url: Option<String>,
+    #[serde(default)]
+    proxy: bool,
     #[serde(skip)]
     path: PathBuf,
     #[serde(skip)]
@@ -144,10 +146,10 @@ pub(super) fn load(path: Option<&Path>, namespace: &str) -> Result<(DatabaseSche
         .as_str()
         .context("Missing Prisma CLI version")?;
     let target = match version.split('.').next() {
-        Some("6") => "--to-schema-datamodel",
+        Some("5" | "6") => "--to-schema-datamodel",
         Some("7") => "--to-schema",
         _ => bail!(
-            "Unsupported Prisma CLI {version}. Use Prisma 6 or 7, or export SQL with --schema-file"
+            "Unsupported Prisma CLI {version}. Use Prisma 5, 6 or 7, or export SQL with --schema-file"
         ),
     };
 

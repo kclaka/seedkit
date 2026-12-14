@@ -8,7 +8,7 @@ use args::{Cli, Command};
 
 #[tokio::main]
 async fn main() {
-    // Load .env first: clap reads DATABASE_URL for --db while parsing.
+    // Load project defaults before resolving any datasource or CLI environment flags.
     let _ = dotenvy::dotenv();
 
     let cli = Cli::parse();

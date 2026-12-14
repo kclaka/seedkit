@@ -12,7 +12,7 @@ seedkit generate [OPTIONS]
 
 Reads the schema and generates rows for every selected table. `seedkit seed` is shorthand for `seedkit generate --output direct`. It accepts the generation options without the output flags.
 
-With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 6 reads the schema's URL environment variable or a local SQLite file. Use `--db` for a literal server URL in Prisma 6. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
+With Prisma input, writes use an explicit `--db` first, then the project datasource. Prisma 7 loads the project configuration for writes and reset inspection. Prisma 5 and 6 prefer `directUrl` when configured, then uses `url` when there is no direct setting. A missing direct variable stops the write. SeedKit looks in the process environment and project `.env`, then beside the schema and in `prisma/.env`. Use `--db` for a literal server `url`. For `prisma+postgres://` or `prisma://`, provide a direct connection string with `--db`. SeedKit checks the selected tables, columns, primary keys and relationships against the live database before inserting. Run migrations first.
 
 ```sh
 seedkit generate --rows 1000 --output seed.sql

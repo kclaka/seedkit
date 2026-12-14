@@ -29,6 +29,32 @@ local('@prisma/config').loadConfigFromFile({}).then(result => {
 }).catch(() => process.exit(1));
 "#;
 
+const DIRECT_URL_HELP: &str = "Prisma proxy URLs (prisma+postgres:// or prisma://) need a direct database connection. Use a direct PostgreSQL URL (postgresql://) with --db or configure the direct datasource.";
+
+// The process environment and project .env have already been loaded. Resolve
+// only the requested key without mutating the process or logging file contents.
+fn schema_env(var: &str, base: &Path) -> Result<String> {
+    if let Ok(value) = std::env::var(var) {
+        return Ok(value);
+    }
+    let local = base.join(".env");
+    let fallback = std::env::current_dir()?.join("prisma/.env");
+    for path in std::iter::once(&local).chain((local != fallback).then_some(&fallback)) {
+        if !path.try_exists()? {
+            continue;
+        }
+        let invalid = || anyhow::anyhow!("Could not read {var} from {}", path.display());
+        let entries = dotenvy::from_path_iter(path).map_err(|_| invalid())?;
+        for entry in entries {
+            let (key, value) = entry.map_err(|_| invalid())?;
+            if key == var {
+                return Ok(value);
+            }
+        }
+    }
+    bail!("Set {var} for this Prisma datasource in the environment or a project or schema .env file, or specify --db.")
+}
+
 impl Models {
     fn configured_url(&self) -> Result<String> {
         if self.v7 {
@@ -58,20 +84,20 @@ impl Models {
                     .unwrap_or(Path::new(".")),
             );
         }
-        let url = if let Some(var) = &self.url_env {
-            std::env::var(var)
-                .with_context(|| format!("Set {var} for this Prisma datasource or specify --db"))?
-        } else if let Some(file) = &self.sqlite_file {
-            format!("file:{file}")
-        } else {
-            bail!("Use env() for the Prisma 6 datasource URL or specify --db.");
-        };
         let base = if self.path.is_dir() {
             &self.path
         } else {
             self.path.parent().context("No schema directory")?
         };
-        resolve_file(&url, base)
+        ensure!(!self.proxy, "{DIRECT_URL_HELP}");
+        if let Some(var) = &self.url_env {
+            return resolve_file(&schema_env(var, base)?, base);
+        }
+        let url = self
+            .literal_url
+            .as_deref()
+            .context("Use env() for the schema datasource URL or specify --db.")?;
+        resolve_file(url, base)
     }
 
     pub(in crate::commands) async fn target(
@@ -84,6 +110,10 @@ impl Models {
             Some(url) => resolve_file(url, Path::new("."))?,
             None => self.configured_url()?,
         };
+        ensure!(
+            !url.starts_with("prisma+postgres:") && !url.starts_with("prisma:"),
+            "{DIRECT_URL_HELP}"
+        );
         ensure!(
             database_type_from_url(&url).ok() == Some(schema.database_type),
             "Database URL does not match Prisma provider '{}'. Check your datasource or --db.",
