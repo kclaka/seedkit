@@ -3,6 +3,61 @@ use seedkit_core::schema::{introspect::SchemaIntrospector, sqlite::SqliteIntrosp
 use sqlx::sqlite::SqlitePoolOptions;
 
 #[tokio::test]
+async fn null_guarded_date_order_reaches_sqlite() {
+    use seedkit_core::generate::{engine, plan::GenerationPlan};
+    use seedkit_core::schema::types::ParsedCheck;
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!(
+        "sqlite://{}?mode=rwc",
+        dir.path().join("staff.db").display()
+    );
+    let pool = SqlitePoolOptions::new().connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE staff (
+            hired_on DATE NOT NULL,
+            left_on DATE,
+            CHECK (left_on IS NULL OR hired_on < left_on)
+        );",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let schema = SqliteIntrospector::new(pool.clone())
+        .introspect()
+        .await
+        .unwrap();
+    assert!(matches!(
+        schema.tables["staff"].check_constraints[0].parsed,
+        Some(ParsedCheck::ColumnLessThan { ref left, ref right, .. })
+            if left == "hired_on" && right == "left_on"
+    ));
+    let plan = GenerationPlan::build(
+        &schema,
+        &seedkit_core::classify::rules::classify_schema(&schema),
+        &["staff".to_string()],
+        Vec::new(),
+        200,
+        &Default::default(),
+        42,
+        chrono::NaiveDate::from_ymd_opt(2026, 1, 1)
+            .unwrap()
+            .and_hms_opt(0, 0, 0),
+        &Default::default(),
+        None,
+    );
+    let data = engine::execute_plan(&plan, &schema, None).unwrap();
+    // SQLite enforces the CHECK on every inserted row.
+    seedkit_core::output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let ended: i64 = sqlx::query_scalar("SELECT COUNT(left_on) FROM staff")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(ended > 100, "{ended} end dates");
+}
+
+#[tokio::test]
 async fn multiple_self_references_leave_other_dependencies_intact() {
     let pool = SqlitePoolOptions::new()
         .max_connections(1)

@@ -503,7 +503,7 @@ mod tests {
         let parsed = parse_check_constraint("start_date < end_date");
         assert!(matches!(
             parsed,
-            Some(ParsedCheck::ColumnLessThan { ref left, ref right }) if left == "start_date" && right == "end_date"
+            Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false }) if left == "start_date" && right == "end_date"
         ));
     }
 }

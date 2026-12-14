@@ -504,7 +504,17 @@ pub enum ParsedCheck {
     /// column IN (val1, val2, ...)
     InValues { column: String, values: Vec<String> },
     /// column1 < column2 (e.g., start_date < end_date)
-    ColumnLessThan { left: String, right: String },
+    ColumnLessThan {
+        left: String,
+        right: String,
+        /// Written with `IS NULL` guards on the compared columns, as in
+        /// `left_on IS NULL OR hired_on < left_on`. A CHECK already accepts
+        /// the unknown result of comparing NULL, so the rule is the same.
+        /// Released generators left these to the database: only domains-v6
+        /// enforces them, and the schema hash ignores them.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        null_guard: bool,
+    },
 }
 
 impl ParsedCheck {
@@ -518,7 +528,7 @@ impl ParsedCheck {
             | Self::Between { column, .. }
             | Self::MinLength { column, .. }
             | Self::InValues { column, .. } => vec![column],
-            Self::ColumnLessThan { left, right } => vec![left, right],
+            Self::ColumnLessThan { left, right, .. } => vec![left, right],
         }
     }
 }

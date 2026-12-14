@@ -331,7 +331,11 @@ impl Report {
                 self.warnings.push(format!("{name}.{} has an unsupported index predicate. SeedKit enforces uniqueness on every row.", index.columns.join(", ")));
             }
         }
-        if table.check_constraints.iter().any(|c| c.parsed.is_none()) {
+        if table.check_constraints.iter().any(|c| {
+            c.parsed
+                .as_ref()
+                .is_none_or(|p| !plan.generator_version.enforces(p))
+        }) {
             self.warnings.push(format!(
                 "{name} has CHECK expressions that only the database can validate."
             ));

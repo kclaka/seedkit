@@ -16,7 +16,8 @@ pub enum GeneratorVersion {
     ConstraintsV4,
     /// Match providers to storage types and use the expanded naming rules.
     SemanticsV5,
-    /// Bounded numeric domains and independently keyed, portable field streams.
+    /// Bounded numeric domains, independently keyed portable field streams and
+    /// column orders written with `IS NULL` guards.
     #[default]
     DomainsV6,
 }
@@ -31,6 +32,18 @@ impl GeneratorVersion {
 
     pub fn uses_semantics_v5(self) -> bool {
         matches!(self, Self::SemanticsV5 | Self::DomainsV6)
+    }
+
+    /// Released generators left NULL-guarded column orders to the database.
+    pub fn enforces(self, check: &crate::schema::types::ParsedCheck) -> bool {
+        self == Self::DomainsV6
+            || !matches!(
+                check,
+                crate::schema::types::ParsedCheck::ColumnLessThan {
+                    null_guard: true,
+                    ..
+                }
+            )
     }
 
     pub(crate) fn legacy() -> Self {

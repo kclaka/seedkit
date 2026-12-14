@@ -170,13 +170,61 @@ fn column_order(expr: &Expr) -> Option<ParsedCheck> {
     };
     let (left, right) = (column_name(left)?, column_name(right)?);
     match op {
-        BinaryOperator::Lt => Some(ParsedCheck::ColumnLessThan { left, right }),
+        BinaryOperator::Lt => Some(ParsedCheck::ColumnLessThan {
+            left,
+            right,
+            null_guard: false,
+        }),
         BinaryOperator::Gt => Some(ParsedCheck::ColumnLessThan {
             left: right,
             right: left,
+            null_guard: false,
         }),
         _ => None,
     }
+}
+
+/// The operands of a chain of `OR`s, without their parentheses.
+fn disjuncts<'a>(expr: &'a Expr, terms: &mut Vec<&'a Expr>) {
+    match inner(expr) {
+        Expr::BinaryOp {
+            left,
+            op: BinaryOperator::Or,
+            right,
+        } => {
+            disjuncts(left, terms);
+            disjuncts(right, terms);
+        }
+        term => terms.push(term),
+    }
+}
+
+/// A column order with `IS NULL` guards on its own columns, such as
+/// `left_on IS NULL OR hired_on < left_on`. Any other disjunction can accept
+/// rows the order rejects, so the database alone validates it.
+fn guarded_order(expr: &Expr) -> Option<ParsedCheck> {
+    let mut terms = Vec::new();
+    disjuncts(expr, &mut terms);
+    let (guards, orders): (Vec<_>, Vec<_>) = terms
+        .into_iter()
+        .partition(|term| matches!(term, Expr::IsNull(_)));
+    let ([order], false) = (orders.as_slice(), guards.is_empty()) else {
+        return None;
+    };
+    let Some(ParsedCheck::ColumnLessThan { left, right, .. }) = column_order(order) else {
+        return None;
+    };
+    guards
+        .iter()
+        .all(|guard| {
+            matches!(guard, Expr::IsNull(operand)
+                if column_name(operand).is_some_and(|c| c == left || c == right))
+        })
+        .then_some(ParsedCheck::ColumnLessThan {
+            left,
+            right,
+            null_guard: true,
+        })
 }
 
 /// `length(column) > N`, or `char_length` / `character_length`.
@@ -215,6 +263,7 @@ pub(super) fn parse_check_expr(expr: &Expr) -> Option<ParsedCheck> {
     membership(expr)
         .or_else(|| range(expr))
         .or_else(|| column_order(expr))
+        .or_else(|| guarded_order(expr))
         .or_else(|| min_length(expr))
 }
 
@@ -409,11 +458,51 @@ mod tests {
             matches!(parse_check(&pg, "(balance >= (- 5))"), Some(ParsedCheck::GreaterThanOrEqual { value, .. }) if value == -5.0)
         );
         assert!(
-            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right }) if left == "start_date" && right == "end_date")
+            matches!(parse_check(&pg, "(start_date < end_date)"), Some(ParsedCheck::ColumnLessThan { ref left, ref right, null_guard: false }) if left == "start_date" && right == "end_date")
         );
         assert!(
             matches!(parse_check(&pg, "(length(name) > 0)"), Some(ParsedCheck::MinLength { ref column, min: 0 }) if column == "name")
         );
+    }
+
+    #[test]
+    fn null_guards_on_compared_columns_reduce_to_the_column_order() {
+        let pg = PostgreSqlDialect {};
+        let mysql = MySqlDialect {};
+        for (dialect, sql) in [
+            (&pg as &dyn Dialect, "left_on IS NULL OR hired_on < left_on"),
+            // pg_get_constraintdef parenthesizes every operand.
+            (&pg, "((left_on IS NULL) OR (hired_on < left_on))"),
+            (&mysql, "((`left_on` is null) or (`hired_on` < `left_on`))"),
+            (&pg, "hired_on < left_on OR left_on IS NULL"),
+            (&pg, "hired_on IS NULL OR hired_on < left_on"),
+            (&pg, "left_on IS NULL OR left_on > hired_on"),
+            (
+                &pg,
+                "hired_on IS NULL OR left_on IS NULL OR hired_on < left_on",
+            ),
+        ] {
+            assert!(
+                matches!(
+                    parse_check(dialect, sql),
+                    Some(ParsedCheck::ColumnLessThan { ref left, ref right, .. })
+                        if left == "hired_on" && right == "left_on"
+                ),
+                "{sql}"
+            );
+        }
+        // A guard on another column, a non-NULL test or a second comparison
+        // changes the meaning. Leave those to the database.
+        for sql in [
+            "status IS NULL OR hired_on < left_on",
+            "left_on IS NOT NULL OR hired_on < left_on",
+            "left_on IS NULL OR status = 'gone'",
+            "left_on IS NULL OR hired_on < left_on OR hired_on > 5",
+            "left_on IS NULL OR left_on IS NULL",
+            "left_on IS NULL AND hired_on < left_on",
+        ] {
+            assert!(parse_check(&pg, sql).is_none(), "{sql}");
+        }
     }
 
     #[test]

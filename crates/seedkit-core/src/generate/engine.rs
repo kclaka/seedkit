@@ -350,10 +350,15 @@ fn near_bound((low, high): (f64, f64)) -> (f64, f64) {
 
 /// Check supported predicates on complete values. SQL accepts an unknown
 /// CHECK result (e.g. a NULL operand). Omitted values belong to the database.
-pub(super) fn failed_check<'a>(table: &'a Table, row: &IndexMap<String, Value>) -> Option<&'a str> {
+pub(super) fn failed_check<'a>(
+    table: &'a Table,
+    row: &IndexMap<String, Value>,
+    version: GeneratorVersion,
+) -> Option<&'a str> {
     table.check_constraints.iter().find_map(|check| {
-        let failed = match check.parsed.as_ref()? {
-            ParsedCheck::ColumnLessThan { left, right } => {
+        let parsed = check.parsed.as_ref().filter(|p| version.enforces(p))?;
+        let failed = match parsed {
+            ParsedCheck::ColumnLessThan { left, right, .. } => {
                 match (row.get(left)?, row.get(right)?) {
                     (Value::Int(a), Value::Int(b)) => a >= b,
                     (Value::Float(a), Value::Float(b)) => a >= b,
@@ -633,7 +638,7 @@ fn generate_row(
             .tables
             .get(&table_plan.table_name)
             .filter(|_| settings.version.uses_constraints())
-            .and_then(|table| failed_check(table, row))
+            .and_then(|table| failed_check(table, row, settings.version))
         {
             attempts += 1;
             if attempts >= MAX_ROW_RETRIES {

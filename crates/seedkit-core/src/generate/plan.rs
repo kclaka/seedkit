@@ -481,7 +481,13 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
-                    t.columns.values().any(|c| {
+                    // A check that released generators left to the database.
+                    t.check_constraints.iter().any(|check| {
+                        check
+                            .parsed
+                            .as_ref()
+                            .is_some_and(|p| !GeneratorVersion::SemanticsV5.enforces(p))
+                    }) || t.columns.values().any(|c| {
                         if c.is_auto_increment
                             || c.is_generated
                             || t.local_foreign_keys()
@@ -761,7 +767,9 @@ impl GenerationPlan {
                     .iter()
                     .filter_map(|cc| {
                         cc.parsed.as_ref().and_then(|p| {
-                            if check_applies_to_column(p, col_name, schema.database_type) {
+                            if generator_version.enforces(p)
+                                && check_applies_to_column(p, col_name, schema.database_type)
+                            {
                                 Some(p.clone())
                             } else {
                                 None
@@ -1029,10 +1037,16 @@ fn fresh_version(
         if constraints {
             continue;
         }
+        // Guarded orders select domains-v6 before this point.
         let row_checks = table.check_constraints.iter().any(|check| {
             matches!(
                 check.parsed,
-                Some(ParsedCheck::ColumnLessThan { .. } | ParsedCheck::MinLength { .. })
+                Some(
+                    ParsedCheck::ColumnLessThan {
+                        null_guard: false,
+                        ..
+                    } | ParsedCheck::MinLength { .. }
+                )
             )
         });
         let numeric = table.columns.iter().any(|(name, column)| {
@@ -1148,7 +1162,9 @@ fn check_applies_to_column(check: &ParsedCheck, column_name: &str, db: DatabaseT
         }
         ParsedCheck::InValues { column, .. } => column == column_name,
         ParsedCheck::Between { column, .. } => column == column_name,
-        ParsedCheck::ColumnLessThan { left, right } => left == column_name || right == column_name,
+        ParsedCheck::ColumnLessThan { left, right, .. } => {
+            left == column_name || right == column_name
+        }
     }
 }
 

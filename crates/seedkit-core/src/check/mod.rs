@@ -129,6 +129,18 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         for col in table.columns.values_mut() {
             col.mysql_unsigned = None;
         }
+        // Released versions could not parse NULL-guarded column orders.
+        for check in &mut table.check_constraints {
+            if matches!(
+                check.parsed,
+                Some(crate::schema::types::ParsedCheck::ColumnLessThan {
+                    null_guard: true,
+                    ..
+                })
+            ) {
+                check.parsed = None;
+            }
+        }
         // Old PostgreSQL snapshots used None for their implicit public schema.
         if normalized.database_type == crate::schema::types::DatabaseType::PostgreSQL
             && table.schema_name.as_deref() == Some("public")
