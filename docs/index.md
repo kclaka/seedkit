@@ -14,7 +14,7 @@ $ pip install seedkit
 $ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 ```
 
-**Using Prisma?** The [Prisma guide](/guides/seed-prisma.md) shows how to connect `prisma db seed` and save fixtures using your model names in the development build.
+**Using Prisma?** The [Prisma guide](/guides/seed-prisma.md) shows how to connect `prisma db seed` and save fixtures using your model names.
 
 Start with [Installation](/start/installation.md), then work through the [Quick start](/start/quick-start.md). [How it works](/start/how-it-works.md) explains what SeedKit does with each part of a schema. The guides cover each feature in depth, and the reference lists every command, flag, and configuration key.
 

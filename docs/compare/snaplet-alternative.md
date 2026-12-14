@@ -61,7 +61,7 @@ Install SeedKit with pip, npm, or Cargo. It works with PostgreSQL, MySQL, and SQ
 
 ## Switching from Snaplet Seed
 
-Using Prisma? [Compare a nested Snaplet call with a SeedKit fixture](prisma-from-snaplet) and see how to connect it to `prisma db seed` in the development build.
+Using Prisma? [Compare a nested Snaplet call with a SeedKit fixture](prisma-from-snaplet) and see how to connect it to `prisma db seed`.
 
 SeedKit can't run `seed.ts`, so write down what your tests rely on and describe that instead. Most fixtures translate directly:
 

@@ -8,7 +8,7 @@ myst:
 # Seed a Prisma project
 
 ```{note}
-Prisma support is in the development build after 2.3.0. The npm workflow below requires a release that includes `seedkit init`. To try it from source today, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
+Requires SeedKit 2.4.0 or later and a local Prisma 5, 6 or 7 CLI. To try the workflow in a separate project, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 ```
 
 In a Prisma project with a migrated, empty development database, run these commands from the directory containing `package.json`.
