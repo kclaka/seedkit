@@ -2,13 +2,11 @@
 
 The `blog` fixture in [seedkit.toml](seedkit.toml) creates 3 users, 12 posts and 24 comments. The `small` fixture creates one user and one post. Both use the models in [schema.prisma](schema.prisma). The seed and reference date in `seedkit.toml` keep generated values and timestamps stable across fresh databases.
 
-## Try the development build
+## Install the example
 
-Use Node.js 24 and Rust. From the repository root, build SeedKit and put the binary on your shell's path so Prisma can run it.
+Use Node.js 24. From the repository root, install the pinned SeedKit and Prisma CLIs locally.
 
 ```sh
-cargo build -p seedkit
-export PATH="$PWD/target/debug:$PATH"
 cd examples/prisma
 npm install --no-package-lock
 ```
@@ -18,13 +16,13 @@ npm install --no-package-lock
 The example already includes the configuration and seed command. You can run these steps before creating a database.
 
 ```sh
-seedkit plan
-seedkit preview --fixture small
+npx seedkit plan
+npx seedkit preview --fixture small
 ```
 
 ## Insert the blog
 
-On a fresh checkout, create the local SQLite tables and insert the default fixture. The [Prisma configuration](prisma.config.ts) runs `seedkit seed` against `demo.db`.
+On a fresh checkout, create the local SQLite tables and insert the default fixture. The [Prisma configuration](prisma.config.ts) runs `npx --no-install seedkit seed` against `demo.db`.
 
 ```sh
 npx prisma db push
@@ -45,9 +43,9 @@ GROUP BY users.id ORDER BY login;'
 Check the schema and inspect the replacement before confirming. The last command clears all rows from the selected example tables and loads the saved fixture again.
 
 ```sh
-seedkit check
-seedkit reset --locked --dry-run
-seedkit reset --locked
+npx seedkit check
+npx seedkit reset --locked --dry-run
+npx seedkit reset --locked
 ```
 
-For a reviewable export, run `seedkit generate --locked --output seed.sql`. See the [Prisma guide](https://seedkit.org/guides/seed-prisma/) for npm installation and `npx seedkit init` in your own project.
+For a reviewable export, run `npx seedkit generate --locked --output seed.sql`. See the [Prisma guide](https://seedkit.org/guides/seed-prisma/) for npm installation and `npx seedkit init` in your own project.
