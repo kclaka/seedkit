@@ -1,153 +1,151 @@
-/* Small adjustments to Alabaster. */
+/* Small adjustments to Furo. Colors use Furo's variables so they follow
+   the light and dark themes. */
 
-/* Fit the scroll area to the cells. The cells already draw the grid. */
-div.body table.docutils {
+/* Homepage: a lead line under the title, the demo, and the example command. */
+.lead p {
+    font-size: 1.35em;
+    line-height: 1.4;
+    margin-top: 0;
+    color: var(--color-foreground-secondary);
+}
+
+img.homepage-demo {
     display: block;
-    width: fit-content;
-    max-width: 100%;
-    overflow-x: auto;
-    border: 0;
-}
-
-div.body table.align-default {
-    margin-inline: 0;
-}
-
-div.body table.docutils td,
-div.body table.docutils th {
-    padding: 0.35em 0.6em;
-    vertical-align: top;
-}
-
-/* Leave room for three columns on narrow phones. */
-@media screen and (max-width: 400px) {
-    div.body table.docutils td,
-    div.body table.docutils th {
-        padding-inline: 0.3em;
-    }
-}
-
-/* Code captions (file names above code blocks). */
-div.code-block-caption {
-    font-family: "Consolas", "Menlo", "DejaVu Sans Mono", monospace;
-    font-size: 0.85em;
-    padding: 0.4em 0 0.2em;
-}
-
-/* Wide code scrolls instead of overflowing the page. */
-div.highlight pre {
-    overflow-x: auto;
+    width: 100%;
+    max-width: 860px;
+    border-radius: 0.5rem;
+    box-shadow: 0 0.25rem 1.25rem rgba(0, 0, 0, 0.15);
+    margin: 1rem 0 1.5rem;
 }
 
 /* Keep the homepage command copyable as one line on narrow screens. */
 div.homepage-example pre {
-    white-space: pre-wrap;
-    overflow-wrap: anywhere;
+    white-space: pre;
 }
 
-/* Sidebar logo: a small mark above the project name. */
-div.sphinxsidebar p.logo img.logo {
-    width: 64px;
-    height: auto;
+/* Feature cards read as part of the page, not as separate widgets. */
+.sd-card {
+    background-color: var(--color-background-secondary);
+    border-color: var(--color-background-border);
 }
 
-/* The home page's toctree captions read as section headings. */
-div.body div.toctree-wrapper p.caption {
-    font-family: Georgia, serif;
-    font-size: 1.5em;
-    font-weight: normal;
-    color: #3E4349;
-    margin: 1.4em 0 0.4em;
+.sd-card-title {
+    color: var(--color-brand-content);
 }
 
-/* Narrow screens (Alabaster switches at its 1080px page width): show the
-   page first, the sidebar after it, and keep the footer credit visible. */
-@media screen and (max-width: 1080px) {
-    div.document {
-        display: flex;
-        flex-direction: column;
-    }
+/* Buttons sit in a row and wrap on narrow screens. */
+p:has(> .sd-btn) {
+    display: inline-block;
+    margin: 0 0.5rem 0.75rem 0;
+}
 
-    div.documentwrapper {
-        order: 1;
-    }
-
-    div.sphinxsidebar {
-        order: 2;
-        margin: 30px -30px 0;
-    }
-
-    div.footer {
-        display: block;
-        width: auto;
-        margin: 0 -30px;
-        padding: 20px 30px;
-        background: #333;
-        color: #ccc;
-    }
-
-    div.footer a {
-        color: #fff;
-    }
+/* Code captions (file names above code blocks). */
+div.code-block-caption {
+    font-size: 0.85em;
 }
 
 /* Long inline code (in headings such as [columns."<table>.<column>"]) may
    wrap rather than widen the page. */
-div.body h1 code,
-div.body h2 code,
-div.body h3 code,
-div.body p code {
+article h1 code,
+article h2 code,
+article h3 code,
+article p code {
     overflow-wrap: anywhere;
 }
 
-div.body h1 span.pre,
-div.body h2 span.pre,
-div.body h3 span.pre {
-    white-space: normal;
-}
-
 /* Comparison pages: two boxes side by side, stacked on phones. */
-div.body div.compare-grid {
+div.compare-grid {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 1em;
     margin: 1.2em 0;
 }
 
-div.body div.compare-grid div.admonition.verdict {
+div.compare-grid div.admonition.verdict {
     margin: 0;
-    padding: 0.6em 1.1em 0.4em;
 }
 
-div.body div.compare-grid div.admonition.verdict ul {
-    margin: 0.4em 0 0.6em 1.1em;
-    padding: 0;
+div.compare-grid div.admonition.verdict ul {
+    margin: 0.4em 0 0.6em 0;
 }
 
-div.body div.admonition.verdict-seedkit {
-    background-color: #EEF5EE;
-    border-color: #A9CBA9;
+div.admonition.verdict {
+    border-left-color: var(--color-foreground-muted);
+}
+
+div.admonition.verdict > .admonition-title {
+    background-color: var(--color-background-secondary);
+}
+
+div.admonition.verdict > .admonition-title::before {
+    display: none;
+}
+
+div.admonition.verdict-seedkit {
+    border-left-color: var(--color-brand-primary);
+}
+
+div.admonition.verdict-seedkit > .admonition-title {
+    background-color: rgba(47, 138, 99, 0.15);
 }
 
 @media screen and (max-width: 640px) {
-    div.body div.compare-grid {
+    div.compare-grid {
         grid-template-columns: minmax(0, 1fr);
     }
 }
 
 /* Terminal output in the boxes wraps, so the important part stays visible. */
-div.body div.compare-grid div.highlight pre {
+div.compare-grid div.highlight pre {
     font-size: 0.8em;
     white-space: pre-wrap;
     overflow-wrap: anywhere;
 }
 
 /* Sample rows: keep emails and date ranges whole. */
-div.body div.sample-rows td,
-div.body div.sample-rows td p {
+div.sample-rows td,
+div.sample-rows td p {
     hyphens: manual;
 }
 
-div.body div.sample-rows td:last-child {
+div.sample-rows td:last-child {
     white-space: nowrap;
+}
+
+/* Sponsor block in the sidebar, styled like the navigation captions. */
+.sidebar-sponsor {
+    padding: 0 var(--sidebar-item-spacing-horizontal);
+    margin-top: 1rem;
+    font-size: var(--sidebar-item-font-size);
+    color: var(--color-foreground-secondary);
+}
+
+.sidebar-sponsor .caption {
+    font-size: var(--sidebar-caption-font-size);
+    font-weight: bold;
+    text-transform: uppercase;
+    color: var(--color-sidebar-caption-text);
+    margin-bottom: 0.25rem;
+}
+
+/* Footer credit under Furo's previous and next links. */
+.seedkit-credit {
+    font-size: var(--font-size--small);
+    color: var(--color-foreground-muted);
+    margin-top: 0.5rem;
+}
+
+/* A small mark above the project name, not a full-width image. */
+.sidebar-logo {
+    max-width: 72px;
+}
+
+/* Let the announcement wrap on phones instead of scrolling sideways. */
+.announcement {
+    height: auto;
+    min-height: var(--header-height);
+}
+
+.announcement-content {
+    white-space: normal;
 }

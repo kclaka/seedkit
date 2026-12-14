@@ -9,21 +9,11 @@ myst:
 
 SeedKit is a single native binary. Every method below installs the same `seedkit` command, so use whichever package manager your project already has.
 
-## pip
+::::{tab-set}
+:sync-group: installer
 
-```sh
-pip install seedkit
-```
-
-To keep it out of your project's environment, use pipx:
-
-```sh
-pipx install seedkit
-```
-
-Wheels are published for Linux (x64 and ARM64), macOS (Intel and Apple silicon), and Windows (x64). No Rust toolchain is needed.
-
-## npm
+:::{tab-item} npm
+:sync: npm
 
 ```sh
 npm install -g @seed-kit/cli
@@ -36,8 +26,26 @@ npx @seed-kit/cli --help
 ```
 
 npm installs only the binary for your platform. For [Prisma projects](/guides/seed-prisma.md), install SeedKit locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` from the project directory.
+:::
 
-## Cargo
+:::{tab-item} pip
+:sync: pip
+
+```sh
+pip install seedkit
+```
+
+To keep it out of your project's environment, use pipx:
+
+```sh
+pipx install seedkit
+```
+
+Wheels are published for Linux (x64 and ARM64), macOS (Intel and Apple silicon), and Windows (x64). No Rust toolchain is needed.
+:::
+
+:::{tab-item} Cargo
+:sync: cargo
 
 `cargo install` builds SeedKit from source, which needs Rust 1.91 or later.
 
@@ -52,8 +60,10 @@ cargo install --git https://github.com/kclaka/seedkit seedkit
 ```
 
 The library behind the CLI is published separately as [`seedkit-core`](https://crates.io/crates/seedkit-core).
+:::
 
-## Prebuilt binaries
+:::{tab-item} Binary
+:sync: binary
 
 Download the archive for your platform from [GitHub Releases](https://github.com/kclaka/seedkit/releases/latest):
 
@@ -71,6 +81,8 @@ The Linux builds are statically linked, so they run on any distribution, includi
 tar -xzf seedkit-aarch64-apple-darwin.tar.gz
 sudo mv seedkit /usr/local/bin/
 ```
+:::
+::::
 
 ## From a clone
 
