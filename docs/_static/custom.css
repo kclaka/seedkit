@@ -39,6 +39,12 @@ div.highlight pre {
     overflow-x: auto;
 }
 
+/* Keep the homepage command copyable as one line on narrow screens. */
+div.homepage-example pre {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
 /* Sidebar logo: a small mark above the project name. */
 div.sphinxsidebar p.logo img.logo {
     width: 64px;

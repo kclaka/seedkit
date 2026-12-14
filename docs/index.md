@@ -9,14 +9,26 @@ myst:
 
 SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite. It uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
-```console
-$ pip install seedkit
-$ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
+Each option installs the same `seedkit` command.
+
+| Method | Install SeedKit |
+| --- | --- |
+| npm | `npm install -g @seed-kit/cli` |
+| pip | `pip install seedkit` |
+| Cargo | `cargo install seedkit` |
+| Binary | [Download for Linux, macOS, or Windows](https://github.com/kclaka/seedkit/releases/latest) |
+
+**Using Prisma?** Install locally with `npm install -D @seed-kit/cli` and follow the [Prisma guide](/guides/seed-prisma.md) to set up `prisma db seed`.
+
+This example reads a PostgreSQL schema and writes 1,000 rows per table to `seed.sql`.
+
+```{code-block} sh
+:class: homepage-example
+
+seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 ```
 
-**Using Prisma?** The [Prisma guide](/guides/seed-prisma.md) shows how to connect `prisma db seed` and save fixtures using your model names.
-
-Start with [Installation](/start/installation.md), then work through the [Quick start](/start/quick-start.md). [How it works](/start/how-it-works.md) explains what SeedKit does with each part of a schema. The guides cover each feature in depth, and the reference lists every command, flag, and configuration key.
+See [Installation](/start/installation.md) for setup details, follow the [Quick start](/start/quick-start.md) for a worked example, or read [How it works](/start/how-it-works.md) to learn how SeedKit uses your schema.
 
 Coming from Faker, Mockaroo, or Snaplet? See [how SeedKit compares](/compare/index.md).
 
