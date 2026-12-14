@@ -29,6 +29,8 @@ seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 
 For [Prisma](/guides/seed-prisma.md) or [Drizzle](/guides/seed-drizzle.md) projects, run `npx seedkit init` once, then `npx seedkit seed` to insert the default fixture. `npx seedkit seed --locked` replays the last saved fixture. Successful replay keeps a current lock unchanged. Unversioned locks gain expression fingerprints on their first successful replay.
 
+`seedkit seed` appends rows. Repeating a fixture can violate a unique constraint. To replace the data, preview [`seedkit reset --dry-run`](/reference/cli/reset.md) with the same database and fixture options. Review the affected tables before running `seedkit reset`. It deletes **every row in those tables**, including rows created outside SeedKit.
+
 ## Source
 
 | Option | Meaning |
@@ -72,6 +74,8 @@ For MySQL, choose a reference time that fits the columns you generate. `TIMESTAM
 | --- | --- |
 | `--from-lock`, `--locked` | Use the seed and settings in `seedkit.lock`. Can't be combined with `--rows`, `--seed`, `--as-of`, `--table-rows`, `--include`, `--exclude`, `--root`, `--fixture`, `--scenario`, `--locale`, or `--ai`. A replacement `--subset` path must match the recorded profile digest. |
 | `--force` | With `--from-lock`, replay even though the schema or existing parent keys changed. |
+
+When you read PostgreSQL directly, the updated CLI excludes the synthetic `IS NOT NULL` checks recorded by SeedKit 2.5.0. It can replay those older locks without rewriting them. SeedKit 2.5.0 can report false drift on a fresh lock from the updated CLI. Upgrade teammates and CI together before replacing a shared PostgreSQL lock.
 
 ## Output
 

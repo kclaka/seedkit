@@ -1,6 +1,8 @@
 use serde::{Deserialize, Serialize};
 
-use crate::schema::types::{Column, DataType, DatabaseSchema};
+use crate::schema::types::{
+    CheckConstraint, Column, DataType, DatabaseSchema, DatabaseType, Table,
+};
 
 /// Result of schema drift detection.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -160,6 +162,30 @@ fn unique_label(unique: &crate::schema::types::UniqueConstraint) -> String {
     }
 }
 
+// Older PostgreSQL locks include information_schema's synthetic NOT NULL
+// entries. Real CHECKs are parenthesized by pg_get_constraintdef. Also match
+// the OIDs and attribute number so a user-defined check stays significant.
+fn implicit_not_null(table: &Table, check: &CheckConstraint) -> bool {
+    let Some(name) = check
+        .name
+        .as_deref()
+        .and_then(|s| s.strip_suffix("_not_null"))
+    else {
+        return false;
+    };
+    let mut ids = name.split('_').map(str::parse::<u32>);
+    let (Some(Ok(_)), Some(Ok(_)), Some(Ok(position)), None) =
+        (ids.next(), ids.next(), ids.next(), ids.next())
+    else {
+        return false;
+    };
+    check
+        .expression
+        .strip_suffix(" IS NOT NULL")
+        .and_then(|key| table.columns.get(key))
+        .is_some_and(|column| !column.nullable && column.ordinal_position == position)
+}
+
 /// Compare the lock file's stored schema snapshot against the current live schema.
 ///
 /// The structural hash excludes expression fingerprints, which are compared
@@ -173,9 +199,31 @@ pub fn check_drift(
     schema_hash: &str,
     current_schema: &DatabaseSchema,
 ) -> DriftReport {
-    if compute_schema_hash(current_schema) == schema_hash
-        && fingerprints(schema_snapshot).eq(fingerprints(current_schema))
+    let current_hash = compute_schema_hash(current_schema);
+    let mut cleaned;
+    let mut hash_matches = current_hash == schema_hash;
+    let mut snapshot = schema_snapshot;
+    // Only pay for a second comparison on old PostgreSQL locks. Check the
+    // original hash before normalizing so corrupted locks still fail closed.
+    if !hash_matches
+        && snapshot.database_type == DatabaseType::PostgreSQL
+        && snapshot.tables.values().any(|t| {
+            t.check_constraints
+                .iter()
+                .any(|ck| implicit_not_null(t, ck))
+        })
+        && compute_schema_hash(snapshot) == schema_hash
     {
+        cleaned = snapshot.clone();
+        for (name, table) in &mut cleaned.tables {
+            table
+                .check_constraints
+                .retain(|ck| !implicit_not_null(&snapshot.tables[name], ck));
+        }
+        snapshot = &cleaned;
+        hash_matches = current_hash == compute_schema_hash(snapshot);
+    }
+    if hash_matches && fingerprints(snapshot).eq(fingerprints(current_schema)) {
         return DriftReport {
             has_drift: false,
             new_tables: Vec::new(),
@@ -186,7 +234,7 @@ pub fn check_drift(
         };
     }
 
-    let mut report = check_drift_detailed(schema_snapshot, current_schema);
+    let mut report = check_drift_detailed(snapshot, current_schema);
     if !report.has_drift {
         // `generate --from-lock` rejects every hash mismatch, so report one
         // even when the difference is outside the itemized properties.
@@ -566,6 +614,35 @@ mod tests {
             schema.tables.insert(table_name.to_string(), table);
         }
         schema
+    }
+
+    #[test]
+    fn postgres_replay_ignores_only_legacy_not_null_entries() {
+        let mut current = make_schema(vec![("users", vec![("email", DataType::Text, false)])]);
+        current.tables["users"].columns["email"].ordinal_position = 2;
+        let mut old = current.clone();
+        old.tables["users"].check_constraints.push(CheckConstraint {
+            name: Some("2200_16392_2_not_null".into()),
+            expression: "email IS NOT NULL".into(),
+            parsed: None,
+        });
+        let hash = compute_schema_hash(&old);
+        assert!(!check_drift(&old, &hash, &current).has_drift);
+        assert!(check_drift(&old, "bad hash", &current).has_drift);
+        current.tables["users"].columns["email"].nullable = true;
+        let report = check_drift(&old, &hash, &current);
+        assert_eq!(change_types(&report), ["nullable_changed"]);
+        current.tables["users"].columns["email"].nullable = false;
+        for (name, expression) in [
+            ("explicit", "email IS NOT NULL"),
+            ("2200_16392_1_not_null", "email IS NOT NULL"),
+            ("2200_16392_2_not_null", "((email IS NOT NULL))"),
+        ] {
+            let check = &mut old.tables["users"].check_constraints[0];
+            check.name = Some(name.into());
+            check.expression = expression.into();
+            assert!(check_drift(&old, &compute_schema_hash(&old), &current).has_drift);
+        }
     }
 
     #[test]

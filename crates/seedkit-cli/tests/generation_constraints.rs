@@ -57,6 +57,32 @@ impl Fixture {
 }
 
 #[tokio::test]
+async fn only_duplicate_inserts_suggest_previewing_a_reset() {
+    let fixture = Fixture::new("CREATE TABLE users(email TEXT NOT NULL UNIQUE);", "").await;
+    fixture.insert(&["--rows", "2"]);
+    let out = fixture.generate(&["--locked", "-o", "direct"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(!out.status.success());
+    assert_eq!(
+        error.matches("UNIQUE constraint failed").count(),
+        1,
+        "{error}"
+    );
+    assert!(error.contains("seedkit reset --dry-run") && !error.contains("INSERT INTO"));
+    assert_eq!(fixture.count("SELECT count(*) FROM users").await, 2);
+
+    sqlx::query("CREATE TRIGGER deny BEFORE INSERT ON users BEGIN SELECT RAISE(ABORT, 'duplicate key'); END")
+        .execute(&fixture.db).await.unwrap();
+    let out = fixture.run(&["-o", "direct", "--rows", "1"]);
+    let error = String::from_utf8_lossy(&out.stderr);
+    assert!(
+        !out.status.success() && error.contains("duplicate key"),
+        "{error}"
+    );
+    assert!(!error.contains("seedkit reset"));
+}
+
+#[tokio::test]
 async fn excluded_keys_are_never_invented() {
     let fixture = Fixture::new(
         "CREATE TABLE users(id INTEGER PRIMARY KEY);

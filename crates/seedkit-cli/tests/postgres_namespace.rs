@@ -143,3 +143,46 @@ async fn every_command_uses_the_selected_postgres_schema() {
     .await
     .unwrap();
 }
+
+#[tokio::test]
+async fn postgres_distinguishes_not_null_from_table_checks_and_reports_duplicate_inserts_once() {
+    let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
+        return;
+    };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    let temp = tempfile::tempdir().unwrap();
+    let dir = temp.path();
+    let ns = format!("sk_checks_{}", dir.file_name().unwrap().to_str().unwrap());
+    sqlx::raw_sql(&format!(
+        r#"CREATE SCHEMA "{ns}";
+        CREATE TABLE "{ns}".users(id serial PRIMARY KEY, email text NOT NULL UNIQUE);
+        CREATE TABLE "{ns}".posts(id serial PRIMARY KEY, title text NOT NULL,
+            CONSTRAINT valid CHECK (lower(title) <> ''));
+        CREATE TABLE "{ns}".scores(score integer NOT NULL CONSTRAINT valid CHECK (score >= 0));"#
+    ))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for args in [vec!["plan"], vec!["reset", "--dry-run"]] {
+        let args = [args.as_slice(), &["--schema", &ns, "--format", "json"]].concat();
+        let report: serde_json::Value = serde_json::from_str(&success(dir, &url, &args)).unwrap();
+        let warnings = report["warnings"].as_array().unwrap();
+        assert_eq!(warnings.len(), 1, "{report}");
+        assert!(warnings[0].as_str().unwrap().contains("posts has CHECK"));
+    }
+    success(
+        dir,
+        &url,
+        &["seed", "--schema", &ns, "--include", "users", "--rows", "2"],
+    );
+    let duplicate = run(dir, &url, &["seed", "--schema", &ns, "--locked"]);
+    let error = String::from_utf8_lossy(&duplicate.stderr);
+    assert!(!duplicate.status.success());
+    assert_eq!(error.matches("duplicate key").count(), 1, "{error}");
+    assert!(error.contains("users_email_key") && error.contains("seedkit reset --dry-run"));
+    sqlx::query(&format!(r#"DROP SCHEMA "{ns}" CASCADE"#))
+        .execute(&pool)
+        .await
+        .unwrap();
+}

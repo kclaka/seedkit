@@ -576,6 +576,25 @@ fn profile_lock_path(path: &Path) -> Result<std::path::PathBuf> {
     Ok(path.to_owned())
 }
 
+// Limit reset advice to appending data. A uniqueness violation while
+// replacing rows would not be fixed by repeating the reset.
+fn insert_error(error: seedkit_core::error::SeedKitError) -> anyhow::Error {
+    if let seedkit_core::error::SeedKitError::InsertFailed { table, source, .. } = &error {
+        if let Some(db) = source
+            .as_database_error()
+            .filter(|db| db.is_unique_violation())
+        {
+            return anyhow::anyhow!(
+                "Insert failed on {table}: {}.\n\
+                 To replace existing rows, preview `seedkit reset --dry-run` with the same database and fixture options.\n\
+                 `seedkit reset` deletes all rows in the selected tables.",
+                db.message()
+            );
+        }
+    }
+    error.into()
+}
+
 pub async fn run(args: &GenerateArgs) -> Result<()> {
     if args.output.as_deref() == Some("direct") && args.options.source.schema_file.is_some() {
         return Err(super::database::needs_database("--output direct"));
@@ -646,7 +665,8 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
                 pb4.set_position(current as u64);
             }),
         )
-        .await?;
+        .await
+        .map_err(insert_error)?;
 
         pb4.finish_with_message(format!(
             "Inserting into database... ✓ ({} rows)",

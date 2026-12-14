@@ -346,22 +346,17 @@ impl PostgresIntrospector {
         &self,
         tables: &mut IndexMap<String, Table>,
     ) -> Result<()> {
+        // information_schema also exposes NOT NULL as synthetic CHECKs.
+        // Use relation OIDs so names reused across tables stay independent.
         let query = r#"
-            SELECT DISTINCT
-                tc.table_name,
-                tc.constraint_name,
-                COALESCE(substring(pg_get_constraintdef(chk.oid) FROM 7), cc.check_clause) AS check_clause
-            FROM information_schema.table_constraints tc
-            JOIN information_schema.check_constraints cc
-                ON tc.constraint_name = cc.constraint_name
-                AND tc.constraint_schema = cc.constraint_schema
-            JOIN pg_namespace ns ON ns.nspname = tc.table_schema
-            JOIN pg_class tbl ON tbl.relnamespace = ns.oid AND tbl.relname = tc.table_name
-            LEFT JOIN pg_constraint chk ON chk.conrelid = tbl.oid
-                AND chk.contype = 'c' AND chk.conname = tc.constraint_name
-            WHERE tc.table_schema = $1
-                AND tc.constraint_type = 'CHECK'
-            ORDER BY tc.table_name
+            SELECT tbl.relname::text AS table_name,
+                   chk.conname::text AS constraint_name,
+                   substring(pg_catalog.pg_get_constraintdef(chk.oid) FROM 7) AS check_clause
+            FROM pg_catalog.pg_constraint chk
+            JOIN pg_catalog.pg_class tbl ON tbl.oid = chk.conrelid
+            JOIN pg_catalog.pg_namespace ns ON ns.oid = tbl.relnamespace
+            WHERE ns.nspname = $1 AND chk.contype = 'c'
+            ORDER BY tbl.relname, chk.conname
         "#;
 
         let rows = sqlx::query(query)
