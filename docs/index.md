@@ -50,7 +50,7 @@ Download the archive for Linux, macOS, or Windows from [GitHub Releases](https:/
 :::
 ::::
 
-Each option installs the same `seedkit` command. **Using Drizzle or Prisma?** Install locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` to set up [`npm run db:seed` for Drizzle](/guides/seed-drizzle.md) or [`prisma db seed` for Prisma](/guides/seed-prisma.md).
+Each option installs the same `seedkit` command. **Using Drizzle or Prisma?** Install locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` to set up your fixture. Use `npm run db:seed` for [Drizzle](/guides/seed-drizzle.md) or the [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts), and `npx prisma db seed` for [Prisma 5–7](/guides/seed-prisma.md).
 
 ## See it work
 
@@ -97,7 +97,7 @@ Unique columns and pairs, supported `CHECK` expressions, enums, and column lengt
 :link: guides/seed-prisma
 :link-type: doc
 
-`npx seedkit init` reads `schema.prisma`, suggests a fixture from your relations, and connects `prisma db seed`.
+`npx seedkit init` reads your Prisma schema or Prisma 8 contract and suggests a starter fixture from your relations.
 :::
 ::::
 

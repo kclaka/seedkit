@@ -39,7 +39,7 @@ seedkit generate --schema-file schema.sql --dialect postgres --output seed.sql
 
 SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--db` is usually optional. The [quick start](https://seedkit.org/start/quick-start/) walks through a full example.
 
-Using [Prisma](https://seedkit.org/guides/seed-prisma/)? With Node.js and the Prisma CLI installed in your project, run `seedkit preview --from prisma` to inspect related rows without connecting to a database.
+Using [Prisma](https://seedkit.org/guides/seed-prisma/)? With Node.js and the Prisma CLI installed in your project, run `seedkit preview --from prisma` to inspect related rows without connecting to a database. SeedKit 2.6.0 adds a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) that loads the project configuration and contract. Use it in trusted projects.
 
 Using [Drizzle](https://seedkit.org/guides/seed-drizzle/)? With Node.js 22.14 or newer, Drizzle Kit and Drizzle ORM installed, run `seedkit preview --from drizzle` in a trusted project to preview related rows from your TypeScript schema.
 

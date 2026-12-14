@@ -2,7 +2,7 @@
 seo_title: "Seed Prisma with related test data and prisma db seed — SeedKit"
 myst:
   html_meta:
-    description: "Use npx seedkit init to set up prisma db seed, save named fixtures from schema.prisma and replay the same test data in CI."
+    description: "Set up prisma db seed on Prisma 5–7 or npm run db:seed with Prisma 8 contracts. Save named fixtures and replay the same test data in CI."
 ---
 
 # Seed a Prisma project
@@ -11,7 +11,7 @@ myst:
 SeedKit 2.4.0 and later support the Prisma 5, 6 and 7 workflow below. If you use the Prisma 8 release candidate, see [Prisma 8 contracts](#prisma-8-contracts). To try the workflow in a separate project, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 ```
 
-In a Prisma project with a migrated, empty development database, run these commands from the directory containing `package.json`.
+In a Prisma 5–7 project with a migrated, empty development database, run these commands from the directory containing `package.json`.
 
 ```sh
 npm install -D @seed-kit/cli
@@ -28,25 +28,19 @@ Commit `seedkit.toml` and `seedkit.lock` after the first seed. The starter saves
 ## Prisma 8 contracts
 
 ```{note}
-Prisma 8 support is in development and is absent from SeedKit 2.5.0. This section uses a build from source with Prisma 8 support. Tests use `prisma@8.0.0-rc.43` and `@prisma/orm-*` packages at `8.0.0-rc.28` on Node.js 24.
+The Prisma 8 preview requires SeedKit 2.6.0 or later. Tests use `prisma@8.0.0-rc.43` and `@prisma/orm-*` packages at `8.0.0-rc.28` on Node.js 24.
 ```
 
 [Prisma 8 removes `prisma db seed`](https://www.prisma.io/docs/guides/upgrade-prisma-orm/postgresql). SeedKit uses `npm run db:seed` for these projects. Keep the Prisma CLI and the database package installed in the project. Use a trusted project because loading `prisma.config.ts` and TypeScript contracts runs application code, even during a dry run.
 
-Build the CLI from the repository root and put the new binary on your shell's path. Use a project without an older local SeedKit installation, since npm scripts prefer local binaries.
-
-```sh
-cargo build -p seedkit
-export PATH="$PWD/target/debug:$PATH"
-```
-
 If you’ve only run `npx prisma init`, run `npx prisma orm init` first to choose a database and create the contract. Once your project has an `orm` section in `prisma.config.ts`, inspect the proposed fixture before applying it.
 
 ```sh
-seedkit init --dry-run
-seedkit init
-seedkit plan
-seedkit preview
+npm install -D @seed-kit/cli
+npx seedkit init --dry-run
+npx seedkit init
+npx seedkit plan
+npx seedkit preview
 ```
 
 SeedKit loads the contract source from `prisma.config.ts` and plans the SQL schema in memory. It supports native Prisma schema files, TypeScript contracts and PostgreSQL projects that use `prisma7Schema(...)`. It reads your latest edits even when the emitted `contract.json` is stale. It leaves Prisma's configuration, generated files and migrations alone.
@@ -55,15 +49,15 @@ After preparing an empty development database with your usual Prisma 8 workflow,
 
 ```sh
 npm run db:seed
-seedkit check
-seedkit reset --locked --dry-run
+npx seedkit check
+npx seedkit reset --locked --dry-run
 ```
 
-If `db:seed` already exists, SeedKit keeps it. Use `seedkit seed` to run the fixture directly. On a fresh CI database, use `seedkit seed --locked`. The reset dry run shows the impact of deleting every row in the selected tables. It leaves the database unchanged.
+If `db:seed` already exists, SeedKit keeps it. Use `npx seedkit seed` to run the fixture directly. On a fresh CI database, use `npx seedkit seed --locked`. The reset dry run shows the impact of deleting every row in the selected tables. It leaves the database unchanged.
 
 - **Connections** come from `orm.db.connection` or an explicit `--db`. Relative SQLite filenames resolve from the working directory. Use a direct URL for PostgreSQL or MySQL.
 - **Fixtures** use model and relation names from the contract. For mapped enums, use the stored labels in `pin`. Keep `schema = "prisma.config.ts"` under `[source]` or supply a custom config with `--prisma-schema PATH`. Stay within a single SQL namespace.
-- **Upgrading** from an earlier Prisma installation can change the rendered SQL schema. Review `seedkit check` before replacing an old lock. SeedKit leaves existing scripts in place, including any older `db:refresh` script. Use Prisma 8's own migration commands to prepare the database.
+- **Upgrading** from an earlier Prisma installation can change the rendered SQL schema. Review `npx seedkit check` before replacing an old lock. SeedKit leaves existing scripts in place, including any older `db:refresh` script. Use Prisma 8's own migration commands to prepare the database.
 
 ## Inspect the setup first
 
@@ -74,11 +68,11 @@ npx seedkit plan
 npx seedkit preview --limit 2
 ```
 
-Run `init` once. It saves the schema path in `seedkit.toml`, including custom locations from Prisma configuration or `package.json`. Use `init --prisma-schema db/app.prisma` to choose a different file or directory during setup. After setup, `plan` and `preview` read the models without connecting to a database.
+Run `init` once. On Prisma 5–7 it saves the schema path in `seedkit.toml`, including custom locations from Prisma configuration or `package.json`. Use `npx seedkit init --prisma-schema db/app.prisma` to choose a different file or directory. On Prisma 8, pass the path to your Prisma configuration file instead. After setup, `plan` and `preview` read the models without connecting to a database.
 
 ## Save a fixture your tests can use
 
-Suppose a test needs one account it can find by email, four posts per user and two comments per post. For the [example schema](https://github.com/kclaka/seedkit/blob/main/examples/prisma/schema.prisma), use this `seedkit.toml`. Keep the `schema` path from `init` if your project uses a custom location.
+Suppose a test needs one account it can find by email, four posts per user and two comments per post. For the [example schema](https://github.com/kclaka/seedkit/blob/main/examples/prisma/schema.prisma), use this `seedkit.toml`. Keep the `schema` path from `init` if you use Prisma 8 or a custom location.
 
 ```toml
 [source]
@@ -113,12 +107,15 @@ npx seedkit plan --format json
 npx seedkit preview --fixture small
 ```
 
-To insert the smaller fixture into a fresh database, run **one** of these commands. Prisma forwards arguments after `--` to the seed command.
+To insert the smaller fixture into a fresh database, run **one** of these commands.
 
 ```sh
-npx prisma db seed -- --fixture small
-# Equivalent with the SeedKit hook
+# Any supported Prisma version
 npx seedkit seed --fixture small
+# Prisma 5–7 with the SeedKit hook
+npx prisma db seed -- --fixture small
+# Prisma 8 with the SeedKit script
+npm run db:seed -- --fixture small
 ```
 
 For a one-off experiment, `--root` replaces the default fixture. Table flags such as `--include`, `--exclude` and `--table-rows` also replace it and use physical table names. You can run the following command before setup by adding `--from prisma`.
@@ -129,7 +126,7 @@ npx seedkit preview --root User --rows 3 \
 ```
 
 - Specify each level in a relation path. Each count is per parent. A zero skips the children. SeedKit rejects a derived child count above 1,000,000.
-- Each child needs a single-column foreign key. Size a model once per fixture. For a many-to-many count, use an explicit join model. Full-schema generation also handles implicit joins.
+- Each child needs a single-column foreign key. Size a model once per fixture. For a many-to-many count, use an explicit join model. On Prisma 5–7 full-schema generation also handles implicit joins.
 - Strings, numbers, booleans and enum variants work as pins. Use fictional values since they are stored in `seedkit.lock`. Leave generated IDs and foreign keys to SeedKit.
 - Use [scenarios](/guides/relational-test-fixtures.md) for multiple fixed records or tenant-specific assignments. An explicit `--scenario` also replaces the default fixture.
 
@@ -142,13 +139,13 @@ npx seedkit reset --dry-run
 npx seedkit reset
 ```
 
-[Reset](/reference/cli/reset.md) clears **every row in the selected tables**, including rows you created yourself. It checks incoming references, preserves `_prisma_migrations` and inserts replacements in the same transaction. Review the tables in the dry run before confirming.
+[Reset](/reference/cli/reset.md) clears **every row in the selected tables**, including rows you created yourself. It checks incoming references, preserves Prisma’s migration and control tables and inserts replacements in the same transaction. Review the tables in the dry run before confirming.
 
-For a **full rebuild of a disposable development database**, `init` can add `npm run db:refresh`. This runs Prisma's destructive migration reset and reapplies migrations. [Prisma 5 and 6](https://www.prisma.io/docs/orm/v6/prisma-migrate/workflows/seeding) run the seed hook on reset. [Prisma 7](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/seeding) requires an explicit `prisma db seed`, so the generated script runs it after a successful reset. An existing `db:refresh` script keeps its original behavior.
+On Prisma 5–7, for a **full rebuild of a disposable development database**, `init` can add `npm run db:refresh`. This runs Prisma's destructive migration reset and reapplies migrations. [Prisma 5 and 6](https://www.prisma.io/docs/orm/v6/prisma-migrate/workflows/seeding) run the seed hook on reset. [Prisma 7](https://www.prisma.io/docs/orm/v7/prisma-migrate/workflows/seeding) requires an explicit `prisma db seed`, so the generated script runs it after a successful reset. An existing `db:refresh` script keeps its original behavior.
 
 ## Replay in CI
 
-Check out the committed Prisma schema, `seedkit.toml` and `seedkit.lock`. On a fresh migrated CI database, run the following.
+Check out your Prisma project, including the schema or contract source, `seedkit.toml` and `seedkit.lock`. On a fresh migrated CI database, run the following.
 
 ```sh
 npx seedkit check --format json

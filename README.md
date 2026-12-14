@@ -46,20 +46,21 @@ Prebuilt binaries for Linux, macOS, and Windows are on the [releases page](https
 
 ## Using Prisma?
 
-SeedKit 2.4.0 and later support Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
+SeedKit 2.6.0 adds a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) alongside Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 
 ```sh
 npm install -D @seed-kit/cli
 npx seedkit init
 npx seedkit preview
-npx prisma db seed
 ```
 
-Run these in a project with a migrated, empty development database. SeedKit suggests a fixture from your relations and keeps existing seed commands. Edit `seedkit.toml` to give every user four posts and every post two comments, or pin an account your tests can find by email.
+Use a trusted project because Prisma 8 loads project code during preview. To seed an empty, migrated development database, run `npx prisma db seed` on Prisma 5–7 or `npm run db:seed` on Prisma 8. If you already have a seed command, SeedKit keeps it. Use `npx seedkit seed` to run the fixture directly.
+
+Edit `seedkit.toml` to give every user four posts and every post two comments, or pin an account your tests can find by email.
 
 ## Using Drizzle?
 
-SeedKit 2.5.0 reads Drizzle tables and `relations()` from TypeScript, including relationships without database foreign keys. In a trusted project with Node.js 22.14 or newer, Drizzle Kit and an empty, migrated development database, run the following.
+SeedKit 2.5.0 and later read Drizzle tables and `relations()` from TypeScript, including relationships without database foreign keys. In a trusted project with Node.js 22.14 or newer, Drizzle Kit and an empty, migrated development database, run the following.
 
 ```sh
 npm install -D @seed-kit/cli
