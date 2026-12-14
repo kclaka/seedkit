@@ -6,5 +6,6 @@ pub mod introspect;
 pub mod plan;
 pub mod preview;
 mod prisma;
+pub use prisma::init::run as init;
 pub mod reset;
 pub mod sample;

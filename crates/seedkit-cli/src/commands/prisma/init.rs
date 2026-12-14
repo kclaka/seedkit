@@ -1,0 +1,203 @@
+//! Set up Prisma projects without opening a database or replacing existing hooks.
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, IsTerminal, Write};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{ensure, Context, Result};
+use seedkit_core::config::{
+    read_config, SeedKitConfig, SourceConfig, SourceKind, CONFIG_FILE_NAME,
+};
+use serde::Deserialize;
+
+use crate::args::{GenerationOptions, InitArgs};
+use crate::commands::{database::Resolved, generate};
+
+#[derive(Deserialize)]
+struct Setup {
+    schema: PathBuf,
+    major: u8,
+    changes: Vec<Edit>,
+    notes: Vec<String>,
+    integrated: bool,
+}
+
+#[derive(Deserialize)]
+struct Edit {
+    file: PathBuf,
+    before: Option<String>,
+    text: String,
+}
+
+impl Edit {
+    fn validate(&self) -> Result<()> {
+        ensure!(
+            self.file.components().count() == 1
+                && self.file.is_relative()
+                && !self.file.is_symlink(),
+            "Refusing to edit a symlink or a file outside this project: {}",
+            self.file.display()
+        );
+        let unchanged = match &self.before {
+            Some(old) => fs::read_to_string(&self.file)? == *old,
+            None => !self.file.try_exists()?,
+        };
+        ensure!(
+            unchanged,
+            "{} changed during setup. Run init again.",
+            self.file.display()
+        );
+        Ok(())
+    }
+
+    fn apply(self) -> Result<()> {
+        self.validate()?;
+        let mut staged = tempfile::NamedTempFile::new_in(".")?;
+        staged.write_all(self.text.as_bytes())?;
+        if self.before.is_some() {
+            staged
+                .as_file()
+                .set_permissions(fs::metadata(&self.file)?.permissions())?;
+            staged.persist(&self.file)?;
+        } else {
+            staged.persist_noclobber(&self.file)?;
+        }
+        Ok(())
+    }
+}
+
+pub async fn run(args: &InitArgs) -> Result<()> {
+    let existing = read_config(Path::new("."))?;
+    if let Some(config) = &existing {
+        ensure!(config.source.is_some() && config.generate.fixture.is_some(),
+            "Kept existing seedkit.toml. Configure [source] and [generate] fixture before connecting Prisma's seed command.");
+        ensure!(
+            args.root.is_none() && args.prisma_schema.is_none(),
+            "Edit the existing seedkit.toml to change the schema or starter model."
+        );
+    }
+    let path = args
+        .prisma_schema
+        .as_deref()
+        .or_else(|| existing.as_ref()?.source.as_ref()?.schema.as_deref());
+    ensure!(
+        Path::new("package.json").is_file(),
+        "Run npx seedkit init from your Prisma project directory containing package.json."
+    );
+    let out = Command::new("node")
+        .args(["-e", include_str!("init.cjs"), "--"])
+        .arg(path.unwrap_or(Path::new("")))
+        .output()
+        .context("Prisma setup requires Node.js on PATH")?;
+    ensure!(out.status.success(),"Could not load this project. Check package.json, the local Prisma CLI and the environment variables required by prisma.config.ts.");
+    let mut setup: Setup = serde_json::from_str(
+        std::str::from_utf8(&out.stdout)?
+            .lines()
+            .last()
+            .unwrap_or_default(),
+    )?;
+    let namespace = existing
+        .as_ref()
+        .and_then(|c| c.database.schema.as_deref())
+        .unwrap_or("public");
+    let (schema, models) = super::load(Some(&setup.schema), namespace)?;
+    println!(
+        "Prisma {} · {} · {} models",
+        setup.major,
+        schema.database_type,
+        models.models.len()
+    );
+    let starter = existing.is_none();
+    let config = if let Some(config) = existing {
+        config
+    } else {
+        let fixture = models.starter(args.root.as_deref())?;
+        let source = SourceConfig {
+            from: SourceKind::Prisma,
+            schema: Some(setup.schema),
+        };
+        let fixtures = BTreeMap::from([("fixtures", BTreeMap::from([("demo", fixture)]))]);
+        let text = format!(
+            "#:schema https://seedkit.org/seedkit.schema.json\n\n[source]\n{}\n[generate]\nfixture = \"demo\"\nseed = 42\nas_of = \"{}\"\n\n{}",
+            toml::to_string(&source)?,
+            chrono::Utc::now().date_naive(),
+            toml::to_string(&fixtures)?,
+        );
+        let config: SeedKitConfig = toml::from_str(&text)?;
+        config.validate()?;
+        if args.dry_run {
+            println!("\n{text}");
+        }
+        setup.changes.insert(
+            0,
+            Edit {
+                file: CONFIG_FILE_NAME.into(),
+                before: None,
+                text,
+            },
+        );
+        config
+    };
+
+    let input = Resolved {
+        db_url: String::new(),
+        schema,
+        prisma: Some(models),
+    };
+    let options = GenerationOptions::default();
+    let selection = super::selection(&options, Some(&config))?;
+    let prepared =
+        generate::prepare_resolved(&options, false, Some(config), input, selection).await?;
+    if starter {
+        // The bounded starter should actually generate on the first run.
+        seedkit_core::generate::engine::execute_plan(&prepared.plan, &prepared.schema, None)
+            .context("Could not generate a starter fixture. Choose another model with --root")?;
+    }
+    for table in &prepared.plan.table_plans {
+        println!("  {} · {} rows", table.table_name, table.row_count);
+    }
+    for note in &setup.notes {
+        println!("{note}");
+    }
+    for edit in &setup.changes {
+        edit.validate()?;
+        let action = if edit.before.is_some() {
+            "Update"
+        } else {
+            "Create"
+        };
+        println!("{action} {}", edit.file.display());
+    }
+    if setup.changes.is_empty() {
+        println!("No changes needed.");
+    } else if args.dry_run {
+        println!("Dry run. No files written.");
+        return Ok(());
+    } else {
+        if !args.yes {
+            ensure!(
+                io::stdin().is_terminal(),
+                "Run init --yes to apply changes non-interactively or --dry-run to preview them."
+            );
+            eprint!("Apply these changes? [y/N] ");
+            io::stderr().flush()?;
+            let mut answer = String::new();
+            io::stdin().read_line(&mut answer)?;
+            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+                println!("No files written.");
+                return Ok(());
+            }
+        }
+        for edit in setup.changes {
+            edit.apply()?;
+        }
+    }
+    let command = if setup.integrated {
+        "npx prisma db seed"
+    } else {
+        "npx seedkit seed"
+    };
+    println!("Preview with npx seedkit preview. After migrating your development database, run {command}.");
+    Ok(())
+}
