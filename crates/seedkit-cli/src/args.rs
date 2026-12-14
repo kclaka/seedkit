@@ -210,7 +210,7 @@ pub struct ResetArgs {
 #[derive(Parser, Debug)]
 pub struct IntrospectArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name to introspect
@@ -252,7 +252,7 @@ pub struct PreviewArgs {
 #[derive(Parser, Debug)]
 pub struct CheckArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name
@@ -270,7 +270,7 @@ pub struct CheckArgs {
 #[derive(Parser, Debug)]
 pub struct GraphArgs {
     /// Database connection URL
-    #[arg(long, env = "DATABASE_URL")]
+    #[arg(long)]
     pub db: Option<String>,
 
     /// Schema name

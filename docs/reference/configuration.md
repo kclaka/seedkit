@@ -34,7 +34,7 @@ with = { posts = 4, "posts.comments" = 2 }
 pin = { email = "owner@example.com", role = "OWNER" }
 ```
 
-Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` overrides the fixture count. An explicit `--root` or `--scenario` replaces the default fixture. Replay reads the saved counts and fields from the lock. See [Prisma fixtures](/guides/seed-prisma.md).
+Choose a fixture with `--fixture blog` or use the default. An explicit `--rows` overrides the fixture count. An explicit `--root`, `--scenario`, `--include`, `--exclude`, `--table-rows` or `--subset` replaces the default fixture. When the source is Prisma, SeedKit warns if you also supply `--db` for schema input. Replay reads the saved counts and fields from the lock. See [Prisma fixtures](/guides/seed-prisma.md).
 
 ## `[generate]`
 
