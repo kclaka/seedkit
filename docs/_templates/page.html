@@ -1,26 +1,30 @@
-{% extends "!layout.html" %}
+{% extends "!page.html" %}
 
-{#- `seo_title` in a page's front matter replaces the whole <title>, so the
-    search result can be descriptive while the heading and sidebar stay short. #}
-{%- block htmltitle %}
+{#- Titles read "<page> — SeedKit". `seo_title` in a page's front matter
+    replaces the whole <title>, so the search result can be descriptive while
+    the heading and sidebar stay short. #}
+{%- block htmltitle -%}
   {%- if meta and meta.get("seo_title") %}
   <title>{{ meta.get("seo_title")|e }}</title>
+  {%- elif pagename == master_doc or not docstitle %}
+  <title>{{ (docstitle or title)|striptags|e }}</title>
   {%- else %}
-  {{ super() }}
+  <title>{{ title|striptags|e }} &#8212; {{ docstitle|striptags|e }}</title>
   {%- endif %}
-{%- endblock %}
+{%- endblock -%}
 
-{% block extrahead %}
+{%- block extrahead %}
   {{ super() }}
   <meta name="author" content="{{ author_name }}">
   <link rel="me" href="{{ author_url }}">
   {%- if pagename == "index" %}
   <script type="application/ld+json">{{ structured_data }}</script>
   {%- endif %}
-{% endblock %}
+{%- endblock %}
 
 {%- block footer %}
-  <div class="footer">
+  {{ super() }}
+  <div class="seedkit-credit">
     Developed by <a href="{{ author_url }}" rel="author">{{ author_name }}</a>.
     SeedKit is free and open source.
     <a href="{{ sponsors_url }}">Sponsor SeedKit</a>.
