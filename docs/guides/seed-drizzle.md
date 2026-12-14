@@ -8,7 +8,7 @@ myst:
 # Seed a Drizzle project
 
 ```{note}
-Drizzle support is in development. SeedKit 2.4.0 does not include it. Follow the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/drizzle) to run it from source. The npm commands below assume a local CLI with Drizzle support.
+Requires SeedKit 2.5.0 or later. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/drizzle) to run the full workflow in a separate project.
 ```
 
 Suppose your tests need an account they can find by email, a few articles for each author and comments on every article. SeedKit reads your TypeScript tables, including [Drizzle relations](https://orm.drizzle.team/docs/relations) that have no database foreign key. You can inspect the result before migrating or inserting anything.

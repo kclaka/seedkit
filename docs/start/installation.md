@@ -25,7 +25,7 @@ Or run it without installing:
 npx @seed-kit/cli --help
 ```
 
-npm installs only the binary for your platform. For [Prisma projects](/guides/seed-prisma.md), install SeedKit locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` from the project directory.
+npm installs only the binary for your platform. For [Drizzle](/guides/seed-drizzle.md) or [Prisma](/guides/seed-prisma.md) projects, install SeedKit locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` from the project directory.
 :::
 
 :::{tab-item} pip
@@ -96,7 +96,7 @@ cargo install --path crates/seedkit-cli
 
 ```console
 $ seedkit --version
-seedkit 2.4.0
+seedkit 2.5.0
 ```
 
 ## Supported databases

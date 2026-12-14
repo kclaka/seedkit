@@ -59,7 +59,16 @@ Run these in a project with a migrated, empty development database. SeedKit sugg
 
 ## Using Drizzle?
 
-Drizzle support is in development. Try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/drizzle) with a source build. Run `seedkit init` to create a fixture from your TypeScript tables and relations, then `npm run db:seed` to insert it into a migrated development database. The [Drizzle guide](https://seedkit.org/guides/seed-drizzle/) covers named fixtures, replay and reset.
+SeedKit 2.5.0 reads Drizzle tables and `relations()` from TypeScript, including relationships without database foreign keys. In a trusted project with Node.js 22.14 or newer, Drizzle Kit and an empty, migrated development database, run the following.
+
+```sh
+npm install -D @seed-kit/cli
+npx seedkit init
+npx seedkit plan
+npm run db:seed
+```
+
+If you already have a `db:seed` script, SeedKit keeps it. Run `npx seedkit seed` to insert the fixture separately. Follow the [Drizzle guide](https://seedkit.org/guides/seed-drizzle/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/drizzle).
 
 ## Quick start
 

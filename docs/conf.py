@@ -71,8 +71,8 @@ _brand = {
 
 html_theme_options = {
     "announcement": (
-        f"SeedKit {release} seeds Prisma projects. "
-        '<a href="/guides/seed-prisma/">Set up <code>prisma db seed</code> in one command</a>.'
+        f"SeedKit {release} supports Drizzle ORM. "
+        '<a href="/guides/seed-drizzle/">Seed your first Drizzle project</a>.'
     ),
     "light_css_variables": _brand,
     "dark_css_variables": {
