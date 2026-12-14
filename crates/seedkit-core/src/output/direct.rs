@@ -2,6 +2,9 @@
 //! auto-increment keys. Capture the actual keys on the inserting connection
 //! before using them in a child row or a deferred update.
 
+mod input;
+use crate::generate::plan::GenerationPlan;
+use input::Input;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
@@ -41,7 +44,7 @@ pub async fn insert_direct_with_offset(
     progress_callback: Progress<'_>,
 ) -> Result<()> {
     write_direct(
-        data,
+        Input::Data(data),
         schema,
         db_url,
         &[],
@@ -49,6 +52,28 @@ pub async fn insert_direct_with_offset(
         progress_callback,
     )
     .await
+}
+
+/// Generate and insert an acyclic plan in bounded batches. Returns whether
+/// COPY was used. Generation and database failures roll back the transaction.
+pub async fn insert_plan(
+    plan: &GenerationPlan,
+    schema: &DatabaseSchema,
+    db_url: &str,
+    copy: bool,
+    progress: Progress<'_>,
+) -> Result<bool> {
+    if !crate::generate::engine::can_stream(plan) {
+        return Err(SeedKitError::Config {
+            message: "Generate this plan with execute_plan before direct insertion".into(),
+        });
+    }
+    let input = Input::Plan(plan);
+    if copy && copy_input(input, schema, db_url, progress).await? {
+        return Ok(true);
+    }
+    write_direct(input, schema, db_url, &[], plan.sequence_offset, progress).await?;
+    Ok(false)
 }
 
 /// Try PostgreSQL COPY in a single transaction. A false result means that
@@ -59,19 +84,34 @@ pub async fn try_postgres_copy(
     db_url: &str,
     progress: Progress<'_>,
 ) -> Result<bool> {
-    if schema.database_type != DatabaseType::PostgreSQL || !data.deferred_updates.is_empty() {
+    if !data.deferred_updates.is_empty() {
         return Ok(false);
     }
-    for (name, rows) in &data.tables {
-        let Some(first) = rows.first() else { continue };
+    copy_input(Input::Data(data), schema, db_url, progress).await
+}
+
+async fn copy_input(
+    input: Input<'_>,
+    schema: &DatabaseSchema,
+    db_url: &str,
+    progress: Progress<'_>,
+) -> Result<bool> {
+    if schema.database_type != DatabaseType::PostgreSQL {
+        return Ok(false);
+    }
+    let shapes = input.shapes();
+    for (&name, shape) in &shapes {
+        if shape.count == 0 {
+            continue;
+        }
         let Some(table) = schema.tables.get(name) else {
             return Ok(false);
         };
-        if first.is_empty()
-            || auto_key(table).is_some_and(|key| first.contains_key(key))
-            || rows.iter().any(|r| !r.keys().eq(first.keys()))
+        if shape.columns.is_empty()
+            || auto_key(table).is_some_and(|key| shape.columns.contains(&key))
+            || !shape.fixed
             || table.local_foreign_keys().any(|fk| {
-                data.tables.contains_key(&fk.referenced_table)
+                shapes.contains_key(fk.referenced_table.as_str())
                     && schema
                         .tables
                         .get(&fk.referenced_table)
@@ -94,7 +134,7 @@ pub async fn try_postgres_copy(
         .begin()
         .await
         .map_err(|e| insert_error("(session)", 0, "BEGIN", e))?;
-    for name in data.tables.keys() {
+    for name in shapes.keys() {
         if sqlx::query_scalar::<_, bool>("SELECT pg_catalog.row_security_active($1::regclass)")
             .bind(schema.quoted_table(name))
             .fetch_one(&mut *tx)
@@ -104,10 +144,11 @@ pub async fn try_postgres_copy(
             return Ok(false);
         }
     }
-    let total = data.tables.values().map(Vec::len).sum();
+    let total = shapes.values().map(|s| s.count).sum();
     let mut inserted = 0;
     let mut buf = Vec::new();
-    for (name, rows) in &data.tables {
+    let mut reader = input.reader(schema);
+    while let Some((name, start, rows)) = reader.next().await? {
         let Some(first) = rows.first() else { continue };
         let columns = first
             .keys()
@@ -118,20 +159,20 @@ pub async fn try_postgres_copy(
         let mut sink = tx
             .copy_in_raw(&sql)
             .await
-            .map_err(|e| insert_error(name, 0, "COPY", e))?;
+            .map_err(|e| insert_error(name, start, "COPY", e))?;
         for chunk in rows.chunks(1000) {
             buf.clear();
             super::sql::write_copy_rows(&mut buf, chunk)?;
             sink.send(&buf[..])
                 .await
-                .map_err(|e| insert_error(name, 0, "COPY", e))?;
+                .map_err(|e| insert_error(name, start, "COPY", e))?;
             inserted += chunk.len();
             report_progress(progress, inserted, chunk.len(), total);
         }
         let count = sink
             .finish()
             .await
-            .map_err(|e| insert_error(name, 0, "COPY", e))?;
+            .map_err(|e| insert_error(name, start, "COPY", e))?;
         if count != rows.len() as u64 {
             return Err(SeedKitError::Other(format!(
                 "COPY accepted {count} of {} rows for {name}",
@@ -163,7 +204,7 @@ pub async fn replace_direct(
     progress_callback: Progress<'_>,
 ) -> Result<()> {
     write_direct(
-        data,
+        Input::Data(data),
         schema,
         db_url,
         tables,
@@ -174,7 +215,7 @@ pub async fn replace_direct(
 }
 
 async fn write_direct(
-    data: &GeneratedData,
+    input: Input<'_>,
     schema: &DatabaseSchema,
     db_url: &str,
     clear: &[String],
@@ -208,13 +249,14 @@ async fn write_direct(
             .map_err(|e| insert_error("(reset)", 0, "DELETE FROM sqlite_sequence", e))?;
     }
     let db_type = &schema.database_type;
-    let total_rows = data.tables.values().map(Vec::len).sum();
+    let shapes = input.shapes();
+    let total_rows = shapes.values().map(|s| s.count).sum();
     let mut rows_inserted = 0;
     let mut keys = KeyMap::new();
     let mut referenced: HashSet<(&str, &str)> = schema
         .tables
         .values()
-        .filter(|table| data.tables.contains_key(&table.name))
+        .filter(|table| shapes.contains_key(table.name.as_str()))
         .flat_map(|table| table.local_foreign_keys())
         .flat_map(|fk| {
             fk.referenced_columns
@@ -222,11 +264,11 @@ async fn write_direct(
                 .map(|col| (fk.referenced_table.as_str(), col.as_str()))
         })
         .collect();
-    let deferred: HashSet<&str> = data
-        .deferred_updates
-        .iter()
-        .map(|u| u.table_name.as_str())
-        .collect();
+    let updates: &[DeferredUpdate] = match input {
+        Input::Data(data) => &data.deferred_updates,
+        Input::Plan(_) => &[],
+    };
+    let deferred: HashSet<&str> = updates.iter().map(|u| u.table_name.as_str()).collect();
     for name in &deferred {
         if let Some(pk) = schema
             .tables
@@ -238,11 +280,11 @@ async fn write_direct(
     }
     // Register managed keys before inserting any rows. An unresolved logical
     // reference must never fall through to an existing database row.
-    for (name, rows) in &data.tables {
+    for (&name, shape) in &shapes {
         if let Some(table) = schema.tables.get(name) {
             if let Some(key) = auto_key(table) {
-                if rows.first().is_none_or(|r| !r.contains_key(key))
-                    && (referenced.contains(&(name, key)) || deferred.contains(name.as_str()))
+                if !shape.columns.contains(&key)
+                    && (referenced.contains(&(name, key)) || deferred.contains(name))
                 {
                     keys.insert((name, key), HashMap::new());
                 }
@@ -250,138 +292,155 @@ async fn write_direct(
         }
     }
 
-    for (name, rows) in &data.tables {
-        let Some(first) = rows.first() else { continue };
-        let table = schema
-            .tables
-            .get(name)
-            .ok_or_else(|| SeedKitError::Other(format!("Missing schema for {name}")))?;
-        let quoted_table = schema.quoted_table(name);
-        let columns: Vec<_> = first.keys().collect();
-        let col_list = columns
-            .iter()
-            .map(|col| quote_identifier(col, db_type))
-            .collect::<Vec<_>>()
-            .join(", ");
-        let auto = auto_key(table);
-        let capture = auto.filter(|key| keys.contains_key(&(name, key)));
-        // Only PostgreSQL can attach a source ordinal to a data-modifying CTE.
-        let pg_capture = capture.filter(|_| *db_type == DatabaseType::PostgreSQL);
-        let batch_size = if pg_capture.is_some() {
-            32
-        } else if capture.is_some() || columns.is_empty() {
-            1
-        } else {
-            INSERT_BATCH_SIZE
-        };
-        let explicit_serial =
-            auto.filter(|key| *db_type == DatabaseType::PostgreSQL && first.contains_key(*key));
-        if explicit_serial.is_some() {
-            let sql = format!("LOCK TABLE {quoted_table} IN SHARE ROW EXCLUSIVE MODE");
-            sqlx::query(&sql)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| insert_error(name, 0, &sql, e))?;
-        }
-        for (batch, chunk) in rows.chunks(batch_size).enumerate() {
-            let index = batch * batch_size;
-            let remapped = remap_rows(chunk, table, &referenced, &mut keys)?;
-            if let Some(key) = pg_capture.filter(|_| chunk.len() > 1) {
-                // RETURNING order is unspecified. Give each source row its own
-                // ordinal even when sequences have gaps or triggers rewrite IDs.
-                let pk = quote_identifier(key, db_type);
-                let mut queries = Vec::with_capacity(chunk.len());
-                let mut ids = Vec::with_capacity(chunk.len());
-                for (i, row) in remapped.iter().enumerate() {
-                    let insert = build_batched_insert(
+    let mut reader = input.reader(schema);
+    while let Some((name, start, rows)) = reader.next().await? {
+        // Key maps borrow names from the schema/plan, never the current buffer.
+        let (&name, shape) = shapes
+            .get_key_value(name)
+            .expect("table from the input plan");
+        let mut start = start;
+        // Older locks can vary which nullable defaults are omitted per row.
+        for rows in rows.chunk_by(|left, right| left.keys().eq(right.keys())) {
+            let Some(first) = rows.first() else { continue };
+            let table = schema
+                .tables
+                .get(name)
+                .ok_or_else(|| SeedKitError::Other(format!("Missing schema for {name}")))?;
+            let quoted_table = schema.quoted_table(name);
+            let columns: Vec<_> = first.keys().collect();
+            let col_list = columns
+                .iter()
+                .map(|col| quote_identifier(col, db_type))
+                .collect::<Vec<_>>()
+                .join(", ");
+            let auto = auto_key(table);
+            let capture = auto.filter(|key| keys.contains_key(&(name, key)));
+            // Only PostgreSQL can attach a source ordinal to a data-modifying CTE.
+            let pg_capture = capture.filter(|_| *db_type == DatabaseType::PostgreSQL);
+            let batch_size = if pg_capture.is_some() {
+                32
+            } else if capture.is_some() || columns.is_empty() {
+                1
+            } else {
+                INSERT_BATCH_SIZE
+            };
+            let explicit_serial =
+                auto.filter(|key| *db_type == DatabaseType::PostgreSQL && first.contains_key(*key));
+            if start == 0 && explicit_serial.is_some() {
+                let sql = format!("LOCK TABLE {quoted_table} IN SHARE ROW EXCLUSIVE MODE");
+                sqlx::query(&sql)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| insert_error(name, 0, &sql, e))?;
+            }
+            for (batch, chunk) in rows.chunks(batch_size).enumerate() {
+                let index = start + batch * batch_size;
+                let remapped = remap_rows(chunk, table, &referenced, &mut keys)?;
+                if let Some(key) = pg_capture.filter(|_| chunk.len() > 1) {
+                    // RETURNING order is unspecified. Give each source row its own
+                    // ordinal even when sequences have gaps or triggers rewrite IDs.
+                    let pk = quote_identifier(key, db_type);
+                    let mut queries = Vec::with_capacity(chunk.len());
+                    let mut ids = Vec::with_capacity(chunk.len());
+                    for (i, row) in remapped.iter().enumerate() {
+                        let insert = build_batched_insert(
+                            &quoted_table,
+                            &col_list,
+                            &columns,
+                            std::slice::from_ref(row),
+                            db_type,
+                        );
+                        queries.push(format!(
+                            "r{i} AS ({insert} RETURNING CAST({pk} AS BIGINT) AS id)"
+                        ));
+                        ids.push(format!("SELECT {i} AS ordinal,id FROM r{i}"));
+                    }
+                    let sql = format!("WITH {} {}", queries.join(", "), ids.join(" UNION ALL "));
+                    let result: Vec<(i32, i64)> = sqlx::query_as(&sql)
+                        .persistent(false)
+                        .fetch_all(&mut *tx)
+                        .await
+                        .map_err(|e| insert_error(name, index, &sql, e))?;
+                    if result.len() != chunk.len() {
+                        return Err(SeedKitError::Other(format!(
+                            "Not all keys were returned for {name}.{key}"
+                        )));
+                    }
+                    let map = keys.entry((name, key)).or_default();
+                    for (ordinal, id) in result {
+                        map.insert(logical_id(sequence_offset, index + ordinal as usize)?, id);
+                    }
+                } else {
+                    let mut sql = build_batched_insert(
                         &quoted_table,
                         &col_list,
                         &columns,
-                        std::slice::from_ref(row),
+                        &remapped,
                         db_type,
                     );
-                    queries.push(format!(
-                        "r{i} AS ({insert} RETURNING CAST({pk} AS BIGINT) AS id)"
-                    ));
-                    ids.push(format!("SELECT {i} AS ordinal,id FROM r{i}"));
-                }
-                let sql = format!("WITH {} {}", queries.join(", "), ids.join(" UNION ALL "));
-                let result: Vec<(i32, i64)> = sqlx::query_as(&sql)
-                    .persistent(false)
-                    .fetch_all(&mut *tx)
-                    .await
-                    .map_err(|e| insert_error(name, index, &sql, e))?;
-                if result.len() != chunk.len() {
-                    return Err(SeedKitError::Other(format!(
-                        "Not all keys were returned for {name}.{key}"
-                    )));
-                }
-                let map = keys.entry((name, key)).or_default();
-                for (ordinal, id) in result {
-                    map.insert(logical_id(sequence_offset, index + ordinal as usize)?, id);
-                }
-            } else {
-                let mut sql =
-                    build_batched_insert(&quoted_table, &col_list, &columns, &remapped, db_type);
-                if let Some(key) = capture {
-                    let actual = if *db_type == DatabaseType::MySQL {
-                        let result = sqlx::query(&sql)
-                            .persistent(false)
-                            .execute(&mut *tx)
-                            .await
-                            .map_err(|e| insert_error(name, index, &sql, e))?;
-                        result.last_insert_id().filter(|id| *id > 0).ok_or_else(|| {
+                    if let Some(key) = capture {
+                        let actual = if *db_type == DatabaseType::MySQL {
+                            let result = sqlx::query(&sql)
+                                .persistent(false)
+                                .execute(&mut *tx)
+                                .await
+                                .map_err(|e| insert_error(name, index, &sql, e))?;
+                            result.last_insert_id().filter(|id| *id > 0).ok_or_else(|| {
                         SeedKitError::Other(format!("Missing or out-of-range generated key for {name}.{key} at row {index}"))
                     })?
+                        } else {
+                            sql.push_str(&format!(
+                                " RETURNING CAST({} AS BIGINT)",
+                                quote_identifier(key, db_type)
+                            ));
+                            sqlx::query_scalar::<_, i64>(&sql)
+                                .persistent(false)
+                                .fetch_one(&mut *tx)
+                                .await
+                                .map_err(|e| insert_error(name, index, &sql, e))?
+                        };
+                        keys.entry((name, key))
+                            .or_default()
+                            .insert(logical_id(sequence_offset, index)?, actual);
                     } else {
-                        sql.push_str(&format!(
-                            " RETURNING CAST({} AS BIGINT)",
-                            quote_identifier(key, db_type)
-                        ));
-                        sqlx::query_scalar::<_, i64>(&sql)
-                            .persistent(false)
-                            .fetch_one(&mut *tx)
+                        execute_literal(&mut tx, &sql)
                             .await
-                            .map_err(|e| insert_error(name, index, &sql, e))?
-                    };
-                    keys.entry((name, key))
-                        .or_default()
-                        .insert(logical_id(sequence_offset, index)?, actual);
-                } else {
-                    execute_literal(&mut tx, &sql)
-                        .await
-                        .map_err(|e| insert_error(name, index, &sql, e))?;
+                            .map_err(|e| insert_error(name, index, &sql, e))?;
+                    }
                 }
+                rows_inserted += chunk.len();
+                report_progress(progress_callback, rows_inserted, chunk.len(), total_rows);
             }
-            rows_inserted += chunk.len();
-            report_progress(progress_callback, rows_inserted, chunk.len(), total_rows);
-        }
-        // Explicit serial values bypass nextval(). Database-assigned values
-        // already advanced their sequence and must never rewind it on append.
-        if let Some(key) = explicit_serial {
-            let pk = quote_identifier(key, db_type);
-            let sql = format!(
+            // Explicit serial values bypass nextval(). Database-assigned values
+            // already advanced their sequence and must never rewind it on append.
+            if let Some(key) = explicit_serial.filter(|_| start + rows.len() == shape.count) {
+                let pk = quote_identifier(key, db_type);
+                let sql = format!(
                 "WITH s AS (SELECT pg_get_serial_sequence($1, $2)::regclass AS seq),
                       m AS (SELECT MAX({pk}) AS id FROM {quoted_table})
                  SELECT setval(seq, id) FROM s, m WHERE id > COALESCE(pg_sequence_last_value(seq), 0)"
             );
-            sqlx::query(&sql)
-                .bind(&quoted_table)
-                .bind(key)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| insert_error(name, 0, &sql, e))?;
+                sqlx::query(&sql)
+                    .bind(&quoted_table)
+                    .bind(key)
+                    .execute(&mut *tx)
+                    .await
+                    .map_err(|e| insert_error(name, 0, &sql, e))?;
+            }
+            start += rows.len();
         }
     }
-    for updates in data
-        .deferred_updates
-        .chunk_by(|a, b| a.table_name == b.table_name && a.row_index == b.row_index)
-    {
-        let update = &updates[0];
-        let sql = build_deferred_update(updates, data, schema, &keys, sequence_offset)?;
-        execute_literal(&mut tx, &sql)
-            .await
-            .map_err(|e| insert_error(&update.table_name, update.row_index, &sql, e))?;
+    if let Input::Data(data) = input {
+        for updates in data
+            .deferred_updates
+            .chunk_by(|a, b| a.table_name == b.table_name && a.row_index == b.row_index)
+        {
+            let update = &updates[0];
+            let sql = build_deferred_update(updates, data, schema, &keys, sequence_offset)?;
+            execute_literal(&mut tx, &sql)
+                .await
+                .map_err(|e| insert_error(&update.table_name, update.row_index, &sql, e))?;
+        }
     }
     tx.commit()
         .await

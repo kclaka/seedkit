@@ -100,6 +100,11 @@ impl Report {
             }
             if selected.row_count > 0 {
                 report.check_columns(plan, table, selected);
+                if table.primary_key.is_none()
+                    && plan.deferred_edges.iter().any(|e| e.source_table == *name)
+                {
+                    report.warnings.push(format!("{name} needs a primary key for deferred updates in SQL or direct loads. Use JSON or single-file CSV to preserve the relationships."));
+                }
             }
             let mut dependencies = Vec::new();
             for fk in &table.foreign_keys {

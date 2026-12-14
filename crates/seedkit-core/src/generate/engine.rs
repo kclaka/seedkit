@@ -51,14 +51,66 @@ pub fn execute_plan(
     schema: &DatabaseSchema,
     progress_callback: Progress<'_>,
 ) -> Result<GeneratedData> {
+    generate(plan, schema, progress_callback, None)
+}
+
+/// Acyclic plans can discard completed rows after projecting their parent keys.
+/// Scenario bindings and cycle resolution still need access to previous rows.
+pub fn can_stream(plan: &GenerationPlan) -> bool {
+    plan.scenario.is_empty()
+        && plan.deferred_edges.is_empty()
+        && plan.table_plans.iter().all(|t| {
+            t.column_plans.iter().all(|c| {
+                !matches!(
+                    c.strategy,
+                    GenerationStrategy::AutoIncrement | GenerationStrategy::Skip
+                ) || (c.null_probability == 0.0
+                    && t.records.iter().all(|r| !r.contains_key(&c.column_name)))
+            })
+        })
+}
+
+pub(crate) type Row = IndexMap<String, Value>;
+
+/// A contiguous part of a table, including the empty batch for zero rows.
+pub(crate) struct Batch<'a> {
+    pub table: &'a TableGenerationPlan,
+    pub start: usize,
+    pub rows: &'a mut Vec<Row>,
+}
+
+type Consumer<'a> = dyn FnMut(Batch<'_>) -> Result<()> + 'a;
+
+pub(crate) fn stream(
+    plan: &GenerationPlan,
+    schema: &DatabaseSchema,
+    progress: Progress<'_>,
+    mut consume: impl FnMut(Batch<'_>) -> Result<()>,
+) -> Result<()> {
+    if !can_stream(plan) {
+        return Err(SeedKitError::Config {
+            message: "This plan requires generation in memory".into(),
+        });
+    }
+    generate(plan, schema, progress, Some(&mut consume)).map(drop)
+}
+
+fn generate(
+    plan: &GenerationPlan,
+    schema: &DatabaseSchema,
+    progress_callback: Progress<'_>,
+    mut consume: Option<&mut Consumer<'_>>,
+) -> Result<GeneratedData> {
     super::deferred::validate(plan, schema)?;
     let mut streams = RandomStreams::new(plan.seed, plan.generator_version);
     let mut fk_pool = ForeignKeyPool::new();
     let mut consumers =
         std::collections::HashMap::<&str, std::collections::BTreeSet<&[String]>>::new();
-    for source in &plan.table_plans {
+    let mut last_use = std::collections::HashMap::new();
+    for (index, source) in plan.table_plans.iter().enumerate() {
         if let Some(table) = schema.tables.get(&source.table_name) {
             for fk in table.local_foreign_keys() {
+                last_use.insert(fk.referenced_table.as_str(), index);
                 consumers
                     .entry(&fk.referenced_table)
                     .or_default()
@@ -112,10 +164,15 @@ pub fn execute_plan(
     let total_rows = plan.total_rows();
     let mut rows_generated = 0usize;
 
-    for table_plan in &plan.table_plans {
+    for (table_index, table_plan) in plan.table_plans.iter().enumerate() {
         let mut table_rows = Vec::new();
+        let batch_size = if consume.is_some() {
+            1000
+        } else {
+            table_plan.row_count.max(1)
+        };
         table_rows
-            .try_reserve_exact(table_plan.row_count)
+            .try_reserve_exact(batch_size.min(table_plan.row_count))
             .map_err(|_| SeedKitError::Config {
                 message: format!(
                     "Cannot allocate {} rows for {}. Reduce the row count.",
@@ -147,45 +204,95 @@ pub fn execute_plan(
             plan.seed,
         )?;
         streams.prepare(table_plan);
-        for row_idx in 0..table_plan.row_count {
-            let row = generate_row(
-                &layout,
-                row_idx,
-                &mut streams,
-                &fk_pool,
-                &mut unique_tracker,
-                RowSettings {
-                    schema,
-                    table_plan,
-                    base_time: plan.base_time,
-                    locale: plan.locale,
-                    version: plan.generator_version,
-                },
-            )?;
-
-            layout.accept(&row, row_idx, table_plan);
-            table_rows.push(row);
-            rows_generated += 1;
-
-            // Batched progress reporting — only call every N rows to reduce I/O overhead
-            if let Some(cb) = progress_callback {
-                if rows_generated.is_multiple_of(PROGRESS_BATCH_SIZE)
-                    || rows_generated == total_rows
-                {
-                    cb(&table_plan.table_name, rows_generated, total_rows);
+        let table = schema.tables.get(&table_plan.table_name);
+        if table_plan.records.is_empty() && plan.deferred_edges.is_empty() {
+            // The sequence is injective. It does not need a second copy of
+            // every integer in a hash set. Composite and partial keys remain.
+            for col in &table_plan.column_plans {
+                if matches!(col.strategy, GenerationStrategy::UniqueInteger { .. }) {
+                    unique_tracker.forget_single(&table_plan.table_name, &col.column_name);
                 }
             }
         }
+        let mut start: usize = 0;
+        loop {
+            let end = start.saturating_add(batch_size).min(table_plan.row_count);
+            table_rows.resize_with(end - start, || IndexMap::with_capacity(layout.fields.len()));
+            for (i, row) in table_rows.iter_mut().enumerate() {
+                let row_idx = start + i;
+                generate_row(
+                    row,
+                    &layout,
+                    row_idx,
+                    &mut streams,
+                    &fk_pool,
+                    &mut unique_tracker,
+                    RowSettings {
+                        schema,
+                        table_plan,
+                        base_time: plan.base_time,
+                        locale: plan.locale,
+                        version: plan.generator_version,
+                    },
+                )?;
 
-        if let Some(table) = schema.tables.get(&table_plan.table_name) {
-            if let Some(keys) = consumers.get(table.name.as_str()) {
-                fk_pool.record_table(table, &table_rows, keys, plan.sequence_offset);
+                layout.accept(row, row_idx, table_plan);
+                rows_generated += 1;
+
+                // Batched progress reporting — only call every N rows to reduce I/O overhead
+                if let Some(cb) = progress_callback {
+                    if rows_generated.is_multiple_of(PROGRESS_BATCH_SIZE)
+                        || rows_generated == total_rows
+                    {
+                        cb(&table_plan.table_name, rows_generated, total_rows);
+                    }
+                }
             }
-            unique_tracker.release(&table.name);
+
+            if let Some(table) = table {
+                if let Some(keys) = consumers.get(table.name.as_str()) {
+                    let offset = plan
+                        .sequence_offset
+                        .checked_add(start as u64)
+                        .filter(|v| {
+                            v.checked_add(table_rows.len() as u64)
+                                .is_some_and(|end| end <= i64::MAX as u64)
+                        })
+                        .ok_or_else(|| {
+                            SeedKitError::Other(
+                                "Generated key exceeds the supported integer range".into(),
+                            )
+                        })?;
+                    fk_pool.record_table(table, &table_rows, keys, offset);
+                }
+            }
+            if let Some(cb) = consume.as_mut() {
+                cb(Batch {
+                    table: table_plan,
+                    start,
+                    rows: &mut table_rows,
+                })?;
+            }
+            if end == table_plan.row_count {
+                break;
+            }
+            start = end;
         }
-        generated
-            .tables
-            .insert(table_plan.table_name.clone(), table_rows);
+        unique_tracker.release(&table_plan.table_name);
+        if consume.is_none() {
+            generated
+                .tables
+                .insert(table_plan.table_name.clone(), table_rows);
+        }
+        if plan.deferred_edges.is_empty() {
+            if let Some(table) = table {
+                for fk in table.local_foreign_keys() {
+                    if last_use.get(fk.referenced_table.as_str()) == Some(&table_index) {
+                        fk_pool.release(&fk.referenced_table);
+                    }
+                }
+            }
+        }
     }
 
     super::deferred::resolve(
@@ -486,20 +593,22 @@ impl<'a> Layout<'a> {
 /// The outer loop retries the entire row if a composite constraint fires.
 /// Single-column unique constraints are retried at the column level (cheaper).
 fn generate_row(
+    row: &mut Row,
     layout: &Layout,
     row_index: usize,
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     settings: RowSettings,
-) -> Result<IndexMap<String, Value>> {
+) -> Result<()> {
     let RowSettings {
         schema, table_plan, ..
     } = settings;
     let composite_constraints = &layout.composite_constraints;
     let mut attempts = 0;
     loop {
-        let row = generate_row_candidate(
+        generate_row_candidate(
+            row,
             layout,
             (row_index, attempts),
             streams,
@@ -514,7 +623,7 @@ fn generate_row(
             .tables
             .get(&table_plan.table_name)
             .filter(|_| settings.version.uses_constraints())
-            .and_then(|table| failed_check(table, &row))
+            .and_then(|table| failed_check(table, row))
         {
             attempts += 1;
             if attempts >= MAX_ROW_RETRIES {
@@ -540,13 +649,13 @@ fn generate_row(
         }
 
         // Partial unique indexes apply only to the rows they match.
-        collision = collision || unique_tracker.partial_collision(&table_plan.table_name, &row);
+        collision = collision || unique_tracker.partial_collision(&table_plan.table_name, row);
 
         if !collision {
             if let Some(table) = schema.tables.get(&table_plan.table_name) {
-                unique_tracker.reserve_row(table, &row);
+                unique_tracker.reserve_row(table, row);
             }
-            return Ok(row);
+            return Ok(());
         }
 
         attempts += 1;
@@ -699,13 +808,14 @@ fn generate_field(
 
 /// Generate a single candidate row (columns only, no composite unique check).
 fn generate_row_candidate(
+    row: &mut Row,
     layout: &Layout,
     (row_index, attempt): (usize, usize),
     streams: &mut RandomStreams,
     fk_pool: &ForeignKeyPool,
     unique_tracker: &mut UniqueTracker,
     settings: RowSettings,
-) -> Result<IndexMap<String, Value>> {
+) -> Result<()> {
     let RowSettings {
         schema,
         table_plan,
@@ -713,7 +823,19 @@ fn generate_row_candidate(
         locale,
         version,
     } = settings;
-    let mut row = IndexMap::with_capacity(layout.fields.len());
+    // Keep the column names and map storage across batches and retries.
+    // Only the values change in a fixed layout. Rebuild a tail if the
+    // emitted columns change (e.g. nullable defaults in legacy locks).
+    let mut cursor = 0;
+    let mut put = |name: &String, value: Value| {
+        if let Some((_, slot)) = row.get_index_mut(cursor).filter(|(key, _)| *key == name) {
+            *slot = value;
+        } else {
+            row.truncate(cursor);
+            row.insert(name.clone(), value);
+        }
+        cursor += 1;
+    };
 
     // First pass: generate correlated groups
     let mut correlated_values: IndexMap<String, Value> = IndexMap::new();
@@ -761,7 +883,7 @@ fn generate_row_candidate(
                     ),
                 });
             }
-            row.insert(col_plan.column_name.clone(), value.clone());
+            put(&col_plan.column_name, value.clone());
             continue;
         }
         if matches!(col_plan.strategy, GenerationStrategy::CompositeReference) {
@@ -784,7 +906,7 @@ fn generate_row_candidate(
             &col_plan.column_name,
         );
         if col_plan.draw_null(rng, version) {
-            row.insert(col_plan.column_name.clone(), Value::Null);
+            put(&col_plan.column_name, Value::Null);
             continue;
         }
 
@@ -846,7 +968,7 @@ fn generate_row_candidate(
                 }
                 _ => seq.domain.value(n),
             };
-            row.insert(col_plan.column_name.clone(), value);
+            put(&col_plan.column_name, value);
             continue;
         }
         let value = match &col_plan.strategy {
@@ -1092,11 +1214,12 @@ fn generate_row_candidate(
             ) });
         }
 
-        row.insert(col_plan.column_name.clone(), value);
+        put(&col_plan.column_name, value);
     }
 
+    row.truncate(cursor);
     assign_composite(
-        &mut row,
+        row,
         settings,
         streams,
         fk_pool,
@@ -1116,7 +1239,7 @@ fn generate_row_candidate(
             }
         }
     }
-    Ok(row)
+    Ok(())
 }
 
 fn assign_composite(

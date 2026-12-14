@@ -79,6 +79,11 @@ impl ForeignKeyPool {
         }
     }
 
+    pub(super) fn release(&mut self, table: &str) {
+        self.pools.remove(table);
+        self.tuples.remove(table);
+    }
+
     pub(crate) fn tuples(&self, table: &str, columns: &[String]) -> &[Vec<Value>] {
         self.tuples
             .get(table)

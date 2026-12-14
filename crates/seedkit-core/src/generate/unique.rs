@@ -90,6 +90,12 @@ impl UniqueTracker {
         mode
     }
 
+    pub(super) fn forget_single(&mut self, table: &str, column: &String) {
+        if let Some(keys) = self.ids.get_mut(table) {
+            keys.remove(std::slice::from_ref(column));
+        }
+    }
+
     pub(super) fn release(&mut self, table: &str) {
         if let Some(ids) = self.ids.get(table) {
             for &id in ids.values() {
