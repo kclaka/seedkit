@@ -119,8 +119,9 @@ pub async fn run(args: &InitArgs) -> Result<()> {
         };
         let fixtures = BTreeMap::from([("fixtures", BTreeMap::from([("demo", fixture)]))]);
         let text = format!(
-            "#:schema https://seedkit.org/seedkit.schema.json\n\n[source]\n{}\n[generate]\nfixture = \"demo\"\nseed = 42\n\n{}",
+            "#:schema https://seedkit.org/seedkit.schema.json\n\n[source]\n{}\n[generate]\nfixture = \"demo\"\nseed = 42\nas_of = \"{}\"\n\n{}",
             toml::to_string(&source)?,
+            chrono::Utc::now().date_naive(),
             toml::to_string(&fixtures)?,
         );
         let config: SeedKitConfig = toml::from_str(&text)?;

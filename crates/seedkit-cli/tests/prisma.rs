@@ -522,7 +522,20 @@ fn init_previews_and_connects_the_existing_prisma_project_once() {
     assert_eq!(fs::read_to_string(&config).unwrap(), custom);
     assert_eq!(fs::read_to_string(&package).unwrap(), pkg);
     assert!(!dir.join("app.db").exists());
-    assert!(!dir.join("seedkit.lock").exists());
+    let lock = dir.join("seedkit.lock");
+    assert!(!lock.exists());
+
+    let starter = ok(run(dir, &["generate"]));
+    let bytes = fs::read(&lock).unwrap();
+    let data: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+    let settings: toml::Value = toml::from_str(&saved).unwrap();
+    let date = settings["generate"]["as_of"].as_str().unwrap();
+    assert_eq!(data["base_time"], format!("{date}T00:00:00"));
+    assert_eq!(starter, ok(run(dir, &["generate"])));
+    assert_eq!(bytes, fs::read(&lock).unwrap());
+    fs::write(&toml, saved.replace("rows = 3", "rows = 2")).unwrap();
+    assert_ne!(starter, ok(run(dir, &["generate"])));
+    assert_ne!(bytes, fs::read(&lock).unwrap());
 }
 
 #[test]
