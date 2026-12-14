@@ -337,22 +337,15 @@ fn outside(value: &Value, (low, high): (f64, f64)) -> bool {
 /// The column's checks, with a one-sided bound closed off near its limit,
 /// so `age > 100` draws ages just above 100 rather than anywhere up to the
 /// type's maximum.
-fn near_bound(checks: &[ParsedCheck], (low, high): (f64, f64)) -> Vec<ParsedCheck> {
+fn near_bound((low, high): (f64, f64)) -> (f64, f64) {
     let span = |limit: f64| 100_f64.max(limit.abs() * 0.5);
-    let mut checks = checks.to_vec();
-    let column = String::new();
     if low.is_finite() && !high.is_finite() {
-        checks.push(ParsedCheck::LessThanOrEqual {
-            column,
-            value: low + span(low),
-        });
+        (low, low + span(low))
     } else if high.is_finite() && !low.is_finite() {
-        checks.push(ParsedCheck::GreaterThanOrEqual {
-            column,
-            value: high - span(high),
-        });
+        (high - span(high), high)
+    } else {
+        (low, high)
     }
-    checks
 }
 
 /// Check supported predicates on complete values. SQL accepts an unknown
@@ -403,6 +396,9 @@ fn unique_text(index: usize, offset: u64, min: usize, max: Option<u32>) -> Value
 }
 
 struct Field<'a> {
+    max_chars: Option<usize>,
+    integer: bool,
+    parent_mode: KeyMode,
     column: Option<&'a crate::schema::types::Column>,
     unique: bool,
     ticks: Option<super::numeric::Ticks>,
@@ -556,6 +552,16 @@ impl<'a> Layout<'a> {
                 _ => Vec::new(),
             };
             fields.push(Field {
+                max_chars: column
+                    .filter(|c| c.data_type.is_string())
+                    .and_then(|c| c.max_length)
+                    .map(|n| n as usize),
+                integer: column.is_some_and(|c| c.data_type.is_integer()),
+                parent_mode: table
+                    .filter(|_| matches!(c.strategy, GenerationStrategy::SharedPrimaryKey { .. }))
+                    .map_or(KeyMode::Ordinary, |t| {
+                        unique_tracker.key_mode(t, std::slice::from_ref(&c.column_name))
+                    }),
                 weights,
                 column,
                 unique,
@@ -806,6 +812,330 @@ fn generate_field(
     }
 }
 
+/// All inputs for one cell, including the original provider for retries.
+/// The row decides omissions and nulls before asking a cell for a value.
+struct Cell<'a> {
+    settings: RowSettings<'a>,
+    col_plan: &'a ColumnGenerationPlan,
+    field: &'a Field<'a>,
+    row_index: usize,
+    fk_pool: &'a ForeignKeyPool,
+    unique_tracker: &'a UniqueTracker,
+}
+
+impl Cell<'_> {
+    fn store(&self, value: Value) -> Value {
+        let RowSettings {
+            schema, version, ..
+        } = self.settings;
+        let col_plan = self.col_plan;
+        let Field {
+            integer, column, ..
+        } = *self.field;
+        match value {
+            Value::Timestamp(t)
+                if version.uses_semantics_v5()
+                    && integer
+                    && schema.database_type == DatabaseType::SQLite =>
+            {
+                Value::Int(t.and_utc().timestamp())
+            }
+            Value::Timestamp(t)
+                if version.uses_semantics_v5()
+                    && column.is_some_and(|c| c.data_type == DataType::Date) =>
+            {
+                Value::Date(t.date())
+            }
+            Value::Float(x)
+                if integer
+                    && (version.uses_constraints()
+                        || matches!(
+                            col_plan.strategy,
+                            GenerationStrategy::Distribution { .. }
+                        )) =>
+            {
+                Value::Int(x.round() as i64)
+            }
+            Value::Bool(b) if integer && version.uses_constraints() => Value::Int(i64::from(b)),
+            other => other,
+        }
+    }
+
+    fn provider(&self, rng: &mut RandomStreams, index: usize) -> Result<Value> {
+        let col_plan = self.col_plan;
+        let value = generate_field(
+            self.settings,
+            col_plan,
+            self.field,
+            rng,
+            index,
+            self.field.max_chars,
+        )?;
+        if matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
+            && col_plan.allowed_values.is_none()
+        {
+            return Ok(self.store(value));
+        }
+        Ok(value)
+    }
+
+    fn initial(&self, rng: &mut RandomStreams, correlated_values: &mut Row) -> Result<Value> {
+        let col_plan = self.col_plan;
+        let row_index = self.row_index;
+        let value = match &col_plan.strategy {
+            GenerationStrategy::CompositeReference => unreachable!("assigned as a tuple"),
+            GenerationStrategy::UniqueInteger { .. } => unreachable!("assigned from sequence"),
+            GenerationStrategy::ExternalReference { target } => {
+                if !col_plan.nullable {
+                    return Err(SeedKitError::Config {
+                        message: format!("{}.{} references {target} outside the generation plan. Include the parent or configure [[existing_parents]] for this relationship", self.settings.table_plan.table_name, col_plan.column_name),
+                    });
+                }
+                Value::Null
+            }
+            GenerationStrategy::ReferenceKeys(keys) => keys[row_index % keys.len()].clone(),
+            GenerationStrategy::Skip | GenerationStrategy::AutoIncrement => {
+                unreachable!("omitted columns")
+            }
+            GenerationStrategy::Deferred => {
+                // Insert NULL for now, will be updated later
+                Value::Null
+            }
+            GenerationStrategy::SharedPrimaryKey {
+                referenced_table,
+                referenced_column,
+            } => {
+                // Pair each child with a distinct generated parent. A second
+                // independently allocated sequence can refer to older parents.
+                let mode = self.field.parent_mode;
+                let parents = self
+                    .fk_pool
+                    .get_pool(referenced_table, referenced_column)
+                    .unwrap_or_default();
+                match mode.pick(parents, row_index, rng) {
+                    Some(parent) => parent.clone(),
+                    None if col_plan.nullable && mode == KeyMode::Partial => Value::Null,
+                    None => return Err(SeedKitError::Other(format!(
+                        "No distinct parent in {referenced_table}.{referenced_column} for {}.{} row {row_index}",
+                        self.settings.table_plan.table_name, col_plan.column_name
+                    ))),
+                }
+            }
+            GenerationStrategy::ForeignKeyReference {
+                referenced_table,
+                referenced_column,
+            } => match self
+                .fk_pool
+                .pick_reference(referenced_table, referenced_column, rng)
+            {
+                Some(v) => v,
+                None => {
+                    if col_plan.nullable {
+                        Value::Null
+                    } else {
+                        return Err(SeedKitError::ForeignKeyResolution {
+                            source_table: self.settings.table_plan.table_name.clone(),
+                            source_column: col_plan.column_name.clone(),
+                            target_table: referenced_table.clone(),
+                            target_column: referenced_column.clone(),
+                        });
+                    }
+                }
+            },
+            GenerationStrategy::EnumValue { values } => {
+                if values.is_empty() {
+                    Value::Null
+                } else {
+                    let idx = rng.random_range(0..values.len());
+                    Value::String(Cow::Owned(values[idx].clone()))
+                }
+            }
+            GenerationStrategy::Correlated { .. } => {
+                // Use pre-generated correlated value
+                let value = correlated_values
+                    .shift_remove(&col_plan.column_name)
+                    .unwrap_or_else(|| {
+                        generate_localized(
+                            self.settings.locale,
+                            col_plan.semantic_type,
+                            rng,
+                            row_index,
+                            &col_plan.check_constraints,
+                            self.settings.base_time,
+                        )
+                    });
+                fit_length(value, self.field.max_chars)
+            }
+            GenerationStrategy::SemanticProvider
+            | GenerationStrategy::ClientId(_)
+            | GenerationStrategy::MySqlBirthDate
+            | GenerationStrategy::UniqueText { .. }
+            | GenerationStrategy::NumericFallback(_)
+            | GenerationStrategy::Typed(_)
+            | GenerationStrategy::Pattern(_)
+            | GenerationStrategy::Range { .. } => self.provider(rng, row_index)?,
+            GenerationStrategy::ValueList { values, .. } => {
+                pick_literal(values, &self.field.weights, rng)
+            }
+            GenerationStrategy::Distribution { ref distribution } => fit_length(
+                sample_distribution(distribution, &self.field.weights, rng),
+                self.field.max_chars,
+            ),
+        };
+
+        Ok(match col_plan.strategy {
+            GenerationStrategy::Distribution { .. } | GenerationStrategy::Correlated { .. } => {
+                self.store(value)
+            }
+            _ => value,
+        })
+    }
+
+    fn bounded(&self, value: Value, rng: &mut RandomStreams) -> Result<Value> {
+        let col_plan = self.col_plan;
+        let row_index = self.row_index;
+        let Some(bounds) = self.field.bounds else {
+            return Ok(value);
+        };
+        if !matches!(
+            col_plan.strategy,
+            GenerationStrategy::SemanticProvider | GenerationStrategy::Correlated { .. }
+        ) || !outside(&value, bounds)
+        {
+            return Ok(value);
+        }
+        // V1–V5 must consume the historical provider draws on replay.
+        if self.settings.version != GeneratorVersion::DomainsV6
+            && matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
+        {
+            for _ in 0..BOUNDED_RETRIES {
+                let candidate = self.provider(rng, row_index)?;
+                if !outside(&candidate, bounds) {
+                    return Ok(candidate);
+                }
+            }
+        }
+        let Some(kind) = self
+            .field
+            .column
+            .and_then(super::numeric::NumericFallback::for_column)
+        else {
+            return Ok(value);
+        };
+        kind.sample_bounds(rng, near_bound(bounds))
+            .ok_or_else(|| SeedKitError::Config {
+                message: format!(
+                    "No representable numeric value for {}.{} within its checks",
+                    self.settings.table_plan.table_name, col_plan.column_name
+                ),
+            })
+    }
+
+    fn distinct(&self, mut value: Value, rng: &mut RandomStreams) -> Result<Value> {
+        let col_plan = self.col_plan;
+        let row_index = self.row_index;
+
+        if self.field.unique && !value.is_null() {
+            let mut col_attempts = 0;
+            while self.unique_tracker.contains(
+                &self.settings.table_plan.table_name,
+                std::slice::from_ref(&col_plan.column_name),
+                &[&value],
+            ) {
+                col_attempts += 1;
+                if matches!(col_plan.strategy, GenerationStrategy::ReferenceKeys(_))
+                    || col_attempts >= self.unique_tracker.max_retries
+                {
+                    return Err(SeedKitError::UniqueExhausted {
+                        table: self.settings.table_plan.table_name.clone(),
+                        column: col_plan.column_name.clone(),
+                        row_index,
+                        max_retries: self.unique_tracker.max_retries,
+                    });
+                }
+                value = match &col_plan.strategy {
+                    GenerationStrategy::ValueList { values, .. } => {
+                        pick_literal(values, &self.field.weights, rng)
+                    }
+                    GenerationStrategy::SharedPrimaryKey {
+                        referenced_table,
+                        referenced_column,
+                    }
+                    | GenerationStrategy::ForeignKeyReference {
+                        referenced_table,
+                        referenced_column,
+                    } => self
+                        .fk_pool
+                        .pick_reference(referenced_table, referenced_column, rng)
+                        .ok_or_else(|| SeedKitError::ForeignKeyResolution {
+                            source_table: self.settings.table_plan.table_name.clone(),
+                            source_column: col_plan.column_name.clone(),
+                            target_table: referenced_table.clone(),
+                            target_column: referenced_column.clone(),
+                        })?,
+                    GenerationStrategy::Distribution { distribution }
+                        if self.settings.version == GeneratorVersion::DomainsV6 =>
+                    {
+                        self.store(fit_length(
+                            sample_distribution(distribution, &self.field.weights, rng),
+                            self.field.max_chars,
+                        ))
+                    }
+                    GenerationStrategy::EnumValue { values }
+                        if self.settings.version == GeneratorVersion::DomainsV6 =>
+                    {
+                        Value::String(values[rng.random_range(0..values.len())].clone().into())
+                    }
+                    _ => self.provider(rng, row_index + col_attempts)?,
+                };
+            }
+        }
+        Ok(value)
+    }
+
+    fn validate(&self, value: &Value) -> Result<()> {
+        if value.is_null() {
+            return Ok(());
+        }
+        let col_plan = self.col_plan;
+        let row_index = self.row_index;
+        let valid = match &col_plan.strategy {
+            GenerationStrategy::EnumValue { values } => {
+                matches!(value, Value::String(s) if values.iter().any(|v| v==s.as_ref()))
+            }
+            GenerationStrategy::Distribution {
+                distribution: ColumnDistribution::Numeric { .. },
+            } => matches!(value, Value::Int(_) | Value::Float(_)),
+            _ => true,
+        };
+        if !valid || self.field.bounds.is_some_and(|b| outside(value, b)) {
+            return Err(SeedKitError::Config {
+                message: format!(
+                    "Generated value violates the type or CHECK bounds of {}.{} at row {row_index}. If replaying an old lock, generate a fresh lock",
+                    self.settings.table_plan.table_name, col_plan.column_name
+                ),
+            });
+        }
+        // Relative dates can cross a storage boundary even with a valid pin.
+        let time = match value {
+            Value::Timestamp(t) => Some(*t),
+            Value::Date(d) => Some(d.and_time(chrono::NaiveTime::MIN)),
+            _ => None,
+        };
+        if let Some(reason) = time
+            .zip(self.field.column)
+            .and_then(|(t, c)| time_range_error(self.settings.schema.database_type, c, t))
+        {
+            return Err(SeedKitError::Config { message: format!(
+                "Generated date outside the range for {}.{}. {reason}. Choose an --as-of farther from the boundary.",
+                self.settings.table_plan.table_name, col_plan.column_name
+            ) });
+        }
+
+        Ok(())
+    }
+}
+
 /// Generate a single candidate row (columns only, no composite unique check).
 fn generate_row_candidate(
     row: &mut Row,
@@ -817,11 +1147,11 @@ fn generate_row_candidate(
     settings: RowSettings,
 ) -> Result<()> {
     let RowSettings {
-        schema,
         table_plan,
         base_time,
         locale,
         version,
+        ..
     } = settings;
     // Keep the column names and map storage across batches and retries.
     // Only the values change in a fixed layout. Rebuild a tail if the
@@ -910,51 +1240,6 @@ fn generate_row_candidate(
             continue;
         }
 
-        let column = field.column;
-        let max_chars = column
-            .filter(|c| c.data_type.is_string())
-            .and_then(|c| c.max_length)
-            .map(|n| n as usize);
-        let integer = column.is_some_and(|c| c.data_type.is_integer());
-        let storage_value = |value| match value {
-            Value::Timestamp(t)
-                if version.uses_semantics_v5()
-                    && integer
-                    && schema.database_type == DatabaseType::SQLite =>
-            {
-                Value::Int(t.and_utc().timestamp())
-            }
-            Value::Timestamp(t)
-                if version.uses_semantics_v5()
-                    && column.is_some_and(|c| c.data_type == DataType::Date) =>
-            {
-                Value::Date(t.date())
-            }
-            Value::Float(x)
-                if integer
-                    && (version.uses_constraints()
-                        || matches!(
-                            col_plan.strategy,
-                            GenerationStrategy::Distribution { .. }
-                        )) =>
-            {
-                Value::Int(x.round() as i64)
-            }
-            Value::Bool(b) if integer && version.uses_constraints() => Value::Int(i64::from(b)),
-            other => other,
-        };
-        let provider_value = |rng: &mut RandomStreams, index| {
-            let value = generate_field(settings, col_plan, field, rng, index, max_chars)?;
-            Ok::<_, SeedKitError>(
-                if matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
-                    && col_plan.allowed_values.is_none()
-                {
-                    storage_value(value)
-                } else {
-                    value
-                },
-            )
-        };
         if let Some(seq) = &field.sequence {
             let n = seq.value().ok_or_else(|| SeedKitError::UniqueExhausted {
                 table: table_plan.table_name.clone(),
@@ -971,249 +1256,25 @@ fn generate_row_candidate(
             put(&col_plan.column_name, value);
             continue;
         }
-        let value = match &col_plan.strategy {
-            GenerationStrategy::CompositeReference => unreachable!("assigned as a tuple"),
-            GenerationStrategy::UniqueInteger { .. } => unreachable!("assigned from sequence"),
-            GenerationStrategy::AutoIncrement => {
-                // Skip — database handles this
-                continue;
-            }
-            GenerationStrategy::ExternalReference { target } => {
-                if !col_plan.nullable {
-                    return Err(SeedKitError::Config {
-                        message: format!("{}.{} references {target} outside the generation plan. Include the parent or configure [[existing_parents]] for this relationship", table_plan.table_name, col_plan.column_name),
-                    });
-                }
-                Value::Null
-            }
-            GenerationStrategy::ReferenceKeys(keys) => keys[row_index % keys.len()].clone(),
-            GenerationStrategy::Skip => {
-                continue;
-            }
-            GenerationStrategy::Deferred => {
-                // Insert NULL for now, will be updated later
-                Value::Null
-            }
-            GenerationStrategy::SharedPrimaryKey {
-                referenced_table,
-                referenced_column,
-            } => {
-                // Pair each child with a distinct generated parent. A second
-                // independently allocated sequence can refer to older parents.
-                let mode = unique_tracker.key_mode(
-                    &schema.tables[&table_plan.table_name],
-                    std::slice::from_ref(&col_plan.column_name),
-                );
-                let parents = fk_pool
-                    .get_pool(referenced_table, referenced_column)
-                    .unwrap_or_default();
-                match mode.pick(parents, row_index, rng) {
-                    Some(parent) => parent.clone(),
-                    None if col_plan.nullable && mode == KeyMode::Partial => Value::Null,
-                    None => return Err(SeedKitError::Other(format!(
-                        "No distinct parent in {referenced_table}.{referenced_column} for {}.{} row {row_index}",
-                        table_plan.table_name, col_plan.column_name
-                    ))),
-                }
-            }
-            GenerationStrategy::ForeignKeyReference {
-                referenced_table,
-                referenced_column,
-            } => match fk_pool.pick_reference(referenced_table, referenced_column, rng) {
-                Some(v) => v,
-                None => {
-                    if col_plan.nullable {
-                        Value::Null
-                    } else {
-                        return Err(SeedKitError::ForeignKeyResolution {
-                            source_table: table_plan.table_name.clone(),
-                            source_column: col_plan.column_name.clone(),
-                            target_table: referenced_table.clone(),
-                            target_column: referenced_column.clone(),
-                        });
-                    }
-                }
-            },
-            GenerationStrategy::EnumValue { values } => {
-                if values.is_empty() {
-                    Value::Null
-                } else {
-                    // TODO: Use Arc<str> or string interner in GenerationStrategy::EnumValue
-                    // to allow Cow::Borrowed here. Currently .clone() + Cow::Owned still
-                    // allocates per row — acceptable for Phase 1, fix in perf tuning phase.
-                    let idx = rng.random_range(0..values.len());
-                    Value::String(Cow::Owned(values[idx].clone()))
-                }
-            }
-            GenerationStrategy::Correlated { .. } => {
-                // Use pre-generated correlated value
-                let value = correlated_values
-                    .shift_remove(&col_plan.column_name)
-                    .unwrap_or_else(|| {
-                        generate_localized(
-                            locale,
-                            col_plan.semantic_type,
-                            rng,
-                            row_index,
-                            &col_plan.check_constraints,
-                            base_time,
-                        )
-                    });
-                fit_length(value, max_chars)
-            }
-            GenerationStrategy::SemanticProvider
-            | GenerationStrategy::ClientId(_)
-            | GenerationStrategy::MySqlBirthDate
-            | GenerationStrategy::UniqueText { .. }
-            | GenerationStrategy::NumericFallback(_)
-            | GenerationStrategy::Typed(_)
-            | GenerationStrategy::Pattern(_)
-            | GenerationStrategy::Range { .. } => provider_value(rng, row_index)?,
-            GenerationStrategy::ValueList { values, .. } => {
-                pick_literal(values, &field.weights, rng)
-            }
-            GenerationStrategy::Distribution { ref distribution } => fit_length(
-                sample_distribution(distribution, &field.weights, rng),
-                max_chars,
-            ),
-        };
 
-        let value = match col_plan.strategy {
-            GenerationStrategy::Distribution { .. } | GenerationStrategy::Correlated { .. } => {
-                storage_value(value)
-            }
-            _ => value,
-        };
-
-        // Database constraints outrank realistic ranges: a semantic or
-        // correlated number outside the column's CHECK bounds is regenerated,
-        // and if that keeps missing, drawn from within the bounds.
-        let mut value = match field.bounds {
-            Some(bounds)
-                if outside(&value, bounds)
-                    && matches!(
-                        col_plan.strategy,
-                        GenerationStrategy::SemanticProvider
-                            | GenerationStrategy::Correlated { .. }
-                    ) =>
-            {
-                let mut fixed = None;
-                if version != GeneratorVersion::DomainsV6
-                    && matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
-                {
-                    for _ in 0..BOUNDED_RETRIES {
-                        let candidate = provider_value(rng, row_index)?;
-                        if !outside(&candidate, bounds) {
-                            fixed = Some(candidate);
-                            break;
-                        }
-                    }
-                }
-                let kind = column.and_then(crate::generate::numeric::NumericFallback::for_column);
-                match (fixed, kind) {
-                    (Some(candidate), _) => candidate,
-                    (None, Some(kind)) => kind
-                        .sample(rng, &near_bound(&col_plan.check_constraints, bounds))
-                        .ok_or_else(|| SeedKitError::Config {
-                            message: format!(
-                                "No representable numeric value for {}.{} within its checks",
-                                table_plan.table_name, col_plan.column_name
-                            ),
-                        })?,
-                    // Not a numeric column: leave the value to the database.
-                    (None, None) => value,
-                }
-            }
-            _ => value,
-        };
-
-        // Single-column unique constraint check with retry
-        {
-            if field.unique && !value.is_null() {
-                let mut col_attempts = 0;
-                while unique_tracker.contains(
-                    &table_plan.table_name,
-                    std::slice::from_ref(&col_plan.column_name),
-                    &[&value],
-                ) {
-                    col_attempts += 1;
-                    if matches!(col_plan.strategy, GenerationStrategy::ReferenceKeys(_))
-                        || col_attempts >= unique_tracker.max_retries
-                    {
-                        return Err(SeedKitError::UniqueExhausted {
-                            table: table_plan.table_name.clone(),
-                            column: col_plan.column_name.clone(),
-                            row_index,
-                            max_retries: unique_tracker.max_retries,
-                        });
-                    }
-                    value = match &col_plan.strategy {
-                        GenerationStrategy::ValueList { values, .. } => {
-                            pick_literal(values, &field.weights, rng)
-                        }
-                        GenerationStrategy::SharedPrimaryKey {
-                            referenced_table,
-                            referenced_column,
-                        }
-                        | GenerationStrategy::ForeignKeyReference {
-                            referenced_table,
-                            referenced_column,
-                        } => fk_pool
-                            .pick_reference(referenced_table, referenced_column, rng)
-                            .ok_or_else(|| SeedKitError::ForeignKeyResolution {
-                                source_table: table_plan.table_name.clone(),
-                                source_column: col_plan.column_name.clone(),
-                                target_table: referenced_table.clone(),
-                                target_column: referenced_column.clone(),
-                            })?,
-                        GenerationStrategy::Distribution { distribution }
-                            if version == GeneratorVersion::DomainsV6 =>
-                        {
-                            storage_value(fit_length(
-                                sample_distribution(distribution, &field.weights, rng),
-                                max_chars,
-                            ))
-                        }
-                        GenerationStrategy::EnumValue { values }
-                            if version == GeneratorVersion::DomainsV6 =>
-                        {
-                            Value::String(values[rng.random_range(0..values.len())].clone().into())
-                        }
-                        _ => provider_value(rng, row_index + col_attempts)?,
-                    };
-                }
-            }
+        if matches!(
+            col_plan.strategy,
+            GenerationStrategy::AutoIncrement | GenerationStrategy::Skip
+        ) {
+            continue;
         }
-
-        if !value.is_null()
-            && (field.bounds.is_some_and(|b| outside(&value, b))
-                || matches!(&col_plan.strategy,GenerationStrategy::EnumValue{values} if !matches!(&value, Value::String(s) if values.iter().any(|v|v==s.as_ref())))
-                || matches!(&col_plan.strategy,GenerationStrategy::Distribution{distribution:ColumnDistribution::Numeric{..}} if !matches!(value,Value::Int(_)|Value::Float(_))))
-        {
-            return Err(SeedKitError::Config {
-                message: format!(
-                    "Generated value violates the type or CHECK bounds of {}.{} at row {row_index}. If replaying an old lock, generate a fresh lock",
-                    table_plan.table_name, col_plan.column_name
-                ),
-            });
-        }
-
-        // Relative dates can cross a storage boundary even with a valid pin.
-        let time = match &value {
-            Value::Timestamp(t) => Some(*t),
-            Value::Date(d) => Some(d.and_time(chrono::NaiveTime::MIN)),
-            _ => None,
+        let cell = Cell {
+            settings,
+            col_plan,
+            field,
+            row_index,
+            fk_pool,
+            unique_tracker,
         };
-        if let Some(reason) = time
-            .zip(column)
-            .and_then(|(t, c)| time_range_error(schema.database_type, c, t))
-        {
-            return Err(SeedKitError::Config { message: format!(
-                "Generated date outside the range for {}.{}. {reason}. Choose an --as-of farther from the boundary.",
-                table_plan.table_name, col_plan.column_name
-            ) });
-        }
-
+        let value = cell.initial(rng, &mut correlated_values)?;
+        let value = cell.bounded(value, rng)?;
+        let value = cell.distinct(value, rng)?;
+        cell.validate(&value)?;
         put(&col_plan.column_name, value);
     }
 

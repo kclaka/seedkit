@@ -46,7 +46,17 @@ impl NumericFallback {
     }
 
     pub fn sample(&self, rng: &mut impl Rng, checks: &[ParsedCheck]) -> Option<Value> {
-        let (low, high) = check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY));
+        self.sample_bounds(
+            rng,
+            check_bounds(checks).unwrap_or((f64::NEG_INFINITY, f64::INFINITY)),
+        )
+    }
+
+    pub(super) fn sample_bounds(
+        &self,
+        rng: &mut impl Rng,
+        (low, high): (f64, f64),
+    ) -> Option<Value> {
         match *self {
             Self::Integer { min, max } => {
                 let (a, b) = window(low.ceil().max(min as f64), high.floor().min(max as f64))?;
