@@ -35,9 +35,6 @@ pub async fn run(args: &ResetArgs) -> Result<()> {
     )
     .await?;
     eprintln!("✓ Reset {} tables with {rows} rows", tables.len());
-    if args.options.from_lock && !args.options.force {
-        return Ok(());
-    }
     prepared.write_lock()
 }
 

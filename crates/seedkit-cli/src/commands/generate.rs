@@ -35,7 +35,7 @@ pub(super) struct Prepared {
     target: Option<DatabaseSchema>,
     original_schema: Option<DatabaseSchema>,
     parent_locks: Vec<seedkit_core::generate::existing::LockedParent>,
-    lock_config: LockConfig,
+    lock_config: Option<LockConfig>,
     scenario: Option<seedkit_core::generate::scenario::NamedScenario>,
 }
 
@@ -70,12 +70,15 @@ impl Prepared {
 
     /// Write `seedkit.lock` so teammates can reproduce this run.
     pub(super) fn write_lock(self) -> Result<()> {
+        let Some(config) = self.lock_config else {
+            return Ok(());
+        };
         let lock_schema = self.original_schema.unwrap_or(self.schema);
         let mut lock_file = LockFile::new(
             compute_schema_hash(&lock_schema),
             self.plan.seed,
             self.plan.base_time,
-            self.lock_config,
+            config,
             lock_schema,
         );
         lock_file.generator_version = self.plan.generator_version;
@@ -447,7 +450,10 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
         }
     }
 
-    let lock_config = LockConfig {
+    // Preserve current snapshots on replay, but upgrade unversioned locks
+    // so later runs can detect changes to defaults and generated expressions.
+    let save_lock = args.force || restored_lock.as_ref().is_none_or(|lf| lf.lock_version == 0);
+    let lock_config = save_lock.then(|| LockConfig {
         subset,
         default_row_count: row_count,
         table_row_overrides,
@@ -473,7 +479,7 @@ async fn prepare_inner(args: &GenerationOptions, allow_ai: bool) -> Result<Prepa
                     .collect(),
             )
         },
-    };
+    });
     Ok(Prepared {
         plan,
         skipped_ai: requested_ai && !allow_ai,
@@ -676,11 +682,7 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         }
     }
 
-    if !args.options.from_lock || args.options.force {
-        prepared.write_lock()?;
-    }
-
-    Ok(())
+    prepared.write_lock()
 }
 
 /// Enhance rule-based classifications with LLM analysis.
