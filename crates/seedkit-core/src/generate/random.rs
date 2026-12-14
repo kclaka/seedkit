@@ -81,7 +81,7 @@ impl RandomStreams {
         }
     }
 
-    fn field_key(&self, table: &str, domain: &str, name: &str) -> u64 {
+    pub(super) fn field_key(&self, table: &str, domain: &str, name: &str) -> u64 {
         let mut hash = Sha256::new();
         hash.update(b"seedkit/domains-v6");
         hash.update(self.seed.to_le_bytes());

@@ -144,7 +144,7 @@ pub fn execute_plan(
             schema,
             &unique_tracker,
             plan.generator_version,
-            plan.seed,
+            &streams,
         )?;
         streams.prepare(table_plan);
         for row_idx in 0..table_plan.row_count {
@@ -337,7 +337,7 @@ impl<'a> Layout<'a> {
         schema: &'a DatabaseSchema,
         unique_tracker: &UniqueTracker,
         version: GeneratorVersion,
-        seed: u64,
+        streams: &RandomStreams,
     ) -> Result<Self> {
         let mut composite_constraints = Vec::new();
         if let Some(table) = schema.tables.get(&table_plan.table_name) {
@@ -383,6 +383,10 @@ impl<'a> Layout<'a> {
             {
                 return Err(no_value());
             }
+            // Changing column order or adding an unrelated field must not
+            // change a sequence or consume any row's random draws.
+            let key_offset =
+                || streams.field_key(&table_plan.table_name, "unique-key", &c.column_name);
             let sequence_domain = match &c.strategy {
                 GenerationStrategy::UniqueInteger { domain, offset } => {
                     Some((domain.ok_or_else(no_value)?, *offset))
@@ -390,7 +394,7 @@ impl<'a> Layout<'a> {
                 GenerationStrategy::Range { .. }
                     if unique && version == GeneratorVersion::DomainsV6 =>
                 {
-                    Some((ticks.ok_or_else(no_value)?, seed))
+                    Some((ticks.ok_or_else(no_value)?, key_offset()))
                 }
                 GenerationStrategy::EnumValue { values }
                     if unique && version == GeneratorVersion::DomainsV6 && !values.is_empty() =>
@@ -401,7 +405,7 @@ impl<'a> Layout<'a> {
                             high: values.len() as i64 - 1,
                             scale: None,
                         },
-                        seed,
+                        key_offset(),
                     ))
                 }
                 _ => None,
