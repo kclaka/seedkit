@@ -1,6 +1,6 @@
 <!doctype html>
 <!--
-  Source of public/og.png, the preview card shown when the docs are shared.
+  Source of _static/og.png, the preview card shown when the docs are shared.
   Regenerate from the docs/ directory:
     "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" --headless=new \
       --hide-scrollbars --force-device-scale-factor=1 --window-size=1200,630 \
@@ -96,7 +96,7 @@
 				flex-direction: column;
 				justify-content: center;
 				font-family: 'IBM Plex Mono', monospace;
-				font-size: 17px;
+				font-size: 16px;
 			}
 			.cmd {
 				margin: 0 0 14px 18px;
@@ -120,7 +120,7 @@
 			}
 			th,
 			td {
-				padding: 10px 14px;
+				padding: 10px 11px;
 				text-align: left;
 				white-space: nowrap;
 				border-bottom: 1px solid var(--line);
@@ -164,30 +164,30 @@
 					</svg>
 					SeedKit
 				</div>
-				<h1>Seed data that passes every constraint</h1>
-				<p class="sub">Realistic rows for PostgreSQL, MySQL, and SQLite, generated from your schema.</p>
+				<h1>Realistic test data from your schema</h1>
+				<p class="sub">Seed PostgreSQL, MySQL, or SQLite without writing scripts or copying production data.</p>
 				<div class="byline">
 					<div class="name">Developed by <strong>Kenny Igbechi</strong></div>
 					<div class="url">github.com/kclaka/seedkit</div>
 				</div>
 			</div>
 			<div class="right">
-				<div class="cmd"><span>$</span> seedkit generate --rows 1000</div>
+				<div class="cmd"><span>$</span> seedkit seed --rows 500 --seed 42</div>
 				<div class="grid">
 				<table>
 					<thead>
-						<tr><th></th><th>email</th><th>plan</th></tr>
+						<tr><th>id</th><th>customer</th><th>status</th><th>total</th></tr>
 					</thead>
 					<tbody>
-						<tr><th>1</th><td>peggie.goodwin@example.com</td><td>pro</td></tr>
-						<tr><th>2</th><td>nya.prohaska.1@example.com</td><td>pro</td></tr>
-						<tr><th>3</th><td>afton.green.2@example.com</td><td>free</td></tr>
-						<tr><th>4</th><td>nils.kozey.3@example.com</td><td>team</td></tr>
-						<tr><th>5</th><td>corrine.dietrich.4@example.com</td><td>team</td></tr>
+						<tr><th>1</th><td>Helga Howe</td><td>shipped</td><td>$871.80</td></tr>
+						<tr><th>2</th><td>Jeremy Labadie</td><td>pending</td><td>$476.45</td></tr>
+						<tr><th>3</th><td>Garret Windler</td><td>pending</td><td>$362.02</td></tr>
+						<tr><th>4</th><td>Edyth Nikolaus</td><td>pending</td><td>$183.09</td></tr>
+						<tr><th>5</th><td>Edmund Olson</td><td>paid</td><td>$119.87</td></tr>
 					</tbody>
 				</table>
 				</div>
-				<div class="ok">✓ every row passes UNIQUE and CHECK</div>
+				<div class="ok">✓ 500 users and 500 orders in SQLite</div>
 			</div>
 		</div>
 	</body>

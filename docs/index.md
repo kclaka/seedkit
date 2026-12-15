@@ -1,18 +1,24 @@
 ---
 hide-toc: true
-seo_title: "SeedKit: realistic seed data for PostgreSQL, MySQL, and SQLite"
+seo_title: &title "Generate test data from your database schema — SeedKit"
+og:title: *title
+og:description: &summary "Seed PostgreSQL, MySQL, or SQLite from your database schema, SQL file, Prisma models, or Drizzle tables. Replay the same test data locally and in CI."
 myst:
   html_meta:
-    description: "SeedKit generates realistic seed data for PostgreSQL, MySQL, and SQLite."
+    description: *summary
 ---
 
 # SeedKit
 
 :::{container} lead
-Realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.
+Generate realistic test data from your schema without writing a seed script.
 :::
 
-SeedKit reads your schema and generates related rows that follow its foreign keys, unique constraints, supported `CHECK` expressions, and enum labels. The database still checks the final rows. Commit `seedkit.lock`, and every machine reproduces the same rows and timestamps.
+SeedKit is an open-source command-line tool for **PostgreSQL, MySQL, and SQLite**. It generates related rows from your database schema, a [SQL file](/guides/generate-data-from-sql-schema.md), [Prisma models](/guides/seed-prisma.md), or [Drizzle tables](/guides/seed-drizzle.md).
+
+Suppose you need orders for a checkout test. SeedKit creates customers with unique emails, links each order to a customer, and picks a status and total within the limits your schema sets. You can start with an empty database and keep production data out of your tests.
+
+Commit [`seedkit.lock`](/guides/reproducible-seed-data.md) to reproduce the same generated rows and timestamps on a teammate's laptop or in CI.
 
 ## Install
 
@@ -50,16 +56,30 @@ Download the archive for Linux, macOS, or Windows from [GitHub Releases](https:/
 :::
 ::::
 
-Each option installs the same `seedkit` command. **Using Drizzle or Prisma?** Install locally with `npm install -D @seed-kit/cli` and run `npx seedkit init` to set up your fixture. Use `npm run db:seed` for [Drizzle](/guides/seed-drizzle.md) or the [Prisma 8 preview](/guides/seed-prisma.md#prisma-8-contracts), and `npx prisma db seed` for [Prisma 5–7](/guides/seed-prisma.md).
+Each option installs the same `seedkit` command. For a Node.js project, follow the [Prisma](/guides/seed-prisma.md) or [Drizzle](/guides/seed-drizzle.md) guide to install locally and set up seeding with `npx seedkit init`.
 
-## See it work
+## Try it without a database
+
+In an empty directory, download the [shop schema](https://github.com/kclaka/seedkit/blob/main/examples/sqlite/schema.sql) and preview three users and three orders. You only need curl and SeedKit.
+
+```sh
+curl -fsSLo shop.sql \
+  https://raw.githubusercontent.com/kclaka/seedkit/main/examples/sqlite/schema.sql
+seedkit preview --schema-file shop.sql --dialect sqlite --rows 3 --seed 42
+```
+
+Check the `status` column. The schema allows `paid`, `pending`, and `shipped`, so SeedKit chooses from those three values. [`preview`](/reference/cli/preview.md) shows the rows without inserting them or writing a lock file.
+
+The [full SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/sqlite) inserts 500 users and 500 orders, then joins the tables to show who placed each order.
 
 ```{image} ../examples/sqlite/demo.gif
 :alt: SeedKit plans and inserts 500 users and 500 orders into SQLite. A join shows each order with its customer, status, and total. SeedKit then checks for schema drift.
 :class: homepage-demo
 ```
 
-Point SeedKit at a database and choose where the rows go. This reads a PostgreSQL schema and writes 1,000 rows per table to `seed.sql`:
+## Use your own database
+
+To generate a SQL file for an existing PostgreSQL schema, pass its connection URL. This writes 1,000 rows per table to `seed.sql` and leaves the database unchanged.
 
 ```{code-block} sh
 :class: homepage-example
@@ -76,14 +96,14 @@ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 :link: start/how-it-works
 :link-type: doc
 
-Parents are inserted before the rows that reference them. Circular references are completed with `UPDATE`s once both rows exist.
+SeedKit inserts parents first. For cycles, it can fill in a nullable foreign key with an `UPDATE` once both rows exist.
 :::
 
 :::{grid-item-card} Constraints from the schema
 :link: reference/databases
 :link-type: doc
 
-Unique columns and pairs, supported `CHECK` expressions, enums, and column lengths are read from the schema, not copied into a script.
+SeedKit uses unique keys, enums, column lengths, and supported `CHECK` expressions. Run `seedkit plan` to flag tables with checks that only the database can validate.
 :::
 
 :::{grid-item-card} The same rows everywhere
@@ -93,11 +113,11 @@ Unique columns and pairs, supported `CHECK` expressions, enums, and column lengt
 `seedkit.lock` records the seed and settings, so teammates and CI replay identical data. `seedkit check` flags schema drift.
 :::
 
-:::{grid-item-card} Prisma projects
-:link: guides/seed-prisma
+:::{grid-item-card} Prisma and Drizzle projects
+:link: reference/cli/init
 :link-type: doc
 
-`npx seedkit init` reads your Prisma schema or Prisma 8 contract and suggests a starter fixture from your relations.
+`npx seedkit init` reads your relations and suggests a fixture. Set how many posts each user gets or pin a known email for a test.
 :::
 ::::
 
@@ -126,7 +146,7 @@ How it works
 How SeedKit compares
 ```
 
-SeedKit is free and open source under the MIT license. The source is on [GitHub](https://github.com/kclaka/seedkit).
+SeedKit is free and open source under the MIT license. If it saves you time, [star SeedKit on GitHub](https://github.com/kclaka/seedkit) to help other developers find it.
 
 ```{toctree}
 :caption: Start here

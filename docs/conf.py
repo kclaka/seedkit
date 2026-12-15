@@ -121,11 +121,15 @@ sponsors_url = "https://github.com/sponsors/kclaka"
 author_url = "https://github.com/kclaka"
 
 # Structured data for search engines: what SeedKit is and who develops it.
+_description_text = (
+    "SeedKit is an open-source command-line tool that generates related test data "
+    "for PostgreSQL, MySQL, and SQLite from a database, SQL file, Prisma models, or Drizzle tables."
+)
 _structured_data = {
     "@context": "https://schema.org",
     "@type": "SoftwareApplication",
     "name": "SeedKit",
-    "description": "Generate realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite.",
+    "description": _description_text,
     "url": site_url,
     "applicationCategory": "DeveloperApplication",
     "operatingSystem": "Linux, macOS, Windows",
@@ -156,7 +160,7 @@ notfound_urls_prefix = "/"
 
 ogp_site_url = site_url
 ogp_image = site_url + "_static/og.png"
-ogp_image_alt = "SeedKit: seed data that passes every constraint. Developed by Kenny Igbechi."
+ogp_image_alt = "SeedKit generates test data from your schema. A sample shows customers and their orders."
 ogp_social_cards = {"enable": False}
 ogp_custom_meta_tags = [
     '<meta name="twitter:card" content="summary_large_image">',
@@ -227,9 +231,8 @@ def _write_llms_txt(app, out, base):
     lines = [
         f"# {project}",
         "",
-        "> Realistic, constraint-safe seed data for PostgreSQL, MySQL, and SQLite. "
-        "SeedKit reads a schema and generates related rows that respect foreign keys, "
-        "unique and CHECK constraints, and enums. The same seed gives the same rows everywhere.",
+        f"> {_description_text} "
+        "Replay seedkit.lock to reproduce generated rows and timestamps locally and in CI.",
         "",
         f"Install with `npm install -g @seed-kit/cli`, `pip install seedkit`, or `cargo install seedkit`. "
         f"The full documentation as one Markdown file: {base}llms-full.txt",
