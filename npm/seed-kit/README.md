@@ -6,6 +6,8 @@
 
 SeedKit uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
+**New in 2.7.0:** exports and direct loads take about half the time and a fraction of the memory, unique integer keys no longer stop at 10,000 rows, and checks such as `CHECK (end IS NULL OR start < end)` are honored. See the [changelog](https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md).
+
 ```console
 $ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
 ```
@@ -22,7 +24,7 @@ npm installs only the binary for your platform: Linux (x64, ARM64), macOS (Intel
 
 ## Using Prisma?
 
-SeedKit 2.6.0 adds a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) alongside Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
+SeedKit 2.6.0 and later include a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) alongside Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 
 ```sh
 npm install -D @seed-kit/cli

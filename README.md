@@ -28,6 +28,8 @@
 
 SeedKit uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
 
+**New in 2.7.0:** exports and direct loads take about half the time and a fraction of the memory, unique integer keys no longer stop at 10,000 rows, and checks such as `CHECK (end IS NULL OR start < end)` are honored. See the [changelog](CHANGELOG.md).
+
 <p align="center">
   <img src="examples/sqlite/demo.gif" width="860" alt="SeedKit plans and inserts 500 users and 500 orders into SQLite. A join shows each order with its customer, status, and total. SeedKit then checks for schema drift.">
 </p>
@@ -46,7 +48,7 @@ Prebuilt binaries for Linux, macOS, and Windows are on the [releases page](https
 
 ## Using Prisma?
 
-SeedKit 2.6.0 adds a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) alongside Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
+SeedKit 2.6.0 and later include a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) alongside Prisma 5, 6 and 7. Follow the [Prisma guide](https://seedkit.org/guides/seed-prisma/) or try the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 
 ```sh
 npm install -D @seed-kit/cli
