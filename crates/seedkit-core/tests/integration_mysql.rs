@@ -45,6 +45,43 @@ async fn references_alternate_and_composite_keys() {
     assert_eq!(valid, 12);
 }
 
+#[tokio::test]
+async fn null_guarded_date_order_reaches_mysql() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE staff (
+            hired_on DATE NOT NULL,
+            left_on DATE,
+            CHECK (left_on IS NULL OR hired_on < left_on)
+        );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline_with_base_time(
+        &pool,
+        &extract_db_name(&url),
+        42,
+        200,
+        Some(fixed_base_time()),
+    )
+    .await;
+    // information_schema renders ((`left_on` is null) or (`hired_on` < `left_on`)).
+    assert!(matches!(
+        schema.tables["staff"].check_constraints[0].parsed,
+        Some(seedkit_core::schema::types::ParsedCheck::ColumnLessThan { ref left, ref right, .. })
+            if left == "hired_on" && right == "left_on"
+    ));
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let ended: i64 = sqlx::query_scalar("SELECT COUNT(left_on) FROM staff")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(ended > 100, "{ended} end dates");
+}
+
 fn get_mysql_url() -> Option<String> {
     std::env::var("TEST_MYSQL_URL").ok()
 }

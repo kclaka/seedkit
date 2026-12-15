@@ -223,7 +223,7 @@ pub(super) fn resolve(
                     });
                 }
             }
-            if let Some(check) = failed_check(table, &completed) {
+            if let Some(check) = failed_check(table, &completed, plan.generator_version) {
                 return Err(SeedKitError::Config {
                     message: format!(
                         "Deferred updates violate CHECK ({check}) in {name} at row {row_index}"

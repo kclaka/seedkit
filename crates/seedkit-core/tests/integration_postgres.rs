@@ -75,6 +75,37 @@ async fn bounded_text_columns_accept_generated_values() {
     assert_eq!(count, 150);
 }
 
+#[tokio::test]
+async fn null_guarded_date_order_reaches_postgres() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE staff (
+            hired_on DATE NOT NULL,
+            left_on DATE,
+            CHECK (left_on IS NULL OR hired_on < left_on)
+        );",
+    )
+    .await;
+    let (schema, data, _) =
+        run_full_pipeline_with_base_time(&pool, 42, 200, Some(fixed_base_time())).await;
+    // pg_get_constraintdef renders ((left_on IS NULL) OR (hired_on < left_on)).
+    assert!(matches!(
+        schema.tables["staff"].check_constraints[0].parsed,
+        Some(seedkit_core::schema::types::ParsedCheck::ColumnLessThan { ref left, ref right, .. })
+            if left == "hired_on" && right == "left_on"
+    ));
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let ended: i64 = sqlx::query_scalar("SELECT COUNT(left_on) FROM staff")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(ended > 100, "{ended} end dates");
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }

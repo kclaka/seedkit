@@ -97,6 +97,67 @@ impl TableGenerationPlan {
             )
         })
     }
+
+    /// Whether generation keeps to a parsed check rather than leaving it to
+    /// the database. Row checks compare two columns' generated values, which
+    /// works only for values of the same orderable kind.
+    pub fn honors(&self, table: &Table, check: &ParsedCheck, version: GeneratorVersion) -> bool {
+        if !version.enforces(check) {
+            return false;
+        }
+        let ParsedCheck::ColumnLessThan {
+            left,
+            right,
+            reordering_cast,
+            ..
+        } = check
+        else {
+            return true;
+        };
+        // Released locks compare the stored values instead, which is not
+        // the order the database checks.
+        if *reordering_cast {
+            return false;
+        }
+        let kind = |name: &String| {
+            let column = table.columns.get(name)?;
+            self.column_plans
+                .iter()
+                .find(|c| c.column_name == *name)?
+                .order_kind(column)
+        };
+        version.uses_constraints() && kind(left).is_some_and(|k| kind(right) == Some(k))
+    }
+}
+
+/// The kinds of value whose order the engine checks within a row.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum OrderKind {
+    Number,
+    Date,
+    Timestamp,
+    Time,
+}
+
+fn order_kind(data_type: &DataType) -> Option<OrderKind> {
+    match data_type {
+        t if t.is_numeric() => Some(OrderKind::Number),
+        DataType::Date => Some(OrderKind::Date),
+        DataType::Timestamp | DataType::TimestampTz => Some(OrderKind::Timestamp),
+        DataType::Time => Some(OrderKind::Time),
+        _ => None,
+    }
+}
+
+/// Both columns store values the engine can order against each other.
+fn orderable(table: &Table, left: &str, right: &str) -> bool {
+    let kind = |name| {
+        table
+            .columns
+            .get(name)
+            .and_then(|c| order_kind(&c.data_type))
+    };
+    kind(left).is_some_and(|k| kind(right) == Some(k))
 }
 
 /// Generation plan for a single column.
@@ -225,6 +286,42 @@ pub(super) fn integer_bounds(min: f64, max: f64) -> (i64, i64) {
 }
 
 impl ColumnGenerationPlan {
+    /// The kind of value this plan writes, if the engine can order it.
+    /// Literal lists and labels stay text, and omitted columns belong to the
+    /// database.
+    fn order_kind(&self, column: &Column) -> Option<OrderKind> {
+        use crate::config::FixtureValue;
+        let kind = order_kind(&column.data_type)?;
+        let numbers = |all: bool| (kind == OrderKind::Number && all).then_some(kind);
+        if let Some(allowed) = &self.allowed_values {
+            return numbers(
+                allowed
+                    .iter()
+                    .all(|v| matches!(v, Value::Int(_) | Value::Float(_))),
+            );
+        }
+        match &self.strategy {
+            GenerationStrategy::ValueList { values, .. } => numbers(
+                values
+                    .iter()
+                    .all(|v| matches!(v, FixtureValue::Integer(_) | FixtureValue::Float(_))),
+            ),
+            GenerationStrategy::Distribution {
+                distribution: ColumnDistribution::Categorical { .. },
+            }
+            | GenerationStrategy::AutoIncrement
+            | GenerationStrategy::Skip
+            | GenerationStrategy::ExternalReference { .. }
+            | GenerationStrategy::ReferenceKeys(_)
+            | GenerationStrategy::Pattern(_)
+            | GenerationStrategy::EnumValue { .. }
+            | GenerationStrategy::UniqueText { .. }
+            | GenerationStrategy::ClientId(_)
+            | GenerationStrategy::Typed(_) => None,
+            _ => Some(kind),
+        }
+    }
+
     /// Upper bounds for providers with a finite domain. Integer ranges use the
     /// same inclusive endpoints as the sampler, even at the limits of i64.
     pub fn distinct_capacity(&self) -> Option<usize> {
@@ -481,7 +578,26 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
-                    t.columns.values().any(|c| {
+                    // A guarded order the engine can compare, which released
+                    // generators left to the database, an order through a
+                    // reordering cast, which they compared incorrectly, or a
+                    // check they read with another column's name.
+                    t.check_constraints.iter().any(|check| {
+                        check.released.is_some()
+                            || matches!(&check.parsed, Some(ParsedCheck::ColumnLessThan {
+                            left,
+                            right,
+                            null_guard: true,
+                            ..
+                        }) if orderable(t, left, right))
+                            || matches!(
+                                check.parsed,
+                                Some(ParsedCheck::ColumnLessThan {
+                                    reordering_cast: true,
+                                    ..
+                                })
+                            )
+                    }) || t.columns.values().any(|c| {
                         if c.is_auto_increment
                             || c.is_generated
                             || t.local_foreign_keys()
@@ -760,7 +876,7 @@ impl GenerationPlan {
                     .check_constraints
                     .iter()
                     .filter_map(|cc| {
-                        cc.parsed.as_ref().and_then(|p| {
+                        generator_version.rule(cc).and_then(|p| {
                             if check_applies_to_column(p, col_name, schema.database_type) {
                                 Some(p.clone())
                             } else {
@@ -1029,10 +1145,18 @@ fn fresh_version(
         if constraints {
             continue;
         }
+        // Guarded orders and reordering casts select domains-v6 before
+        // this point.
         let row_checks = table.check_constraints.iter().any(|check| {
             matches!(
                 check.parsed,
-                Some(ParsedCheck::ColumnLessThan { .. } | ParsedCheck::MinLength { .. })
+                Some(
+                    ParsedCheck::ColumnLessThan {
+                        null_guard: false,
+                        reordering_cast: false,
+                        ..
+                    } | ParsedCheck::MinLength { .. }
+                )
             )
         });
         let numeric = table.columns.iter().any(|(name, column)| {
@@ -1148,7 +1272,9 @@ fn check_applies_to_column(check: &ParsedCheck, column_name: &str, db: DatabaseT
         }
         ParsedCheck::InValues { column, .. } => column == column_name,
         ParsedCheck::Between { column, .. } => column == column_name,
-        ParsedCheck::ColumnLessThan { left, right } => left == column_name || right == column_name,
+        ParsedCheck::ColumnLessThan { left, right, .. } => {
+            left == column_name || right == column_name
+        }
     }
 }
 

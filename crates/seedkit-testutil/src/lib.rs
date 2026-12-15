@@ -204,6 +204,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
         columns: vec!["sku".to_string()],
     });
     products.check_constraints.push(CheckConstraint {
+        released: None,
         name: Some("products_price_check".to_string()),
         expression: "(price >= 0)".to_string(),
         parsed: Some(ParsedCheck::GreaterThanOrEqual {
@@ -346,6 +347,7 @@ pub fn ecommerce_schema() -> DatabaseSchema {
         is_deferrable: false,
     });
     order_items.check_constraints.push(CheckConstraint {
+        released: None,
         name: Some("order_items_quantity_check".to_string()),
         expression: "(quantity > 0)".to_string(),
         parsed: Some(ParsedCheck::GreaterThan {

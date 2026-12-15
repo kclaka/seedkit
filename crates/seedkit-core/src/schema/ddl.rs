@@ -12,6 +12,7 @@
 
 use std::collections::BTreeSet;
 
+use super::checks::Scope;
 use indexmap::IndexMap;
 use sqlparser::ast::{
     AlterColumnOperation, AlterTableOperation, ColumnDef, ColumnOption, CreateIndex, CreateTable,
@@ -258,6 +259,8 @@ impl Builder {
         if self.schema.database_type == DatabaseType::PostgreSQL {
             table.schema_name = Some(self.namespace.clone());
         }
+        // A column's CHECK may compare it with columns declared after it.
+        let mut column_checks = Vec::new();
         for (index, def) in create.columns.iter().enumerate() {
             let column = self.column(def, index);
             for option in &def.options {
@@ -288,7 +291,7 @@ impl Builder {
                             fk.characteristics.as_ref().and_then(|c| c.deferrable),
                         ),
                     ),
-                    ColumnOption::Check(check) => table.check_constraints.push(check_constraint(
+                    ColumnOption::Check(check) => column_checks.push((
                         option
                             .name
                             .as_ref()
@@ -301,6 +304,12 @@ impl Builder {
             }
             table.columns.insert(column.name.clone(), column);
         }
+        let scope = Scope::new(self.schema.database_type, &table.columns);
+        let checks: Vec<_> = column_checks
+            .into_iter()
+            .map(|(name, expr)| check_constraint(name, expr, scope))
+            .collect();
+        table.check_constraints.extend(checks);
         for constraint in create.constraints {
             self.table_constraint(&mut table, constraint);
         }
@@ -485,9 +494,11 @@ impl Builder {
                 fk.on_update,
                 fk.characteristics.as_ref().and_then(|c| c.deferrable),
             )),
-            TableConstraint::Check(check) => table
-                .check_constraints
-                .push(check_constraint(check.name.map(|n| n.value), &check.expr)),
+            TableConstraint::Check(check) => {
+                let scope = Scope::new(self.schema.database_type, &table.columns);
+                let check = check_constraint(check.name.map(|n| n.value), &check.expr, scope);
+                table.check_constraints.push(check);
+            }
             _ => {}
         }
     }
@@ -728,12 +739,19 @@ fn enum_labels(members: &[EnumMember]) -> Vec<String> {
         .collect()
 }
 
-fn check_constraint(name: Option<String>, expr: &Expr) -> CheckConstraint {
-    let expression = expr.to_string();
+fn check_constraint(name: Option<String>, expr: &Expr, scope: Scope) -> CheckConstraint {
+    let parsed = super::checks::parse_check_expr(expr, scope);
+    // Released generators kept an unquoted PostgreSQL name's case. Record
+    // their reading only where it names a different column.
+    let released = (scope.database == DatabaseType::PostgreSQL)
+        .then(|| super::checks::parse_check_expr(expr, scope.released()))
+        .flatten()
+        .filter(|reading| parsed.as_ref() != Some(reading));
     CheckConstraint {
         name,
-        parsed: super::checks::parse_check_expr(expr),
-        expression,
+        expression: expr.to_string(),
+        parsed,
+        released,
     }
 }
 
@@ -836,6 +854,54 @@ mod tests {
 
     fn parse(sql: &str, db: DatabaseType) -> DatabaseSchema {
         parse_schema(sql, db, "app", "public").unwrap()
+    }
+
+    #[test]
+    fn postgres_checks_fold_unquoted_names_and_keep_the_released_reading() {
+        // PostgreSQL folds unquoted B to b. "B" is another column.
+        let schema = parse(
+            r#"CREATE TABLE staff (a INTEGER NOT NULL, b INTEGER, "B" INTEGER,
+               CHECK (a < B), CHECK (B > 0), CHECK ("B" < 9));"#,
+            DatabaseType::PostgreSQL,
+        );
+        let checks: Vec<_> = schema.tables["staff"]
+            .check_constraints
+            .iter()
+            .map(|c| (c.parsed.clone(), c.released.clone()))
+            .collect();
+        let order = |right: &str| ParsedCheck::ColumnLessThan {
+            left: "a".into(),
+            right: right.into(),
+            null_guard: false,
+            reordering_cast: false,
+        };
+        let above = |column: &str| ParsedCheck::GreaterThan {
+            column: column.into(),
+            value: 0.0,
+        };
+        assert_eq!(
+            checks,
+            [
+                (Some(order("b")), Some(order("B"))),
+                (Some(above("b")), Some(above("B"))),
+                // A quoted name already meant its own column.
+                (
+                    Some(ParsedCheck::LessThan {
+                        column: "B".into(),
+                        value: 9.0
+                    }),
+                    None
+                ),
+            ]
+        );
+        // Without a "B" column, released generators also reached b.
+        let plain = parse(
+            "CREATE TABLE t (a INTEGER, b INTEGER, CHECK (a < B));",
+            DatabaseType::PostgreSQL,
+        );
+        let check = &plain.tables["t"].check_constraints[0];
+        assert_eq!(check.parsed, Some(order("b")));
+        assert_eq!(check.released, None);
     }
 
     #[test]

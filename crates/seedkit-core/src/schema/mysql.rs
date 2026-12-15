@@ -163,9 +163,11 @@ impl MySqlIntrospector {
         for row in rows {
             let clause: String = row.get("clause");
             if let Some(table) = tables.get_mut(&row.get::<String, _>("tbl")) {
+                let parsed = super::checks::mysql_check(&clause, &table.columns);
                 table.check_constraints.push(CheckConstraint {
+                    released: None,
                     name: row.get("name"),
-                    parsed: super::checks::mysql_check(&clause),
+                    parsed,
                     expression: clause,
                 });
             }

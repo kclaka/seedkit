@@ -16,7 +16,8 @@ pub enum GeneratorVersion {
     ConstraintsV4,
     /// Match providers to storage types and use the expanded naming rules.
     SemanticsV5,
-    /// Bounded numeric domains and independently keyed, portable field streams.
+    /// Bounded numeric domains, independently keyed portable field streams and
+    /// column orders written with `IS NULL` guards.
     #[default]
     DomainsV6,
 }
@@ -31,6 +32,37 @@ impl GeneratorVersion {
 
     pub fn uses_semantics_v5(self) -> bool {
         matches!(self, Self::SemanticsV5 | Self::DomainsV6)
+    }
+
+    /// Whether generation applies a parsed check. Released generators left
+    /// NULL-guarded column orders to the database, and compared the stored
+    /// values of an order written through a reordering cast. domains-v6
+    /// enforces the former and leaves the latter to the database.
+    pub fn enforces(self, check: &crate::schema::types::ParsedCheck) -> bool {
+        use crate::schema::types::ParsedCheck;
+        match check {
+            ParsedCheck::ColumnLessThan {
+                reordering_cast: true,
+                ..
+            } => self != Self::DomainsV6,
+            ParsedCheck::ColumnLessThan {
+                null_guard: true, ..
+            } => self == Self::DomainsV6,
+            _ => true,
+        }
+    }
+
+    /// The reading of a check this generator applies, if it enforces one.
+    /// Released generators keep the reading their locks were made with.
+    pub fn rule(
+        self,
+        check: &crate::schema::types::CheckConstraint,
+    ) -> Option<&crate::schema::types::ParsedCheck> {
+        let reading = match self {
+            Self::DomainsV6 => check.parsed.as_ref(),
+            _ => check.released.as_ref().or(check.parsed.as_ref()),
+        };
+        reading.filter(|p| self.enforces(p))
     }
 
     pub(crate) fn legacy() -> Self {

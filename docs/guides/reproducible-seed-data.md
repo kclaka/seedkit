@@ -124,7 +124,7 @@ Generators from `ratios-v3` onward scale each table using its parent’s final r
 
 ## Numeric domains and field streams
 
-New plans that need bounded numeric generation, configured ranges or unique numeric, enum or sampled fields can write `domains-v6` locks. Use the same SeedKit version across your team. Earlier releases cannot read this generator name.
+New plans that need bounded numeric generation, configured ranges, unique numeric, enum or sampled fields, or a column comparison guarded by `IS NULL` or written through a cast that can change the order can write `domains-v6` locks. Use the same SeedKit version across your team. Earlier releases cannot read this generator name. Older locks leave guarded comparisons to the database and compare the stored values of a cast comparison, so they replay the same rows and keep their schema hash. In a PostgreSQL schema file, `domains-v6` also reads an unquoted name in a `CHECK` as PostgreSQL does, so `B` means the column `b` even when the table has a quoted `"B"`. Older locks keep their original reading.
 
 For an automatically generated single-column integer key, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
 

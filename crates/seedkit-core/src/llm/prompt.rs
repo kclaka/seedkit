@@ -387,6 +387,7 @@ mod tests {
         table.columns.insert("price".to_string(), price_col);
 
         table.check_constraints.push(CheckConstraint {
+            released: None,
             name: Some("products_price_check".to_string()),
             expression: "price >= 0".to_string(),
             parsed: None,
