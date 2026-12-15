@@ -71,8 +71,8 @@ _brand = {
 
 html_theme_options = {
     "announcement": (
-        f"SeedKit {release} adds a Prisma 8 preview. "
-        '<a href="/guides/seed-prisma/#prisma-8-contracts">Seed a Prisma 8 project</a>.'
+        f"SeedKit {release} is about twice as fast and fixes unique keys and CHECK constraints. "
+        '<a href="https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md">Read the changelog</a>.'
     ),
     "light_css_variables": _brand,
     "dark_css_variables": {

@@ -1,0 +1,63 @@
+# Changelog
+
+Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
+
+## 2.7.0 — 2026-12-14
+
+SeedKit 2.7.0 generates and loads data in about half the time and a fraction of the memory. It also fixes several cases where generated rows broke the schema's own constraints. Existing lock files replay byte for byte.
+
+### Performance
+
+Measured against 2.6.0 on Apple Silicon with the same seed and build settings. The exports from both versions are byte-identical SQL.
+
+| Workload | 2.6.0 | 2.7.0 |
+|---|---|---|
+| 1,000,000 rows across 5 related tables, with unique emails and foreign keys | 3.14 s, 548 MiB | 1.52 s, 66 MiB |
+| 1,000,000 rows in one table of four integers | 2.27 s, 657 MiB | 1.07 s, 14 MiB |
+| 100,000 rows in one mixed-type table | 0.82 s, 162 MiB | 0.45 s, 16 MiB |
+| `--output direct` into PostgreSQL, 9,000 rows in each of two tables that reference each other through serial keys | 13.4 s | 3.1 s |
+
+- **Streaming:** SeedKit no longer holds the whole dataset in memory. Exports and direct inserts generate and write 1,000 rows at a time, and a direct load keeps one batch queued between generation and the database. Memory stays roughly flat as row counts grow. Circular references, scenarios, CSV directories and `seedkit reset` still build the full dataset. ([#108](https://github.com/kclaka/seedkit/pull/108))
+- **Less work per value:** SHA-256 uses the CPU's hardware instructions where available. Column, constraint and relationship details are worked out once per table instead of once per value. Uniqueness checks use compact typed keys, and weighted value lists are precomputed. New `domains-v6` plans also use a cheaper random stream for each field. ([#104](https://github.com/kclaka/seedkit/pull/104), [#106](https://github.com/kclaka/seedkit/pull/106), [#109](https://github.com/kclaka/seedkit/pull/109))
+- **Faster writers:** SQL, CSV and JSON values are written straight to buffered output. ([#107](https://github.com/kclaka/seedkit/pull/107))
+- **Faster PostgreSQL loads:** when child rows need the keys PostgreSQL assigns to their parents, the parents are inserted 32 per statement instead of one at a time. `--output direct --copy` loads eligible tables with `COPY FROM STDIN` in a single transaction. One-off statements no longer churn the prepared statement cache. ([#107](https://github.com/kclaka/seedkit/pull/107))
+- **Lighter sampling:** `seedkit sample` reads one consistent snapshot per table, computes numeric statistics 32 columns per query, and reuses the table's row count instead of recounting it for every column. ([#105](https://github.com/kclaka/seedkit/pull/105))
+
+### Bug fixes
+
+#### Unique values
+
+- A unique integer column without a sequence failed with "retries exhausted" after about 10,000 rows. That includes an `INTEGER PRIMARY KEY` in a PostgreSQL or MySQL schema and any `INTEGER UNIQUE` column. SeedKit now steps through the column's legal range without repeats, and `seedkit plan` blocks a run that asks for more distinct values than the column can hold. ([#104](https://github.com/kclaka/seedkit/pull/104))
+- Unique integers for inferred roles such as quantity, rating and age use their column's full range, as do MySQL `MEDIUMINT` and unsigned columns. ([#109](https://github.com/kclaka/seedkit/pull/109))
+- A unique enum column could receive a value outside the enum, such as `unknown`, which the database rejected. ([#104](https://github.com/kclaka/seedkit/pull/104))
+
+#### CHECK constraints
+
+All of these were fixed in [#111](https://github.com/kclaka/seedkit/pull/111).
+
+- **NULL guards:** a comparison guarded by `IS NULL` on one of its own columns is honored, such as `CHECK (left_on IS NULL OR hired_on < left_on)`. The end date can be empty; otherwise it comes after the start date. ([#110](https://github.com/kclaka/seedkit/issues/110))
+- **Casts:** a comparison through a cast that can reorder values is left to the database instead of being enforced as a numeric order. Examples are a cast to text, a timestamp cast to a date or time, NUMERIC to INTEGER, and MySQL's `UNSIGNED`.
+- **Honest warnings:** `seedkit plan` warns whenever SeedKit can't check a constraint itself, such as a DATE compared with a TIMESTAMP, or columns filled from configured text values. Before, it could report a clean schema while generating rows the database rejected.
+- **PostgreSQL names:** in PostgreSQL schema files, an unquoted name in a `CHECK` refers to the column PostgreSQL resolves it to. `B` means `b` even when the table also has a quoted `"B"`. Guards match names the way each database does.
+
+#### Output
+
+- **Safer files:** output goes to a temporary file that replaces the destination only after the last batch is written, so a failed run no longer leaves a partial file. New files respect your umask, and a replaced file keeps its permissions. ([#108](https://github.com/kclaka/seedkit/pull/108))
+- **CSV cycles:** single-file CSV exports include the final foreign keys of circular relationships. Earlier releases left them empty. ([#107](https://github.com/kclaka/seedkit/pull/107))
+- **Cycle updates in exports:** SQL and COPY exports apply the plan's sequence offset to the updates that complete circular relationships. An update without a target row now fails instead of being written. ([#107](https://github.com/kclaka/seedkit/pull/107))
+- **Progress:** the direct-insert progress bar no longer freezes after a table whose row count isn't a multiple of 100, and completion messages now appear. ([#105](https://github.com/kclaka/seedkit/pull/105))
+
+#### Sampling and error messages
+
+- **Sampling errors:** `seedkit sample` stops with an error naming the table and column when a query fails. Before, it silently left those columns out of the profile. Profiles are written in a stable order and replaced atomically, and SQLite variance is computed around the mean for accuracy. ([#105](https://github.com/kclaka/seedkit/pull/105))
+- **Credentials:** error messages remove credentials, query strings such as `?password=…`, and fragments from database URLs. Direct-insert errors no longer show SQL values. ([#105](https://github.com/kclaka/seedkit/pull/105))
+
+### Compatibility
+
+- **Old locks:** lock files from earlier releases keep their generator version and replay byte for byte with the same schema hash.
+- **New locks:** fresh plans that need the new rules write `domains-v6` locks. That means bounded numeric domains, unique numeric, enum or sampled fields, or the CHECK forms above. Earlier releases can't read these locks, so upgrade teammates and CI together.
+- **Disk space:** large exports to stdout are staged in a temporary file first. Allow disk space for it.
+- **Library API (`seedkit-core`):**
+  - `Column::mysql_unsigned`, `CheckConstraint::released`, and `ParsedCheck::ColumnLessThan`'s `null_guard` and `reordering_cast` are new public fields. Code that builds these types, or matches `ColumnLessThan { left, right }` without `..`, needs updating.
+  - Plan builders accept named inputs; the positional functions remain.
+  - Scenario and existing-parent resolution return `SeedKitError`.
