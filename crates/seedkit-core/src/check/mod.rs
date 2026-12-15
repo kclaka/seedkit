@@ -132,6 +132,9 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         // Released versions could not parse NULL-guarded column orders, and
         // read a reordering cast as a plain order.
         for check in &mut table.check_constraints {
+            if let Some(released) = check.released.take() {
+                check.parsed = Some(released);
+            }
             match &mut check.parsed {
                 Some(crate::schema::types::ParsedCheck::ColumnLessThan {
                     null_guard: true,
@@ -663,6 +666,7 @@ mod tests {
         current.tables["users"].columns["email"].ordinal_position = 2;
         let mut old = current.clone();
         old.tables["users"].check_constraints.push(CheckConstraint {
+            released: None,
             name: Some("2200_16392_2_not_null".into()),
             expression: "email IS NOT NULL".into(),
             parsed: None,
@@ -970,11 +974,13 @@ mod tests {
             .unwrap()
             .check_constraints = vec![
             CheckConstraint {
+                released: None,
                 name: Some("ck_price".to_string()),
                 expression: "price >= 0".to_string(),
                 parsed: None,
             },
             CheckConstraint {
+                released: None,
                 name: Some("ck_qty".to_string()),
                 expression: "quantity > 0".to_string(),
                 parsed: None,
@@ -1088,6 +1094,7 @@ mod tests {
             .unwrap()
             .check_constraints
             .push(CheckConstraint {
+                released: None,
                 name: Some("ck_price".to_string()),
                 expression: "price >= 0".to_string(),
                 parsed: None,

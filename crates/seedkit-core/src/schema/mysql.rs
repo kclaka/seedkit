@@ -165,6 +165,7 @@ impl MySqlIntrospector {
             if let Some(table) = tables.get_mut(&row.get::<String, _>("tbl")) {
                 let parsed = super::checks::mysql_check(&clause, &table.columns);
                 table.check_constraints.push(CheckConstraint {
+                    released: None,
                     name: row.get("name"),
                     parsed,
                     expression: clause,

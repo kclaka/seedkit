@@ -35,7 +35,7 @@ fn literal(expr: &Expr) -> Option<String> {
     }
 }
 
-fn membership(expr: &Expr) -> Option<ParsedCheck> {
+fn membership(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     let (column, list): (_, &[Expr]) = match inner(expr) {
         Expr::In {
             expr,
@@ -66,7 +66,7 @@ fn membership(expr: &Expr) -> Option<ParsedCheck> {
         return None;
     };
     Some(ParsedCheck::InValues {
-        column: name.value.clone(),
+        column: scope.name(name),
         values: list.iter().map(literal).collect::<Option<_>>()?,
     })
 }
@@ -80,10 +80,10 @@ fn parse_expression(dialect: &dyn Dialect, clause: &str) -> Option<Expr> {
     Some(expr)
 }
 
-fn column_name(expr: &Expr) -> Option<String> {
+fn column_ident(expr: &Expr) -> Option<&Ident> {
     match inner(expr) {
-        Expr::Identifier(name) => Some(name.value.clone()),
-        Expr::CompoundIdentifier(parts) => parts.last().map(|p| p.value.clone()),
+        Expr::Identifier(name) => Some(name),
+        Expr::CompoundIdentifier(parts) => parts.last(),
         _ => None,
     }
 }
@@ -99,13 +99,13 @@ enum Bound {
 }
 
 /// `column <op> number` or `number <op> column`.
-fn comparison(expr: &Expr) -> Option<(String, Bound)> {
+fn comparison(expr: &Expr) -> Option<(&Ident, Bound)> {
     let Expr::BinaryOp { left, op, right } = inner(expr) else {
         return None;
     };
-    let (column, value, column_on_left) = match (column_name(left), number(right)) {
+    let (column, value, column_on_left) = match (column_ident(left), number(right)) {
         (Some(column), Some(value)) => (column, value, true),
-        _ => (column_name(right)?, number(left)?, false),
+        _ => (column_ident(right)?, number(left)?, false),
     };
     let bound = match (op, column_on_left) {
         (BinaryOperator::Gt, true) | (BinaryOperator::Lt, false) => Bound::Low(value, false),
@@ -121,7 +121,7 @@ fn comparison(expr: &Expr) -> Option<(String, Bound)> {
 /// column joined by `AND` (PostgreSQL stores `BETWEEN` that way). Exclusive
 /// bounds become the nearest inclusive value, so integer columns round
 /// inward.
-fn range(expr: &Expr) -> Option<ParsedCheck> {
+fn range(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     match inner(expr) {
         Expr::Between {
             expr,
@@ -129,7 +129,7 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
             low,
             high,
         } => Some(ParsedCheck::Between {
-            column: column_name(expr)?,
+            column: scope.name(column_ident(expr)?),
             low: number(low)?,
             high: number(high)?,
         }),
@@ -140,9 +140,12 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
         } => {
             let (column, first) = comparison(left)?;
             let (other, second) = comparison(right)?;
-            if column != other {
+            // Released generators compared the names as written. Keep that,
+            // so both readings parse the same checks.
+            if column.value != other.value {
                 return None;
             }
+            let column = scope.name(column);
             let (low, high) = match (first, second) {
                 (Bound::Low(l, li), Bound::High(h, hi))
                 | (Bound::High(h, hi), Bound::Low(l, li)) => (
@@ -155,6 +158,7 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
         }
         _ => {
             let (column, bound) = comparison(expr)?;
+            let column = scope.name(column);
             Some(match bound {
                 Bound::Low(value, true) => ParsedCheck::GreaterThanOrEqual { column, value },
                 Bound::Low(value, false) => ParsedCheck::GreaterThan { column, value },
@@ -171,6 +175,8 @@ fn range(expr: &Expr) -> Option<ParsedCheck> {
 pub(super) struct Scope<'a> {
     pub database: DatabaseType,
     pub columns: Option<&'a IndexMap<String, Column>>,
+    /// Name columns as released generators did: as written.
+    pub released: bool,
 }
 
 impl<'a> Scope<'a> {
@@ -178,6 +184,24 @@ impl<'a> Scope<'a> {
         Self {
             database,
             columns: Some(columns),
+            released: false,
+        }
+    }
+
+    /// The same table, read as released generators read it.
+    pub fn released(self) -> Self {
+        Self {
+            released: true,
+            ..self
+        }
+    }
+
+    /// The name a check records for a column reference.
+    fn name(self, column: &Ident) -> String {
+        if self.released {
+            column.value.clone()
+        } else {
+            self.resolved(column)
         }
     }
 
@@ -342,8 +366,8 @@ fn order_operands<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, &'e Id
 fn column_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     let (left, right, reordering_cast) = order_operands(expr, scope)?;
     Some(ParsedCheck::ColumnLessThan {
-        left: left.value.clone(),
-        right: right.value.clone(),
+        left: scope.name(left),
+        right: scope.name(right),
         null_guard: false,
         reordering_cast,
     })
@@ -408,15 +432,15 @@ fn guarded_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
             }))
         })
         .then(|| ParsedCheck::ColumnLessThan {
-            left: scope.resolved(left),
-            right: scope.resolved(right),
+            left: scope.name(left),
+            right: scope.name(right),
             null_guard: true,
             reordering_cast: false,
         })
 }
 
 /// `length(column) > N`, or `char_length` / `character_length`.
-fn min_length(expr: &Expr) -> Option<ParsedCheck> {
+fn min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     let Expr::BinaryOp {
         left,
         op: BinaryOperator::Gt,
@@ -441,18 +465,18 @@ fn min_length(expr: &Expr) -> Option<ParsedCheck> {
         return None;
     };
     Some(ParsedCheck::MinLength {
-        column: column_name(arg)?,
+        column: scope.name(column_ident(arg)?),
         min: literal(right)?.parse().ok()?,
     })
 }
 
 /// Interpret a parsed CHECK expression, if generation can honor it.
 pub(super) fn parse_check_expr(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
-    membership(expr)
-        .or_else(|| range(expr))
+    membership(expr, scope)
+        .or_else(|| range(expr, scope))
         .or_else(|| column_order(expr, scope))
         .or_else(|| guarded_order(expr, scope))
-        .or_else(|| min_length(expr))
+        .or_else(|| min_length(expr, scope))
 }
 
 /// Parse a CHECK expression as a database renders it.
@@ -593,6 +617,7 @@ pub(super) fn sqlite_checks(
     column_checks
         .chain(table_checks)
         .map(|(name, expr)| CheckConstraint {
+            released: None,
             name: name.map(|n| n.value.clone()),
             expression: expr.to_string(),
             parsed: parse_check_expr(expr, Scope::new(DatabaseType::SQLite, columns)),
@@ -609,6 +634,7 @@ mod tests {
         Scope {
             database,
             columns: None,
+            released: false,
         }
     }
     #[test]

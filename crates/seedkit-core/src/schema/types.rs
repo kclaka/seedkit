@@ -484,10 +484,16 @@ pub struct CheckConstraint {
     pub expression: String,
     /// Parsed representation of the check constraint, if parseable.
     pub parsed: Option<ParsedCheck>,
+    /// How released generators read the check, where that differs. In a
+    /// PostgreSQL schema file they kept an unquoted name's case, so `B`
+    /// meant the column "B" rather than b. Their locks replay with this
+    /// reading, and the schema hash uses it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub released: Option<ParsedCheck>,
 }
 
 /// Simple parsed representation of common CHECK constraints.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub enum ParsedCheck {
     /// column >= value
     GreaterThanOrEqual { column: String, value: f64 },

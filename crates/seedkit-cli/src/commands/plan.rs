@@ -332,8 +332,8 @@ impl Report {
             }
         }
         if table.check_constraints.iter().any(|c| {
-            c.parsed
-                .as_ref()
+            plan.generator_version
+                .rule(c)
                 .is_none_or(|p| !selected.honors(table, p, plan.generator_version))
         }) {
             self.warnings.push(format!(

@@ -376,6 +376,7 @@ impl PostgresIntrospector {
             if let Some(table) = tables.get_mut(&table_name) {
                 let parsed = parse_check_constraint(&check_clause, &table.columns);
                 table.check_constraints.push(CheckConstraint {
+                    released: None,
                     name: Some(constraint_name),
                     expression: check_clause,
                     parsed,

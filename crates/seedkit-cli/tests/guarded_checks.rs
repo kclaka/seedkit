@@ -328,3 +328,32 @@ fn postgres_unquoted_operands_fold_to_their_column() {
         assert!(row["a"].as_i64() < row["b"].as_i64(), "{row}");
     }
 }
+
+const COLLIDING: &str = r#"CREATE TABLE staff (a INTEGER NOT NULL, b INTEGER, "B" INTEGER, CHECK (a < B), CHECK (B > 0));"#;
+
+#[test]
+fn released_locks_keep_their_reading_of_unquoted_names() {
+    // v2.6.0 read B as the column "B". Old locks keep doing so.
+    assert_released(
+        COLLIDING,
+        "postgres",
+        "91d65e0ab0f13ca1ebb03d50ae39a751e8d48202e09aba7334b01f10508f2ba4",
+        "63391942e42a9e0ff3defcf788d9a03e00a3eef4ada90dd3a8fb69ea5db3ab4f",
+        "7d629b87d72a70784a3fc892ddd91d7da8cf9bb50a9d026fba84b9bf47e4b069",
+    );
+}
+
+#[test]
+fn fresh_plans_read_unquoted_postgres_names_as_the_database_does() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(dir.path().join("schema.sql"), COLLIDING).unwrap();
+    let data: Value = serde_json::from_slice(&generate(&dir, "postgres", "json")).unwrap();
+    let rows = data["staff"].as_array().unwrap();
+    let set: Vec<_> = rows.iter().filter(|r| !r["b"].is_null()).collect();
+    assert!(set.len() > 50, "{} values of b", set.len());
+    for row in set {
+        let (a, b) = (row["a"].as_i64().unwrap(), row["b"].as_i64().unwrap());
+        assert!(a < b && b > 0, "{row}");
+    }
+    assert_eq!(lock(&dir)["generator_version"], "domains-v6");
+}

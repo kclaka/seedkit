@@ -356,7 +356,7 @@ pub(super) fn failed_check<'a>(
     version: GeneratorVersion,
 ) -> Option<&'a str> {
     table.check_constraints.iter().find_map(|check| {
-        let parsed = check.parsed.as_ref().filter(|p| version.enforces(p))?;
+        let parsed = version.rule(check)?;
         let failed = match parsed {
             ParsedCheck::ColumnLessThan { left, right, .. } => {
                 match (row.get(left)?, row.get(right)?) {

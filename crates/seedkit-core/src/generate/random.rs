@@ -52,6 +52,19 @@ impl GeneratorVersion {
         }
     }
 
+    /// The reading of a check this generator applies, if it enforces one.
+    /// Released generators keep the reading their locks were made with.
+    pub fn rule(
+        self,
+        check: &crate::schema::types::CheckConstraint,
+    ) -> Option<&crate::schema::types::ParsedCheck> {
+        let reading = match self {
+            Self::DomainsV6 => check.parsed.as_ref(),
+            _ => check.released.as_ref().or(check.parsed.as_ref()),
+        };
+        reading.filter(|p| self.enforces(p))
+    }
+
     pub(crate) fn legacy() -> Self {
         Self::SequentialV1
     }

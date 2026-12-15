@@ -740,11 +740,18 @@ fn enum_labels(members: &[EnumMember]) -> Vec<String> {
 }
 
 fn check_constraint(name: Option<String>, expr: &Expr, scope: Scope) -> CheckConstraint {
-    let expression = expr.to_string();
+    let parsed = super::checks::parse_check_expr(expr, scope);
+    // Released generators kept an unquoted PostgreSQL name's case. Record
+    // their reading only where it names a different column.
+    let released = (scope.database == DatabaseType::PostgreSQL)
+        .then(|| super::checks::parse_check_expr(expr, scope.released()))
+        .flatten()
+        .filter(|reading| parsed.as_ref() != Some(reading));
     CheckConstraint {
         name,
-        parsed: super::checks::parse_check_expr(expr, scope),
-        expression,
+        expression: expr.to_string(),
+        parsed,
+        released,
     }
 }
 
@@ -847,6 +854,54 @@ mod tests {
 
     fn parse(sql: &str, db: DatabaseType) -> DatabaseSchema {
         parse_schema(sql, db, "app", "public").unwrap()
+    }
+
+    #[test]
+    fn postgres_checks_fold_unquoted_names_and_keep_the_released_reading() {
+        // PostgreSQL folds unquoted B to b. "B" is another column.
+        let schema = parse(
+            r#"CREATE TABLE staff (a INTEGER NOT NULL, b INTEGER, "B" INTEGER,
+               CHECK (a < B), CHECK (B > 0), CHECK ("B" < 9));"#,
+            DatabaseType::PostgreSQL,
+        );
+        let checks: Vec<_> = schema.tables["staff"]
+            .check_constraints
+            .iter()
+            .map(|c| (c.parsed.clone(), c.released.clone()))
+            .collect();
+        let order = |right: &str| ParsedCheck::ColumnLessThan {
+            left: "a".into(),
+            right: right.into(),
+            null_guard: false,
+            reordering_cast: false,
+        };
+        let above = |column: &str| ParsedCheck::GreaterThan {
+            column: column.into(),
+            value: 0.0,
+        };
+        assert_eq!(
+            checks,
+            [
+                (Some(order("b")), Some(order("B"))),
+                (Some(above("b")), Some(above("B"))),
+                // A quoted name already meant its own column.
+                (
+                    Some(ParsedCheck::LessThan {
+                        column: "B".into(),
+                        value: 9.0
+                    }),
+                    None
+                ),
+            ]
+        );
+        // Without a "B" column, released generators also reached b.
+        let plain = parse(
+            "CREATE TABLE t (a INTEGER, b INTEGER, CHECK (a < B));",
+            DatabaseType::PostgreSQL,
+        );
+        let check = &plain.tables["t"].check_constraints[0];
+        assert_eq!(check.parsed, Some(order("b")));
+        assert_eq!(check.released, None);
     }
 
     #[test]

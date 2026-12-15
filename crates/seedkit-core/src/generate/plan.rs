@@ -579,10 +579,12 @@ impl GenerationPlan {
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
                     // A guarded order the engine can compare, which released
-                    // generators left to the database, or an order through a
-                    // reordering cast, which they compared incorrectly.
+                    // generators left to the database, an order through a
+                    // reordering cast, which they compared incorrectly, or a
+                    // check they read with another column's name.
                     t.check_constraints.iter().any(|check| {
-                        matches!(&check.parsed, Some(ParsedCheck::ColumnLessThan {
+                        check.released.is_some()
+                            || matches!(&check.parsed, Some(ParsedCheck::ColumnLessThan {
                             left,
                             right,
                             null_guard: true,
@@ -874,10 +876,8 @@ impl GenerationPlan {
                     .check_constraints
                     .iter()
                     .filter_map(|cc| {
-                        cc.parsed.as_ref().and_then(|p| {
-                            if generator_version.enforces(p)
-                                && check_applies_to_column(p, col_name, schema.database_type)
-                            {
+                        generator_version.rule(cc).and_then(|p| {
+                            if check_applies_to_column(p, col_name, schema.database_type) {
                                 Some(p.clone())
                             } else {
                                 None
