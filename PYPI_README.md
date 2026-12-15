@@ -1,16 +1,14 @@
 # SeedKit
 
-**Realistic seed data for PostgreSQL, MySQL, and SQLite.**
+**Generate realistic test data from your schema without writing a seed script.**
 
 [Documentation](https://seedkit.org) | [Quick start](https://seedkit.org/start/quick-start/) | [Commands](https://seedkit.org/reference/cli/) | [Source](https://github.com/kclaka/seedkit)
 
-SeedKit uses foreign keys, unique constraints, supported `CHECK` expressions and enum labels in your schema to generate related rows. The database still checks the final rows. Commit `seedkit.lock` to reproduce the same rows and timestamps on another machine.
+SeedKit is an open-source command-line tool for **PostgreSQL, MySQL, and SQLite**. It generates related rows from a database schema, SQL file, [Prisma models](https://seedkit.org/guides/seed-prisma/), or [Drizzle tables](https://seedkit.org/guides/seed-drizzle/).
 
-**New in 2.7.0:** exports and direct loads take about half the time and a fraction of the memory, unique integer keys no longer stop at 10,000 rows, and checks such as `CHECK (end IS NULL OR start < end)` are honored. See the [changelog](https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md).
+Testing a checkout page? SeedKit can create customers with unique emails, link each order to a customer, and pick a status and total within the limits your schema sets. You can start with an empty database without copying production data.
 
-```console
-$ seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
-```
+Commit `seedkit.lock` so teammates and CI can replay the same generated rows and timestamps.
 
 ## Install
 
@@ -24,22 +22,23 @@ The wheel contains a native binary, so no Rust toolchain is needed. SeedKit is a
 
 ## Quick start
 
+Point SeedKit at a development database. You can also set `DATABASE_URL` in your environment or a `.env` file and omit `--db`.
+
 ```sh
-# See how SeedKit reads your schema
-seedkit introspect --db postgres://localhost/myapp
+# See dependencies, row counts, and constraint warnings
+seedkit plan --db postgres://localhost/myapp --rows 1000
 
-# Preview a few generated rows per table
-seedkit preview --db postgres://localhost/myapp
+# Inspect a few rows without inserting them
+seedkit preview --db postgres://localhost/myapp --rows 1000
 
-# Write 1,000 rows per table to a SQL file, or insert them directly
+# Write a SQL file and save the generation settings in seedkit.lock
 seedkit generate --db postgres://localhost/myapp --rows 1000 --output seed.sql
-seedkit generate --db postgres://localhost/myapp --rows 1000 --output direct
 
-# No database running? Read the schema from a file
-seedkit generate --schema-file schema.sql --dialect postgres --output seed.sql
+# Reproduce the export from the same schema
+seedkit generate --db postgres://localhost/myapp --from-lock --output replay.sql
 ```
 
-SeedKit also reads `DATABASE_URL` from the environment or a `.env` file, so `--db` is usually optional. The [quick start](https://seedkit.org/start/quick-start/) walks through a full example.
+To insert those rows directly into an empty development database, use `seedkit seed --db postgres://localhost/myapp --locked`. If you already have data, inspect what a reset would delete with `seedkit reset --db postgres://localhost/myapp --dry-run`.
 
 Using [Prisma](https://seedkit.org/guides/seed-prisma/)? With Node.js and the Prisma CLI installed in your project, run `seedkit preview --from prisma` to inspect related rows without connecting to a database. SeedKit 2.6.0 and later include a [Prisma 8 preview](https://seedkit.org/guides/seed-prisma/#prisma-8-contracts) that loads the project configuration and contract. Use it in trusted projects.
 
@@ -47,23 +46,19 @@ Using [Drizzle](https://seedkit.org/guides/seed-drizzle/)? With Node.js 22.14 or
 
 ## What it handles
 
-- **Foreign keys.** Parent rows are inserted before the rows that reference them, and circular references are completed with deferred `UPDATE`s.
-- **Constraints.** Unique columns and indexes, `CHECK` lists and ranges, enum types, and column lengths.
-- **Realistic values.** SeedKit infers [semantic types](https://seedkit.org/reference/semantic-types/) from column names and keeps related values consistent. A city sits in its state, and `created_at` comes before `updated_at`.
-- **Reproducible data.** `seedkit.lock` records the seed and settings, so `--from-lock` gives teammates and CI the same rows.
-- **Control when you need it.** Per-column value lists, patterns, ranges, and NULL rates in [`seedkit.toml`](https://seedkit.org/guides/configuration/#editor-support), plus locales, named scenarios, and distributions sampled from production.
-- **Any output.** SQL, PostgreSQL `COPY`, JSON, CSV, or direct inserts. SQL, `COPY`, and direct inserts run in one transaction, so a failure leaves the database as it was.
-- **CI checks.** `seedkit check` fails a build when the schema drifts from the lock file.
+- **Relationships.** SeedKit inserts parent rows first and can resolve circular references through nullable foreign keys with deferred updates.
+- **Constraints.** SeedKit uses unique indexes, enums, column lengths, and supported `CHECK` expressions. `seedkit plan` warns about checks it can't evaluate. The database validates the final rows.
+- **Realistic values.** SeedKit [recognizes column names](https://seedkit.org/reference/semantic-types/) and keeps related fields consistent, such as a name and email address.
+- **Custom data.** Set value lists, patterns, ranges, locales, and NULL rates in [`seedkit.toml`](https://seedkit.org/guides/configuration/). You can also [sample distributions](https://seedkit.org/guides/production-like-test-data/).
+- **Output.** Export SQL, PostgreSQL `COPY`, JSON, or CSV, or insert rows directly in a transaction.
+- **CI.** [Replay a lock file](https://seedkit.org/guides/reproducible-seed-data/) and run `seedkit check` to catch schema changes that affect your test data.
 
 ## Documentation
 
-The full documentation is at **[seedkit.org](https://seedkit.org)**. Good places to start:
-
-- [How it works](https://seedkit.org/start/how-it-works/): what SeedKit does with each part of a schema
-- [Configuration file](https://seedkit.org/guides/configuration/): connection settings, row counts, and per-table options
-- [Column generators](https://seedkit.org/guides/column-generators/): control the values of any column
-- [Continuous integration](https://seedkit.org/guides/seed-database-in-ci/): drift checks and seeded test databases
-- [Command reference](https://seedkit.org/reference/cli/): every command and flag
+- [Quick start](https://seedkit.org/start/quick-start/) and [how it works](https://seedkit.org/start/how-it-works/)
+- [Generate data from a SQL file](https://seedkit.org/guides/generate-data-from-sql-schema/) or [customize column values](https://seedkit.org/guides/column-generators/)
+- [Seed a database in CI](https://seedkit.org/guides/seed-database-in-ci/) and [browse all commands](https://seedkit.org/reference/cli/)
+- [What's new in 2.7.0](https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md) covers faster exports and direct loads, large sets of unique integers, and nullable ordering checks.
 
 ## Contributing
 
@@ -71,7 +66,7 @@ Bug reports and pull requests are welcome. [CONTRIBUTING.md](https://github.com/
 
 ## Support
 
-SeedKit is free and open source, developed by [Kenny Igbechi](https://github.com/kclaka). If it saves you time, consider [sponsoring the project](https://github.com/sponsors/kclaka).
+SeedKit is free and open source, developed by [Kenny Igbechi](https://github.com/kclaka). If SeedKit saves you time, [star it on GitHub](https://github.com/kclaka/seedkit) to help others find it or [sponsor development](https://github.com/sponsors/kclaka).
 
 ## License
 

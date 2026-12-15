@@ -7,21 +7,33 @@ myst:
 
 # Seed a Prisma project
 
+SeedKit reads your Prisma models and creates related test data without a custom seed script. For example, you can give every user four posts and every post two comments, then pin the first user’s email so your tests can find that account.
+
 ```{note}
 SeedKit 2.4.0 and later support the Prisma 5, 6 and 7 workflow below. If you use the Prisma 8 release candidate, see [Prisma 8 contracts](#prisma-8-contracts). To try the workflow in a separate project, use the [SQLite example](https://github.com/kclaka/seedkit/tree/main/examples/prisma).
 ```
 
-In a Prisma 5–7 project with a migrated, empty development database, run these commands from the directory containing `package.json`.
+## Preview your data
+
+In a trusted Prisma 5–7 project, run these commands from the directory containing `package.json`. You can preview the rows before creating a database.
 
 ```sh
 npm install -D @seed-kit/cli
 npx seedkit init
+npx seedkit preview
+```
+
+[`init`](/reference/cli/init.md) finds the schema, suggests a small fixture, and shows the row counts and files it would change. It tests the starter in memory before asking for confirmation. If a `User` has many `posts` and each post has many `comments`, the starter can give you 3 users, 9 posts and 18 comments. [Customize the counts and pin a user](#save-a-fixture-your-tests-can-use) in `seedkit.toml`.
+
+## Seed a development database
+
+After running your migrations, check that your datasource points to an empty development database. To **insert the rows**, run the seed command that SeedKit configured.
+
+```sh
 npx prisma db seed
 ```
 
-[`init`](/reference/cli/init.md) finds the schema, suggests a small fixture, and shows the row counts and files it would change. It tests the starter in memory before asking for confirmation. If a `User` has many `posts` and each post has many `comments`, the starter can give you 3 users, 9 posts and 18 comments.
-
-The last command **inserts rows** through the configured seed command. Check your datasource first. If you already have a seed script, SeedKit keeps it. Run `npx seedkit seed` separately in that case.
+If you already have a seed script, `init` keeps it. Use `npx seedkit seed` to run SeedKit separately.
 
 Commit `seedkit.toml` and `seedkit.lock` after the first seed. The starter saves both the seed and the setup date in UTC. When teammates seed fresh databases with the same schema and fixture, their generated timestamps agree and the lock stays untouched. Editing the fixture changes the next run. For strict replay, use [locked seeding in CI](#replay-in-ci).
 
