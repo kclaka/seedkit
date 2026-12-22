@@ -2,7 +2,9 @@
 
 Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
 
-## Unreleased
+## 2.8.0 — 2026-12-22
+
+SeedKit 2.8.0 adds a browser playground and fixes the failures found by testing 2.7.0 against deliberately awkward PostgreSQL, MySQL and SQLite schemas. Existing lock files replay byte for byte. The fixes are in [#114](https://github.com/kclaka/seedkit/pull/114) and the playground in [#136](https://github.com/kclaka/seedkit/pull/136).
 
 ### Bug fixes
 

@@ -35,7 +35,7 @@ body:
     attributes:
       label: SeedKit version
       description: Output of `seedkit --version`.
-      placeholder: seedkit 2.7.0
+      placeholder: seedkit 2.8.0
     validations:
       required: true
   - type: dropdown
