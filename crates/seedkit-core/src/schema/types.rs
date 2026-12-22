@@ -490,6 +490,12 @@ pub struct CheckConstraint {
     /// reading, and the schema hash uses it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub released: Option<ParsedCheck>,
+    /// A reading only checks-v7 and later generators apply, for a check
+    /// `parsed` leaves to the database: a column order that allows equal
+    /// values, or a minimum length written with `>=`. Released locks replay
+    /// without it, and the schema hash ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extended: Option<ParsedCheck>,
 }
 
 /// Simple parsed representation of common CHECK constraints.
@@ -526,6 +532,10 @@ pub enum ParsedCheck {
         /// they apply that rule, and the schema hash ignores the flag.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         reordering_cast: bool,
+        /// `left <= right`: equal values pass. Only an extended reading
+        /// sets this.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        or_equal: bool,
     },
 }
 

@@ -358,19 +358,31 @@ pub(super) fn failed_check<'a>(
     table.check_constraints.iter().find_map(|check| {
         let parsed = version.rule(check)?;
         let failed = match parsed {
-            ParsedCheck::ColumnLessThan { left, right, .. } => {
-                match (row.get(left)?, row.get(right)?) {
-                    (Value::Int(a), Value::Int(b)) => a >= b,
-                    (Value::Float(a), Value::Float(b)) => a >= b,
-                    (Value::Int(a), Value::Float(b)) => *a as f64 >= *b,
-                    (Value::Float(a), Value::Int(b)) => *a >= *b as f64,
-                    (Value::Date(a), Value::Date(b)) => a >= b,
+            ParsedCheck::ColumnLessThan {
+                left,
+                right,
+                or_equal,
+                ..
+            } => {
+                use std::cmp::Ordering;
+                let order = match (row.get(left)?, row.get(right)?) {
+                    (Value::Int(a), Value::Int(b)) => Some(a.cmp(b)),
+                    (Value::Float(a), Value::Float(b)) => a.partial_cmp(b),
+                    (Value::Int(a), Value::Float(b)) => (*a as f64).partial_cmp(b),
+                    (Value::Float(a), Value::Int(b)) => a.partial_cmp(&(*b as f64)),
+                    (Value::Date(a), Value::Date(b)) => Some(a.cmp(b)),
                     (Value::Timestamp(a), Value::Timestamp(b)) => {
-                        a.and_utc().timestamp() >= b.and_utc().timestamp()
+                        Some(a.and_utc().timestamp().cmp(&b.and_utc().timestamp()))
                     }
-                    (Value::Time(a), Value::Time(b)) => a >= b,
+                    (Value::Time(a), Value::Time(b)) => Some(a.cmp(b)),
                     // Only the database knows the collation for text comparisons.
-                    _ => false,
+                    _ => return None,
+                };
+                match order {
+                    Some(Ordering::Less) => false,
+                    Some(Ordering::Equal) => !or_equal,
+                    // An unordered pair (NaN) fails a strict order, as before.
+                    Some(Ordering::Greater) | None => true,
                 }
             }
             ParsedCheck::MinLength { column, min } => {
@@ -485,7 +497,7 @@ impl<'a> Layout<'a> {
                     table_plan.table_name, c.column_name
                 ),
             };
-            if version == GeneratorVersion::DomainsV6
+            if version.uses_domains_v6()
                 && matches!(c.strategy, GenerationStrategy::Range { .. })
                 && ticks.is_none()
             {
@@ -499,13 +511,11 @@ impl<'a> Layout<'a> {
                 GenerationStrategy::UniqueInteger { domain, offset } => {
                     Some((domain.ok_or_else(no_value)?, *offset))
                 }
-                GenerationStrategy::Range { .. }
-                    if unique && version == GeneratorVersion::DomainsV6 =>
-                {
+                GenerationStrategy::Range { .. } if unique && version.uses_domains_v6() => {
                     Some((ticks.ok_or_else(no_value)?, key_offset()))
                 }
                 GenerationStrategy::EnumValue { values }
-                    if unique && version == GeneratorVersion::DomainsV6 && !values.is_empty() =>
+                    if unique && version.uses_domains_v6() && !values.is_empty() =>
                 {
                     Some((
                         super::numeric::Ticks {
@@ -786,7 +796,7 @@ fn generate_field(
         GenerationStrategy::Pattern(pattern) => {
             return Ok(Value::String(Cow::Owned(pattern.sample(rng, index))))
         }
-        GenerationStrategy::Range { .. } if version == GeneratorVersion::DomainsV6 => {
+        GenerationStrategy::Range { .. } if version.uses_domains_v6() => {
             return Ok(field.ticks.expect("validated range").sample(rng))
         }
         GenerationStrategy::Range { min, max, decimals } => {
@@ -809,7 +819,7 @@ fn generate_field(
                 col_plan.semantic_type,
                 rng,
                 index,
-                if version == GeneratorVersion::DomainsV6 {
+                if version.uses_domains_v6() {
                     &[]
                 } else {
                     &col_plan.check_constraints
@@ -1014,7 +1024,7 @@ impl Cell<'_> {
             return Ok(value);
         }
         // V1–V5 must consume the historical provider draws on replay.
-        if self.settings.version != GeneratorVersion::DomainsV6
+        if !self.settings.version.uses_domains_v6()
             && matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
         {
             for _ in 0..BOUNDED_RETRIES {
@@ -1083,7 +1093,7 @@ impl Cell<'_> {
                             target_column: referenced_column.clone(),
                         })?,
                     GenerationStrategy::Distribution { distribution }
-                        if self.settings.version == GeneratorVersion::DomainsV6 =>
+                        if self.settings.version.uses_domains_v6() =>
                     {
                         self.store(fit_length(
                             sample_distribution(distribution, &self.field.weights, rng),
@@ -1091,7 +1101,7 @@ impl Cell<'_> {
                         ))
                     }
                     GenerationStrategy::EnumValue { values }
-                        if self.settings.version == GeneratorVersion::DomainsV6 =>
+                        if self.settings.version.uses_domains_v6() =>
                     {
                         Value::String(values[rng.random_range(0..values.len())].clone().into())
                     }
@@ -1198,7 +1208,7 @@ fn generate_row_candidate(
     let record = table_plan.records.get(row_index);
     for (i, col_plan) in table_plan.column_plans.iter().enumerate() {
         if let Some(value) = record.and_then(|r| r.get(&col_plan.column_name)) {
-            if version == GeneratorVersion::DomainsV6
+            if version.uses_domains_v6()
                 && layout.fields[i].bounds.is_some_and(|b| outside(value, b))
             {
                 return Err(SeedKitError::Config {

@@ -277,8 +277,7 @@ impl Report {
         let name = &table.name;
         for c in &selected.column_plans {
             let range = matches!(c.strategy, GenerationStrategy::Range { .. })
-                && plan.generator_version
-                    == seedkit_core::generate::random::GeneratorVersion::DomainsV6;
+                && plan.generator_version.uses_domains_v6();
             let ticks = c.range_ticks(&table.columns[&c.column_name]);
             if range && ticks.is_none() {
                 self.errors.push(format!(

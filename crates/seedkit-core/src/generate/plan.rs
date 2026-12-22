@@ -150,6 +150,27 @@ fn order_kind(data_type: &DataType) -> Option<OrderKind> {
 }
 
 /// Both columns store values the engine can order against each other.
+/// Whether the table needs a rule only checks-v7 applies: an extended
+/// reading of a check that the engine can compare, or a column type that
+/// generator fills in its own syntax. Other plans keep a generator that
+/// earlier releases can replay.
+fn needs_checks_v7(table: &Table, database: DatabaseType) -> bool {
+    table
+        .check_constraints
+        .iter()
+        .any(|check| match &check.extended {
+            Some(ParsedCheck::ColumnLessThan { left, right, .. }) => orderable(table, left, right),
+            Some(_) => true,
+            None => false,
+        })
+        || table.columns.values().any(|column| {
+            !column.is_generated
+                && !column.is_auto_increment
+                && crate::generate::typed::TypedFallback::since_checks_v7(column, database)
+                    .is_some()
+        })
+}
+
 fn orderable(table: &Table, left: &str, right: &str) -> bool {
     let kind = |name| {
         table
@@ -577,6 +598,13 @@ impl GenerationPlan {
             if insertion_order
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
+                .any(|t| needs_checks_v7(t, schema.database_type))
+            {
+                return GeneratorVersion::ChecksV7;
+            }
+            if insertion_order
+                .iter()
+                .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
                     // A guarded order the engine can compare, which released
                     // generators left to the database, an order through a
@@ -672,7 +700,8 @@ impl GenerationPlan {
                             GeneratorVersion::RatiosV3
                             | GeneratorVersion::ConstraintsV4
                             | GeneratorVersion::SemanticsV5
-                            | GeneratorVersion::DomainsV6 => {
+                            | GeneratorVersion::DomainsV6
+                            | GeneratorVersion::ChecksV7 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))
@@ -865,7 +894,15 @@ impl GenerationPlan {
                     generated @ (GenerationStrategy::SemanticProvider
                     | GenerationStrategy::Correlated { .. }
                     | GenerationStrategy::NumericFallback(_)) => {
-                        crate::generate::typed::TypedFallback::for_column(column, &schema.enums)
+                        use crate::generate::typed::TypedFallback;
+                        TypedFallback::for_column(column, &schema.enums)
+                            .or_else(|| {
+                                (generator_version == GeneratorVersion::ChecksV7)
+                                    .then(|| {
+                                        TypedFallback::since_checks_v7(column, schema.database_type)
+                                    })
+                                    .flatten()
+                            })
                             .map_or(generated, GenerationStrategy::Typed)
                     }
                     other => other,
@@ -926,7 +963,7 @@ impl GenerationPlan {
                     strategy
                 };
 
-                let strategy = if generator_version == GeneratorVersion::DomainsV6
+                let strategy = if generator_version.uses_domains_v6()
                     && single_key(table, column)
                     && !table.unique_constraints.iter().any(|u| {
                         u.columns.as_slice() == [col_name.as_str()] && u.predicate.is_some()

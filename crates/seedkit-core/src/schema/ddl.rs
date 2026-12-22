@@ -750,6 +750,7 @@ fn check_constraint(name: Option<String>, expr: &Expr, scope: Scope) -> CheckCon
     CheckConstraint {
         name,
         expression: expr.to_string(),
+        extended: super::checks::extended_check_expr(expr, scope),
         parsed,
         released,
     }
@@ -874,6 +875,7 @@ mod tests {
             right: right.into(),
             null_guard: false,
             reordering_cast: false,
+            or_equal: false,
         };
         let above = |column: &str| ParsedCheck::GreaterThan {
             column: column.into(),

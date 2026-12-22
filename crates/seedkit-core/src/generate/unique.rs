@@ -318,7 +318,7 @@ impl Key {
     fn single(value: &Value, version: GeneratorVersion) -> Self {
         match value {
             Value::Int(i) => Self::Int(*i),
-            Value::Float(f) if version == GeneratorVersion::DomainsV6 => {
+            Value::Float(f) if version.uses_domains_v6() => {
                 Self::Real(if *f == 0.0 { 0 } else { f.to_bits() })
             }
             Value::Float(f) => Self::Text(format!("{f:.10}").into_boxed_str()),

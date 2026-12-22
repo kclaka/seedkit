@@ -132,6 +132,8 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         // Released versions could not parse NULL-guarded column orders, and
         // read a reordering cast as a plain order.
         for check in &mut table.check_constraints {
+            // Released versions could not parse extended readings either.
+            check.extended = None;
             if let Some(released) = check.released.take() {
                 check.parsed = Some(released);
             }
@@ -667,6 +669,7 @@ mod tests {
         let mut old = current.clone();
         old.tables["users"].check_constraints.push(CheckConstraint {
             released: None,
+            extended: None,
             name: Some("2200_16392_2_not_null".into()),
             expression: "email IS NOT NULL".into(),
             parsed: None,
@@ -975,12 +978,14 @@ mod tests {
             .check_constraints = vec![
             CheckConstraint {
                 released: None,
+                extended: None,
                 name: Some("ck_price".to_string()),
                 expression: "price >= 0".to_string(),
                 parsed: None,
             },
             CheckConstraint {
                 released: None,
+                extended: None,
                 name: Some("ck_qty".to_string()),
                 expression: "quantity > 0".to_string(),
                 parsed: None,
@@ -1095,6 +1100,7 @@ mod tests {
             .check_constraints
             .push(CheckConstraint {
                 released: None,
+                extended: None,
                 name: Some("ck_price".to_string()),
                 expression: "price >= 0".to_string(),
                 parsed: None,

@@ -374,9 +374,13 @@ impl PostgresIntrospector {
             let check_clause: String = row.get("check_clause");
 
             if let Some(table) = tables.get_mut(&table_name) {
-                let parsed = parse_check_constraint(&check_clause, &table.columns);
+                let (parsed, extended) = super::checks::parse_readings(
+                    super::checks::Scope::new(DatabaseType::PostgreSQL, &table.columns),
+                    &check_clause,
+                );
                 table.check_constraints.push(CheckConstraint {
                     released: None,
+                    extended,
                     name: Some(constraint_name),
                     expression: check_clause,
                     parsed,
@@ -463,6 +467,7 @@ impl SchemaIntrospector for PostgresIntrospector {
 }
 
 /// Parse simple CHECK constraint expressions into structured form.
+#[cfg(test)]
 pub(super) fn parse_check_constraint(
     expr: &str,
     columns: &IndexMap<String, super::types::Column>,

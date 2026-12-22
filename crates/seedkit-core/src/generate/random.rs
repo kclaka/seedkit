@@ -20,18 +20,26 @@ pub enum GeneratorVersion {
     /// column orders written with `IS NULL` guards.
     #[default]
     DomainsV6,
+    /// Apply the checks released generators left to the database: column
+    /// orders that allow equal values and minimum lengths written with `>=`.
+    ChecksV7,
 }
 
 impl GeneratorVersion {
     pub fn uses_constraints(self) -> bool {
         matches!(
             self,
-            Self::ConstraintsV4 | Self::SemanticsV5 | Self::DomainsV6
+            Self::ConstraintsV4 | Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7
         )
     }
 
     pub fn uses_semantics_v5(self) -> bool {
-        matches!(self, Self::SemanticsV5 | Self::DomainsV6)
+        matches!(self, Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7)
+    }
+
+    /// Bounded numeric domains and independently keyed field streams.
+    pub fn uses_domains_v6(self) -> bool {
+        matches!(self, Self::DomainsV6 | Self::ChecksV7)
     }
 
     /// Whether generation applies a parsed check. Released generators left
@@ -44,10 +52,10 @@ impl GeneratorVersion {
             ParsedCheck::ColumnLessThan {
                 reordering_cast: true,
                 ..
-            } => self != Self::DomainsV6,
+            } => !self.uses_domains_v6(),
             ParsedCheck::ColumnLessThan {
                 null_guard: true, ..
-            } => self == Self::DomainsV6,
+            } => self.uses_domains_v6(),
             _ => true,
         }
     }
@@ -59,6 +67,7 @@ impl GeneratorVersion {
         check: &crate::schema::types::CheckConstraint,
     ) -> Option<&crate::schema::types::ParsedCheck> {
         let reading = match self {
+            Self::ChecksV7 => check.parsed.as_ref().or(check.extended.as_ref()),
             Self::DomainsV6 => check.parsed.as_ref(),
             _ => check.released.as_ref().or(check.parsed.as_ref()),
         };
@@ -80,21 +89,21 @@ pub(super) struct RandomStreams {
 
 impl RngCore for RandomStreams {
     fn next_u32(&mut self) -> u32 {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             self.fast.next_u32()
         } else {
             self.legacy.next_u32()
         }
     }
     fn next_u64(&mut self) -> u64 {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             self.fast.next_u64()
         } else {
             self.legacy.next_u64()
         }
     }
     fn fill_bytes(&mut self, dest: &mut [u8]) {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             self.fast.fill_bytes(dest)
         } else {
             self.legacy.fill_bytes(dest)
@@ -125,7 +134,7 @@ impl RandomStreams {
     }
 
     pub fn prepare(&mut self, table: &super::plan::TableGenerationPlan) {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             self.keys = table
                 .column_plans
                 .iter()
@@ -149,7 +158,7 @@ impl RandomStreams {
         domain: &str,
         name: &str,
     ) -> &mut Self {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             return self.keyed(self.keys[id], row, attempt);
         }
         self.stream(table, row, attempt, domain, name)
@@ -178,7 +187,7 @@ impl RandomStreams {
         domain: &str,
         name: &str,
     ) -> &mut Self {
-        if self.version == GeneratorVersion::DomainsV6 {
+        if self.version.uses_domains_v6() {
             return self.keyed(self.field_key(table, domain, name), row, attempt);
         }
         if self.version != GeneratorVersion::SequentialV1 {
