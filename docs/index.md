@@ -58,6 +58,17 @@ Download the archive for Linux, macOS, or Windows from [GitHub Releases](https:/
 
 Each option installs the same `seedkit` command. For a Node.js project, follow the [Prisma](/guides/seed-prisma.md) or [Drizzle](/guides/seed-drizzle.md) guide to install locally and set up seeding with `npx seedkit init`.
 
+## Try it in your browser
+
+The [playground](/playground.md) runs SeedKit on this site. Paste `CREATE TABLE` statements, or start from an example, and see the rows it generates. There is nothing to install.
+
+```{button-ref} playground
+:ref-type: doc
+:color: primary
+
+Open the playground
+```
+
 ## Try it without a database
 
 In an empty directory, download the [shop schema](https://github.com/kclaka/seedkit/blob/main/examples/sqlite/schema.sql) and preview three users and three orders. You only need curl and SeedKit.
@@ -153,6 +164,7 @@ SeedKit is free and open source under the MIT license. If it saves you time, [st
 :maxdepth: 1
 :hidden:
 
+playground
 start/installation
 start/quick-start
 start/how-it-works

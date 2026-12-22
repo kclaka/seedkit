@@ -1,0 +1,28 @@
+[package]
+name = "seedkit-wasm"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "WebAssembly build of SeedKit's schema-file pipeline for the seedkit.org playground"
+# Built by scripts/build-playground.sh into docs/_static/playground.
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+# Schema files and generation only: no database drivers, runtime or HTTP.
+seedkit-core = { path = "../seedkit-core", default-features = false }
+chrono.workspace = true
+serde_json.workspace = true
+wasm-bindgen = "0.2"
+
+# The browser supplies randomness and the clock. SeedKit's generation is
+# seeded, but its dependencies still link getrandom.
+[target.'cfg(all(target_arch = "wasm32", target_os = "unknown"))'.dependencies]
+getrandom = { version = "0.3", features = ["wasm_js"] }
+uuid = { workspace = true, features = ["js"] }

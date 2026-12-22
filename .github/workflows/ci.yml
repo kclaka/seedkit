@@ -41,6 +41,25 @@ jobs:
       - name: Check all targets
         run: cargo check --workspace --all-targets --locked
 
+  playground:
+    name: Playground (WebAssembly)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      # The playground uses seedkit-core without its database drivers.
+      - name: Check seedkit-core without live database access
+        run: cargo check -p seedkit-core --no-default-features --locked
+      # scripts/build-playground.sh builds the module committed under
+      # docs/_static/playground. This keeps the sources compiling for it.
+      - name: Check the playground module
+        run: cargo check -p seedkit-wasm --target wasm32-unknown-unknown --locked
+        env:
+          RUSTFLAGS: --cfg getrandom_backend="wasm_js"
+
   integration:
     name: Integration Tests
     runs-on: ubuntu-latest
