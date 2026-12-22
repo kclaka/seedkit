@@ -1,0 +1,77 @@
+name: Bug report
+description: SeedKit generated rows the database rejected, crashed, or did something the docs don't describe.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. A schema that reproduces the problem is the fastest way to a fix.
+        Remove anything private first: SeedKit only needs the table definitions, not your data.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you ran, what you expected, and what you got. Paste the full error.
+    validations:
+      required: true
+  - type: textarea
+    id: schema
+    attributes:
+      label: Schema that reproduces it
+      description: The smallest `CREATE TABLE` statements that show the problem. `pg_dump --schema-only`, `SHOW CREATE TABLE` or `.schema` output is fine.
+      render: sql
+    validations:
+      required: true
+  - type: textarea
+    id: command
+    attributes:
+      label: Command and seedkit.toml
+      description: The exact command, and your `seedkit.toml` if you have one. Leave out the database password.
+      render: sh
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: SeedKit version
+      description: Output of `seedkit --version`.
+      placeholder: seedkit 2.7.0
+    validations:
+      required: true
+  - type: dropdown
+    id: database
+    attributes:
+      label: Database
+      options:
+        - PostgreSQL
+        - MySQL
+        - MariaDB
+        - SQLite
+        - Other
+    validations:
+      required: true
+  - type: input
+    id: database-version
+    attributes:
+      label: Database version
+      placeholder: PostgreSQL 16.4
+  - type: dropdown
+    id: source
+    attributes:
+      label: Where does SeedKit read the schema from?
+      options:
+        - Live database (--db or DATABASE_URL)
+        - SQL file (--schema-file)
+        - Prisma
+        - Drizzle
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How did you install SeedKit?
+      options:
+        - npm
+        - pip
+        - Cargo
+        - Release binary
