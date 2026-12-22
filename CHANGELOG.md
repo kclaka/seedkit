@@ -2,6 +2,41 @@
 
 Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
 
+## Unreleased
+
+### Bug fixes
+
+#### CHECK constraints
+
+- **Orders that allow equal values:** `CHECK (discount <= price)` and `CHECK (ends_on >= starts_on)` between two columns are honored, with or without `IS NULL` guards. Earlier releases only read `<` and `>` and left these to the database, which rejected about half the rows.
+- **Minimum lengths:** `length(name) >= 3`, `3 <= length(name)`, `3 < length(name)` and `name <> ''` are honored like `length(name) > 2`.
+
+#### Column types
+
+- PostgreSQL `bit(n)` and `bit varying` columns in a live database get bit strings, and `time with time zone` gets a time. MySQL `YEAR` gets a year. These columns used to receive a boolean or a word that the database rejected. A PostgreSQL `BIT` column read from a schema file is still treated as a boolean.
+- MySQL `ENUM` and `SET` labels that hold an apostrophe, a backslash or a comma are read correctly. A label such as `o'brien` used to be written back with its quote doubled twice.
+
+#### Tables
+
+- **PostgreSQL partitions** are seeded through their parent table. Each partition used to be planned as a table of its own, which doubled the rows and failed when a row fell outside the partition's bounds. Rows must still fall inside some partition, so add a default partition or set the partition key's values in `seedkit.toml`.
+- **SQLite virtual tables** (FTS5, R-Tree) and the shadow tables that hold their index are no longer seeded.
+
+#### Planning and errors
+
+- `seedkit plan` blocks a composite key that cannot hold the requested rows, such as a junction table asked for more rows than its parents can pair. Before, the plan passed and `seedkit generate` failed after 50 retries.
+- An unreachable PostgreSQL or MySQL server is reported at once with its address. Before, SeedKit waited 30 seconds and reported that the connection pool timed out.
+
+### Features
+
+- `seedkit init` works without Prisma or Drizzle. It reads the database named by `DATABASE_URL` and writes a starter `seedkit.toml` listing each table with a row count to adjust.
+
+### Compatibility
+
+- **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
+- **New locks:** fresh plans that need the new CHECK forms or column types write `checks-v7` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
+- **Schema drift:** a lock made for a PostgreSQL database with partitions, a SQLite database with virtual tables, or a MySQL `ENUM` whose labels hold quotes, backslashes or commas reports drift once, because SeedKit now reads those schemas differently. Review it and run `seedkit generate --from-lock --force`.
+- **Library API (`seedkit-core`):** `CheckConstraint::extended` and `ParsedCheck::ColumnLessThan`'s `or_equal` are new public fields, and `GeneratorVersion::ChecksV7` is a new variant.
+
 ## 2.7.0 — 2026-12-14
 
 SeedKit 2.7.0 generates and loads data in about half the time and a fraction of the memory. It also fixes several cases where generated rows broke the schema's own constraints. Existing lock files replay byte for byte.
