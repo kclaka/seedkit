@@ -2,7 +2,7 @@
   "private": true,
   "type": "module",
   "devDependencies": {
-    "@seed-kit/cli": "2.7.0",
+    "@seed-kit/cli": "2.8.0",
     "drizzle-kit": "0.31.11",
     "drizzle-orm": "0.45.4"
   }

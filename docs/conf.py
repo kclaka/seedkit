@@ -71,8 +71,8 @@ _brand = {
 
 html_theme_options = {
     "announcement": (
-        f"SeedKit {release} is about twice as fast and fixes unique keys and CHECK constraints. "
-        '<a href="https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md">Read the changelog</a>.'
+        f"SeedKit {release} honors more CHECK constraints and column types. New: "
+        '<a href="/playground/">try SeedKit in your browser</a>.'
     ),
     "light_css_variables": _brand,
     "dark_css_variables": {

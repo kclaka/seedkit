@@ -136,7 +136,7 @@ To insert those rows directly into an empty development database, use `seedkit s
 - [Quick start](https://seedkit.org/start/quick-start/) and [how it works](https://seedkit.org/start/how-it-works/)
 - [Generate data from a SQL file](https://seedkit.org/guides/generate-data-from-sql-schema/) or [customize column values](https://seedkit.org/guides/column-generators/)
 - [Seed a database in CI](https://seedkit.org/guides/seed-database-in-ci/) and [browse all commands](https://seedkit.org/reference/cli/)
-- [What's new in 2.7.0](https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md) covers faster exports and direct loads, large sets of unique integers, and nullable ordering checks.
+- [What's new in 2.8.0](https://github.com/kclaka/seedkit/blob/main/CHANGELOG.md) covers the browser [playground](https://seedkit.org/playground/), more `CHECK` forms and column types, PostgreSQL partitions, and `seedkit init` for any database.
 
 ## Contributing
 

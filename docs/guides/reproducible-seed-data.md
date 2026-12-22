@@ -57,7 +57,7 @@ If the only difference would be the lock's creation timestamp, SeedKit leaves th
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
-  "seedkit_version": "2.7.0",
+  "seedkit_version": "2.8.0",
   "config": {
     "default_row_count": 100,
     "table_row_overrides": {},
@@ -126,7 +126,7 @@ Generators from `ratios-v3` onward scale each table using its parent’s final r
 
 New plans that need bounded numeric generation, configured ranges, unique numeric, enum or sampled fields, or a column comparison guarded by `IS NULL` or written through a cast that can change the order can write `domains-v6` locks. Use the same SeedKit version across your team. Earlier releases cannot read this generator name. Older locks leave guarded comparisons to the database and compare the stored values of a cast comparison, so they replay the same rows and keep their schema hash. In a PostgreSQL schema file, `domains-v6` also reads an unquoted name in a `CHECK` as PostgreSQL does, so `B` means the column `b` even when the table has a quoted `"B"`. Older locks keep their original reading.
 
-New plans write `checks-v7` locks when they need one of the rules added after SeedKit 2.7.0: a column comparison that allows equal values, such as `CHECK (discount <= price)`; a minimum length written as `length(name) >= 3`, `3 <= length(name)` or `name <> ''`; or a PostgreSQL `bit`, `bit varying` or `time with time zone` column or a MySQL `YEAR` column. SeedKit 2.7.0 and earlier cannot read this generator name. Locks from those releases leave these checks to the database and keep the values they generated before, so they replay the same rows and keep their schema hash.
+SeedKit 2.8.0 introduces the `checks-v7` generator. New plans write `checks-v7` locks when they need one of its rules: a column comparison that allows equal values, such as `CHECK (discount <= price)`; a minimum length written as `length(name) >= 3`, `3 <= length(name)` or `name <> ''`; or a PostgreSQL `bit`, `bit varying` or `time with time zone` column or a MySQL `YEAR` column. SeedKit 2.7.0 and earlier cannot read this generator name. Locks from those releases leave these checks to the database and keep the values they generated before, so they replay the same rows and keep their schema hash.
 
 For an automatically generated single-column integer key, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
 
