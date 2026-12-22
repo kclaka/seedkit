@@ -100,6 +100,17 @@ impl Report {
             }
             if selected.row_count > 0 {
                 report.check_columns(plan, table, selected);
+                let generated_parents = |fk: &ForeignKey| {
+                    // Existing parents add keys the plan does not count.
+                    let planned = prepared.schema.tables[name]
+                        .foreign_keys
+                        .iter()
+                        .any(|kept| kept.source_columns == fk.source_columns);
+                    (planned && fk.referenced_schema.is_none() && fk.referenced_table != *name)
+                        .then(|| counts.get(fk.referenced_table.as_str()).copied())
+                        .flatten()
+                };
+                report.check_composite_keys(table, selected, generated_parents);
                 if table.primary_key.is_none()
                     && plan.deferred_edges.iter().any(|e| e.source_table == *name)
                 {
@@ -268,6 +279,61 @@ impl Report {
         source
     }
 
+    /// A key over several columns holds at most one row per combination of
+    /// their values: for a junction table, parent rows times parent rows.
+    /// A column without a known limit leaves the key open.
+    fn check_composite_keys(
+        &mut self,
+        table: &Table,
+        selected: &TableGenerationPlan,
+        generated_parents: impl Fn(&ForeignKey) -> Option<usize>,
+    ) {
+        let keys = table
+            .primary_key
+            .iter()
+            .map(|pk| &pk.columns)
+            .chain(
+                table
+                    .unique_constraints
+                    .iter()
+                    .filter(|u| u.predicate.is_none())
+                    .map(|u| &u.columns),
+            )
+            .filter(|columns| columns.len() > 1);
+        for columns in keys {
+            let mut covered: Vec<&String> = Vec::new();
+            let mut capacity = Some(1_usize);
+            for fk in &table.foreign_keys {
+                let inside = fk.source_columns.iter().all(|c| columns.contains(c));
+                if !inside || fk.source_columns.iter().any(|c| covered.contains(&c)) {
+                    continue;
+                }
+                covered.extend(&fk.source_columns);
+                capacity = capacity
+                    .zip(generated_parents(fk))
+                    .and_then(|(a, b)| a.checked_mul(b));
+            }
+            for column in columns.iter().filter(|c| !covered.contains(c)) {
+                let limit = selected
+                    .column_plans
+                    .iter()
+                    .find(|c| c.column_name == *column)
+                    // Rows with a NULL never collide.
+                    .filter(|c| c.null_probability == 0.0)
+                    .and_then(|c| c.distinct_capacity());
+                capacity = capacity.zip(limit).and_then(|(a, b)| a.checked_mul(b));
+            }
+            if let Some(n) = capacity.filter(|&n| n < selected.row_count) {
+                self.errors.push(format!(
+                    "{}.({}) expects {} distinct combinations but its columns allow at most {n}. Lower its row count or add parent rows.",
+                    table.name,
+                    columns.join(", "),
+                    selected.row_count
+                ));
+            }
+        }
+    }
+
     fn check_columns(
         &mut self,
         plan: &GenerationPlan,
@@ -277,8 +343,7 @@ impl Report {
         let name = &table.name;
         for c in &selected.column_plans {
             let range = matches!(c.strategy, GenerationStrategy::Range { .. })
-                && plan.generator_version
-                    == seedkit_core::generate::random::GeneratorVersion::DomainsV6;
+                && plan.generator_version.uses_domains_v6();
             let ticks = c.range_ticks(&table.columns[&c.column_name]);
             if range && ticks.is_none() {
                 self.errors.push(format!(

@@ -80,9 +80,50 @@ pub async fn introspect(
     live(db_url, namespace).await
 }
 
+/// The server a URL names, without its credentials, path or query.
+fn server_address(db_url: &str) -> String {
+    let rest = db_url.split_once("://").map_or(db_url, |(_, rest)| rest);
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let host = authority
+        .rsplit_once('@')
+        .map_or(authority, |(_, host)| host);
+    if host.is_empty() {
+        "the configured address".into()
+    } else {
+        host.into()
+    }
+}
+
+/// Open one connection before building a pool. A pool retries a refused
+/// connection until its 30-second acquire timeout, then reports only that
+/// it timed out.
+async fn probe<C: sqlx::Connection>(db_url: &str, server: &str) -> Result<()> {
+    const WAIT: std::time::Duration = std::time::Duration::from_secs(15);
+    let failed = || {
+        format!(
+            "Failed to connect to {server} at {}",
+            server_address(db_url)
+        )
+    };
+    match tokio::time::timeout(WAIT, C::connect(db_url)).await {
+        Ok(Ok(connection)) => {
+            // The pool opens its own connections.
+            let _ = connection.close().await;
+            Ok(())
+        }
+        Ok(Err(error)) => Err(error).with_context(failed),
+        Err(_) => Err(anyhow::anyhow!(
+            "{}: no answer within {} seconds. Check the host, the port and any firewall or VPN.",
+            failed(),
+            WAIT.as_secs()
+        )),
+    }
+}
+
 pub(super) async fn live(db_url: String, namespace: &str) -> Result<Resolved> {
     let schema = match database_type_from_url(&db_url)? {
         DatabaseType::PostgreSQL => {
+            probe::<sqlx::PgConnection>(&db_url, "PostgreSQL").await?;
             let pool = sqlx::postgres::PgPoolOptions::new()
                 .max_connections(5)
                 .connect(&db_url)
@@ -95,6 +136,7 @@ pub(super) async fn live(db_url: String, namespace: &str) -> Result<Resolved> {
             introspector.introspect().await?
         }
         DatabaseType::MySQL => {
+            probe::<sqlx::MySqlConnection>(&db_url, "MySQL").await?;
             let pool = sqlx::mysql::MySqlPoolOptions::new()
                 .max_connections(5)
                 .connect(&db_url)

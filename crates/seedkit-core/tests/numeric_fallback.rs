@@ -98,6 +98,7 @@ async fn a_full_unique_numeric_domain_reports_exhaustion() {
         .check_constraints
         .push(CheckConstraint {
             released: None,
+            extended: None,
             name: None,
             expression: "xq BETWEEN 0 AND 1".into(),
             parsed: Some(ParsedCheck::Between {

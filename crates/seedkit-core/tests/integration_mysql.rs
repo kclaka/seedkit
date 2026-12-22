@@ -82,6 +82,50 @@ async fn null_guarded_date_order_reaches_mysql() {
     assert!(ended > 100, "{ended} end dates");
 }
 
+#[tokio::test]
+async fn awkward_enum_labels_years_and_extended_checks_reach_mysql() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        r"CREATE TABLE customers (
+            tier ENUM('free','o''brien','enter\\prise','a,b') NOT NULL,
+            born YEAR NOT NULL,
+            label VARCHAR(40) NOT NULL,
+            price_cents INT NOT NULL,
+            discount_cents INT NOT NULL,
+            CHECK (label <> ''),
+            CHECK (discount_cents <= price_cents)
+        );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline_with_base_time(
+        &pool,
+        &extract_db_name(&url),
+        42,
+        200,
+        Some(fixed_base_time()),
+    )
+    .await;
+    let customers = &schema.tables["customers"];
+    assert_eq!(
+        customers.columns["tier"].enum_values.as_deref().unwrap(),
+        ["free", "o'brien", r"enter\prise", "a,b"]
+    );
+    assert!(customers
+        .check_constraints
+        .iter()
+        .all(|check| check.extended.is_some()));
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let tiers: i64 = sqlx::query_scalar("SELECT COUNT(DISTINCT tier) FROM customers")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tiers, 4);
+}
+
 fn get_mysql_url() -> Option<String> {
     std::env::var("TEST_MYSQL_URL").ok()
 }

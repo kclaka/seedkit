@@ -499,9 +499,14 @@ pub async fn inspect_reset(
         let count = match schema.database_type {
             DatabaseType::PostgreSQL => {
                 // Check RLS and count in one statement. TRUNCATE bypasses row
-                // policies. ONLY avoids counting partitions twice.
+                // policies. ONLY keeps an inheritance child's rows out of its
+                // parent's count. A partitioned table holds no rows itself and
+                // its partitions are not tables of the plan, so count through it.
                 sqlx::query_scalar(&format!(
                     "SELECT (SELECT COUNT(*) FROM ONLY {quoted})
+                          + (SELECT COUNT(*) FROM {quoted}
+                             WHERE (SELECT relkind = 'p' FROM pg_catalog.pg_class
+                                    WHERE oid = $1::regclass))
                      WHERE NOT pg_catalog.row_security_active($1::regclass)"
                 ))
                 .bind(&quoted)
@@ -638,7 +643,7 @@ async fn check_reset_scope(
                     "SELECT n.nspname::text, c.relname::text FROM pg_inherits i
                      JOIN pg_class c ON c.oid = i.inhrelid
                      JOIN pg_namespace n ON n.oid = c.relnamespace
-                     WHERE i.inhparent = $1::regclass",
+                     WHERE i.inhparent = $1::regclass AND NOT c.relispartition",
                 )
                 .bind(&quoted)
                 .fetch_all(&mut *conn)

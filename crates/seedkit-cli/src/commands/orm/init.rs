@@ -67,6 +67,104 @@ impl Edit {
     }
 }
 
+/// Whether the project keeps a Prisma schema or configuration where Prisma
+/// looks for one.
+fn prisma_project() -> Result<bool> {
+    let pkg: serde_json::Value = serde_json::from_slice(&fs::read("package.json")?)?;
+    Ok([
+        "prisma/schema.prisma",
+        "schema.prisma",
+        "prisma.config.ts",
+        "prisma.config.js",
+        "prisma.config.mts",
+        "prisma.config.mjs",
+        "prisma.config.cts",
+        "prisma.config.cjs",
+        ".config/prisma.ts",
+    ]
+    .iter()
+    .any(|p| Path::new(p).is_file())
+        || pkg.get("prisma").is_some())
+}
+
+/// Ask before writing, unless the run is a preview or was told to go ahead.
+/// Returns whether to write.
+fn confirmed(args: &InitArgs) -> Result<bool> {
+    if args.dry_run {
+        println!("Dry run. No files written.");
+        return Ok(false);
+    }
+    if !args.yes {
+        ensure!(
+            io::stdin().is_terminal(),
+            "Run init --yes to apply changes non-interactively or --dry-run to preview them."
+        );
+        eprint!("Apply these changes? [y/N] ");
+        io::stderr().flush()?;
+        let mut answer = String::new();
+        io::stdin().read_line(&mut answer)?;
+        if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
+            println!("No files written.");
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
+/// A starter seedkit.toml for a project without Prisma or Drizzle, from the
+/// tables of the database DATABASE_URL names. The URL stays where it is.
+async fn database_starter(args: &InitArgs) -> Result<()> {
+    let db_url = crate::commands::database::resolve_db_url(None, None).map_err(|_| {
+        anyhow::anyhow!(
+            "No Prisma or Drizzle project found here, and no database to read.\n\
+             Set DATABASE_URL in the environment or a .env file and run init again,\n\
+             or choose --from prisma or --from drizzle."
+        )
+    })?;
+    let schema = crate::commands::database::live(db_url, "public")
+        .await?
+        .schema;
+    println!("{} · {} tables", schema.database_type, schema.tables.len());
+    ensure!(
+        !schema.tables.is_empty(),
+        "The database has no tables yet. Run your migrations, then run init again."
+    );
+    const ROWS: usize = 100;
+    let mut text = format!(
+        "#:schema https://seedkit.org/seedkit.schema.json\n\n\
+         # SeedKit reads the connection from DATABASE_URL, in the environment or .env.\n\n\
+         [generate]\nrows = {ROWS}\nseed = 42\n\n\
+         # Give a table its own row count by uncommenting its section.\n"
+    );
+    for name in schema.tables.keys() {
+        println!("  {name} · {ROWS} rows");
+        let section = toml::to_string(&BTreeMap::from([(
+            "tables",
+            BTreeMap::from([(name, BTreeMap::from([("rows", ROWS)]))]),
+        )]))?;
+        for line in section.lines() {
+            text.push_str(&format!("# {line}\n"));
+        }
+    }
+    toml::from_str::<SeedKitConfig>(&text)?.validate()?;
+    if args.dry_run {
+        println!("\n{text}");
+    }
+    let edit = Edit {
+        file: CONFIG_FILE_NAME.into(),
+        before: None,
+        text,
+    };
+    edit.validate()?;
+    println!("Create {}", edit.file.display());
+    if !confirmed(args)? {
+        return Ok(());
+    }
+    edit.apply()?;
+    println!("Preview rows with seedkit preview and check the order with seedkit plan. Insert them with seedkit seed.");
+    Ok(())
+}
+
 pub async fn run(args: &InitArgs) -> Result<()> {
     let existing = read_config(Path::new("."))?;
     if let Some(config) = &existing {
@@ -77,8 +175,19 @@ pub async fn run(args: &InitArgs) -> Result<()> {
             "Edit the existing seedkit.toml to change the schema or starter model."
         );
     }
+    let asks_for_orm = args.from.is_some()
+        || args.prisma_schema.is_some()
+        || args.drizzle_config.is_some()
+        || args.root.is_some();
+    let package = Path::new("package.json").is_file();
+    if existing.is_none()
+        && !asks_for_orm
+        && !(package && (super::drizzle_config().is_some() || prisma_project()?))
+    {
+        return database_starter(args).await;
+    }
     ensure!(
-        Path::new("package.json").is_file(),
+        package,
         "Run npx seedkit init in your project directory containing package.json."
     );
     let configured = existing
@@ -96,23 +205,8 @@ pub async fn run(args: &InitArgs) -> Result<()> {
     } else if args.drizzle_config.is_some() {
         SourceKind::Drizzle
     } else if super::drizzle_config().is_some() {
-        let pkg: serde_json::Value = serde_json::from_slice(&fs::read("package.json")?)?;
-        let prisma = [
-            "prisma/schema.prisma",
-            "schema.prisma",
-            "prisma.config.ts",
-            "prisma.config.js",
-            "prisma.config.mts",
-            "prisma.config.mjs",
-            "prisma.config.cts",
-            "prisma.config.cjs",
-            ".config/prisma.ts",
-        ]
-        .iter()
-        .any(|p| Path::new(p).is_file())
-            || pkg.get("prisma").is_some();
         ensure!(
-            !prisma,
+            !prisma_project()?,
             "Found Prisma and Drizzle. Choose --from prisma or --from drizzle."
         );
         SourceKind::Drizzle
@@ -218,24 +312,9 @@ pub async fn run(args: &InitArgs) -> Result<()> {
     }
     if setup.changes.is_empty() {
         println!("No changes needed.");
-    } else if args.dry_run {
-        println!("Dry run. No files written.");
+    } else if !confirmed(args)? {
         return Ok(());
     } else {
-        if !args.yes {
-            ensure!(
-                io::stdin().is_terminal(),
-                "Run init --yes to apply changes non-interactively or --dry-run to preview them."
-            );
-            eprint!("Apply these changes? [y/N] ");
-            io::stderr().flush()?;
-            let mut answer = String::new();
-            io::stdin().read_line(&mut answer)?;
-            if !matches!(answer.trim().to_ascii_lowercase().as_str(), "y" | "yes") {
-                println!("No files written.");
-                return Ok(());
-            }
-        }
         for edit in setup.changes {
             edit.apply()?;
         }

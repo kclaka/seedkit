@@ -100,7 +100,7 @@ pub enum SeedKitError {
         value: String,
     },
 
-    #[error("Composite unique constraint exhausted on {table}.({columns}) at row {row_index}: {max_retries} retries exhausted\n  The combination of values for these columns could not be made unique")]
+    #[error("Composite unique constraint exhausted on {table}.({columns}) at row {row_index}: {max_retries} retries exhausted\n  The combination of values for these columns could not be made unique.\n  The columns may allow fewer combinations than the rows requested. Run `seedkit plan` with the same options to see the limit.")]
     CompositeUniqueExhausted {
         table: String,
         columns: String,

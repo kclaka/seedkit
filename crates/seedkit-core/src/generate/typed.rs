@@ -17,7 +17,7 @@ use crate::generate::locale::Locale;
 use crate::generate::numeric::NumericFallback;
 use crate::generate::providers::{generate_localized, generate_value};
 use crate::generate::value::Value;
-use crate::schema::types::{Column, DataType};
+use crate::schema::types::{Column, DataType, DatabaseType};
 
 /// A generator for a column whose type has structured literal syntax.
 #[derive(Debug, Clone)]
@@ -28,6 +28,15 @@ pub enum TypedFallback {
     Xml,
     Range(RangeKind),
     Point,
+    /// A PostgreSQL bit string of `min` to `max` bits.
+    Bits {
+        min: u32,
+        max: u32,
+    },
+    /// PostgreSQL `time with time zone`.
+    TimeTz,
+    /// MySQL `YEAR`.
+    Year,
 }
 
 /// What an array holds.
@@ -69,6 +78,35 @@ impl TypedFallback {
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Types released generators filled with a word or a boolean, which the
+    /// database rejects. Only checks-v7 and later generators use these, so
+    /// released locks replay as they were made.
+    pub fn since_checks_v7(column: &Column, database: DatabaseType) -> Option<Self> {
+        let raw = column.raw_type.trim().to_ascii_lowercase();
+        match database {
+            DatabaseType::PostgreSQL => match raw.as_str() {
+                "timetz" | "time with time zone" => Some(Self::TimeTz),
+                // A schema file does not record the length, and one bit fits
+                // every declared length.
+                "bit varying" | "varbit" => Some(Self::Bits {
+                    min: 1,
+                    max: column.max_length.unwrap_or(1).max(1),
+                }),
+                // A schema file records BIT as boolean and is left as it was.
+                "bit" => {
+                    let length = column.max_length.unwrap_or(1).max(1);
+                    Some(Self::Bits {
+                        min: length,
+                        max: length,
+                    })
+                }
+                _ => None,
+            },
+            DatabaseType::MySQL => (raw == "year").then_some(Self::Year),
+            DatabaseType::SQLite => None,
         }
     }
 
@@ -123,6 +161,19 @@ impl TypedFallback {
                 let end = start + Duration::minutes(rng.random_range(1..=4_320));
                 let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%d %H:%M:%S").to_string();
                 text(format!("[\"{}\",\"{}\")", stamp(start), stamp(end)))
+            }
+            Self::Bits { min, max } => {
+                let length = rng.random_range(*min..=*max);
+                text(
+                    (0..length)
+                        .map(|_| if rng.random_bool(0.5) { '1' } else { '0' })
+                        .collect(),
+                )
+            }
+            Self::TimeTz => generate_value(SemanticType::TimeOnly, rng, row_index, &[], base_time),
+            Self::Year => {
+                use chrono::Datelike;
+                Value::Int(i64::from(base_time.year()) - rng.random_range(0..=60))
             }
             Self::Point => text(format!(
                 "({:.4},{:.4})",

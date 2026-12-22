@@ -24,7 +24,15 @@ impl PostgresIntrospector {
     }
 
     async fn introspect_tables(&self) -> Result<IndexMap<String, Table>> {
-        let query = "SELECT table_name FROM information_schema.tables WHERE table_schema = $1 AND table_type = 'BASE TABLE' ORDER BY table_name";
+        // A partition holds its parent's rows. Rows go in through the parent,
+        // which routes each one to the partition whose bounds it matches.
+        let query = "SELECT t.table_name FROM information_schema.tables t \
+                     WHERE t.table_schema = $1 AND t.table_type = 'BASE TABLE' \
+                     AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c \
+                         JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace \
+                         WHERE n.nspname = t.table_schema AND c.relname = t.table_name \
+                         AND c.relispartition) \
+                     ORDER BY t.table_name";
         let rows = sqlx::query(query)
             .bind(&self.schema_name)
             .fetch_all(&self.pool)
@@ -374,9 +382,13 @@ impl PostgresIntrospector {
             let check_clause: String = row.get("check_clause");
 
             if let Some(table) = tables.get_mut(&table_name) {
-                let parsed = parse_check_constraint(&check_clause, &table.columns);
+                let (parsed, extended) = super::checks::parse_readings(
+                    super::checks::Scope::new(DatabaseType::PostgreSQL, &table.columns),
+                    &check_clause,
+                );
                 table.check_constraints.push(CheckConstraint {
                     released: None,
+                    extended,
                     name: Some(constraint_name),
                     expression: check_clause,
                     parsed,
@@ -463,6 +475,7 @@ impl SchemaIntrospector for PostgresIntrospector {
 }
 
 /// Parse simple CHECK constraint expressions into structured form.
+#[cfg(test)]
 pub(super) fn parse_check_constraint(
     expr: &str,
     columns: &IndexMap<String, super::types::Column>,

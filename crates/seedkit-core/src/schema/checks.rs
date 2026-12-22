@@ -345,9 +345,17 @@ fn compared_column<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, bool)
     Some((column, reordering))
 }
 
-/// The columns of `left < right` or `right > left`, and whether a cast can
-/// reorder their values.
-fn order_operands<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, &'e Ident, bool)> {
+/// The columns of an order between two columns, written from either side.
+struct Order<'e> {
+    left: &'e Ident,
+    right: &'e Ident,
+    /// A cast can reorder the values.
+    reordering_cast: bool,
+    /// `<=` or `>=`: equal values pass.
+    or_equal: bool,
+}
+
+fn order_operands<'e>(expr: &'e Expr, scope: Scope) -> Option<Order<'e>> {
     let Expr::BinaryOp { left, op, right } = inner(expr) else {
         return None;
     };
@@ -355,22 +363,50 @@ fn order_operands<'e>(expr: &'e Expr, scope: Scope) -> Option<(&'e Ident, &'e Id
         compared_column(left, scope)?,
         compared_column(right, scope)?,
     );
-    match op {
-        BinaryOperator::Lt => Some((left, right, left_cast || right_cast)),
-        BinaryOperator::Gt => Some((right, left, left_cast || right_cast)),
-        _ => None,
+    let (left, right, or_equal) = match op {
+        BinaryOperator::Lt => (left, right, false),
+        BinaryOperator::Gt => (right, left, false),
+        BinaryOperator::LtEq => (left, right, true),
+        BinaryOperator::GtEq => (right, left, true),
+        _ => return None,
+    };
+    Some(Order {
+        left,
+        right,
+        reordering_cast: left_cast || right_cast,
+        or_equal,
+    })
+}
+
+/// Which column orders a reading accepts. Released generators parsed only
+/// strict ones; an extended reading adds those that allow equal values.
+#[derive(Clone, Copy, PartialEq)]
+enum Orders {
+    Strict,
+    OrEqual,
+}
+
+impl Orders {
+    /// The order's check, if this reading covers it. An order through a
+    /// reordering cast is only recorded for the readings released generators
+    /// made, which compared the stored values.
+    fn check(self, order: Order, scope: Scope, null_guard: bool) -> Option<ParsedCheck> {
+        if order.or_equal != (self == Self::OrEqual) || (order.or_equal && order.reordering_cast) {
+            return None;
+        }
+        Some(ParsedCheck::ColumnLessThan {
+            left: scope.name(order.left),
+            right: scope.name(order.right),
+            null_guard,
+            reordering_cast: order.reordering_cast,
+            or_equal: order.or_equal,
+        })
     }
 }
 
 /// `left < right` between two columns, such as `start_date < end_date`.
-fn column_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
-    let (left, right, reordering_cast) = order_operands(expr, scope)?;
-    Some(ParsedCheck::ColumnLessThan {
-        left: scope.name(left),
-        right: scope.name(right),
-        null_guard: false,
-        reordering_cast,
-    })
+fn column_order(expr: &Expr, scope: Scope, orders: Orders) -> Option<ParsedCheck> {
+    orders.check(order_operands(expr, scope)?, scope, false)
 }
 
 /// An expression without its parentheses, keeping any cast.
@@ -409,7 +445,7 @@ fn tested_column(expr: &Expr) -> Option<&Ident> {
 /// A column order with `IS NULL` guards on its own columns, such as
 /// `left_on IS NULL OR hired_on < left_on`. Any other disjunction can accept
 /// rows the order rejects, so the database alone validates it.
-fn guarded_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
+fn guarded_order(expr: &Expr, scope: Scope, reading: Orders) -> Option<ParsedCheck> {
     let mut terms = Vec::new();
     disjuncts(expr, &mut terms);
     let (guards, orders): (Vec<_>, Vec<_>) = terms
@@ -420,36 +456,23 @@ fn guarded_order(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     };
     // Released generators never parsed guarded orders, so none relies on
     // a reordering cast. SeedKit could not honor one.
-    let (left, right, false) = order_operands(order, scope)? else {
-        return None;
-    };
-    guards
-        .iter()
-        .all(|guard| {
+    let order = order_operands(order, scope)?;
+    if order.reordering_cast
+        || !guards.iter().all(|guard| {
             matches!(guard, Expr::IsNull(operand)
             if tested_column(operand).is_some_and(|c| {
-                scope.same_column(c, left) || scope.same_column(c, right)
+                scope.same_column(c, order.left) || scope.same_column(c, order.right)
             }))
         })
-        .then(|| ParsedCheck::ColumnLessThan {
-            left: scope.name(left),
-            right: scope.name(right),
-            null_guard: true,
-            reordering_cast: false,
-        })
+    {
+        return None;
+    }
+    reading.check(order, scope, true)
 }
 
-/// `length(column) > N`, or `char_length` / `character_length`.
-fn min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
-    let Expr::BinaryOp {
-        left,
-        op: BinaryOperator::Gt,
-        right,
-    } = inner(expr)
-    else {
-        return None;
-    };
-    let Expr::Function(function) = inner(left) else {
+/// The column inside `length(column)`, `char_length` or `character_length`.
+fn measured_column(expr: &Expr) -> Option<&Ident> {
+    let Expr::Function(function) = inner(expr) else {
         return None;
     };
     let name = function.name.to_string().to_ascii_lowercase();
@@ -464,9 +487,49 @@ fn min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     else {
         return None;
     };
+    column_ident(arg)
+}
+
+/// `length(column) > N`, or `char_length` / `character_length`.
+fn min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
+    let Expr::BinaryOp {
+        left,
+        op: BinaryOperator::Gt,
+        right,
+    } = inner(expr)
+    else {
+        return None;
+    };
     Some(ParsedCheck::MinLength {
-        column: scope.name(column_ident(arg)?),
+        column: scope.name(measured_column(left)?),
         min: literal(right)?.parse().ok()?,
+    })
+}
+
+/// The other ways to require a minimum length: `length(column) >= N`, the
+/// length on the right as in `N <= length(column)`, and `column <> ''`.
+/// Recorded as the longest length the check rejects, as `min_length` does.
+fn other_min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
+    let Expr::BinaryOp { left, op, right } = inner(expr) else {
+        return None;
+    };
+    let count = |expr: &Expr| literal(expr)?.parse::<usize>().ok();
+    // MySQL renders a string as `_utf8mb4''`, which `literal` reads through.
+    let empty = |expr: &Expr| {
+        !matches!(inner(expr), Expr::Value(v) if matches!(v.value, Value::Number(..) | Value::Boolean(_)))
+            && literal(expr).is_some_and(|text| text.is_empty())
+    };
+    let (column, min) = match op {
+        BinaryOperator::GtEq => (measured_column(left)?, count(right)?.checked_sub(1)?),
+        BinaryOperator::Lt => (measured_column(right)?, count(left)?),
+        BinaryOperator::LtEq => (measured_column(right)?, count(left)?.checked_sub(1)?),
+        BinaryOperator::NotEq if empty(right) => (column_ident(left)?, 0),
+        BinaryOperator::NotEq if empty(left) => (column_ident(right)?, 0),
+        _ => return None,
+    };
+    Some(ParsedCheck::MinLength {
+        column: scope.name(column),
+        min,
     })
 }
 
@@ -474,19 +537,55 @@ fn min_length(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
 pub(super) fn parse_check_expr(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
     membership(expr, scope)
         .or_else(|| range(expr, scope))
-        .or_else(|| column_order(expr, scope))
-        .or_else(|| guarded_order(expr, scope))
+        .or_else(|| column_order(expr, scope, Orders::Strict))
+        .or_else(|| guarded_order(expr, scope, Orders::Strict))
         .or_else(|| min_length(expr, scope))
 }
 
+/// A reading of a CHECK that `parse_check_expr` leaves to the database.
+/// Only generators from checks-v7 apply it, so released locks replay as
+/// they were made.
+pub(super) fn extended_check_expr(expr: &Expr, scope: Scope) -> Option<ParsedCheck> {
+    if parse_check_expr(expr, scope).is_some() {
+        return None;
+    }
+    column_order(expr, scope, Orders::OrEqual)
+        .or_else(|| guarded_order(expr, scope, Orders::OrEqual))
+        .or_else(|| other_min_length(expr, scope))
+}
+
+/// Both readings of a CHECK expression as a database renders it: the one
+/// every generator applies, and the extended one.
+pub(super) fn parse_readings(
+    scope: Scope,
+    clause: &str,
+) -> (Option<ParsedCheck>, Option<ParsedCheck>) {
+    match parse_expression(scope.dialect().as_ref(), clause) {
+        Some(expr) => (
+            parse_check_expr(&expr, scope),
+            extended_check_expr(&expr, scope),
+        ),
+        None => (None, None),
+    }
+}
+
 /// Parse a CHECK expression as a database renders it.
+#[cfg(test)]
 pub(super) fn parse_check(scope: Scope, clause: &str) -> Option<ParsedCheck> {
     parse_check_expr(&parse_expression(scope.dialect().as_ref(), clause)?, scope)
 }
 
-pub(super) fn mysql_check(clause: &str, columns: &IndexMap<String, Column>) -> Option<ParsedCheck> {
+/// Both readings of a MySQL CHECK clause.
+pub(super) fn mysql_check(
+    clause: &str,
+    columns: &IndexMap<String, Column>,
+) -> (Option<ParsedCheck>, Option<ParsedCheck>) {
     let scope = Scope::new(DatabaseType::MySQL, columns);
-    parse_check(scope, clause).or_else(|| {
+    let readings = parse_readings(scope, clause);
+    if readings != (None, None) {
+        return readings;
+    }
+    (|| {
         // MySQL 8.4's information_schema escapes the entire CHECK_CLAUSE as a
         // string literal, including its delimiters. Decode one layer with the
         // MySQL tokenizer so apostrophes and backslashes in labels survive.
@@ -496,8 +595,9 @@ pub(super) fn mysql_check(clause: &str, columns: &IndexMap<String, Column>) -> O
         let Value::SingleQuotedString(decoded) = value.value else {
             return None;
         };
-        parse_check(scope, &decoded)
-    })
+        Some(parse_readings(scope, &decoded))
+    })()
+    .unwrap_or((None, None))
 }
 
 /// Find the closing parenthesis in the tokens after an opening one.
@@ -616,11 +716,15 @@ pub(super) fn sqlite_checks(
     });
     column_checks
         .chain(table_checks)
-        .map(|(name, expr)| CheckConstraint {
-            released: None,
-            name: name.map(|n| n.value.clone()),
-            expression: expr.to_string(),
-            parsed: parse_check_expr(expr, Scope::new(DatabaseType::SQLite, columns)),
+        .map(|(name, expr)| {
+            let scope = Scope::new(DatabaseType::SQLite, columns);
+            CheckConstraint {
+                released: None,
+                extended: extended_check_expr(expr, scope),
+                name: name.map(|n| n.value.clone()),
+                expression: expr.to_string(),
+                parsed: parse_check_expr(expr, scope),
+            }
         })
         .collect()
 }
@@ -637,6 +741,73 @@ mod tests {
             released: false,
         }
     }
+    #[test]
+    fn extended_readings_cover_what_released_generators_left_to_the_database() {
+        let pg = bare(DatabaseType::PostgreSQL);
+        let my = bare(DatabaseType::MySQL);
+        let order = |scope, sql| match parse_readings(scope, sql) {
+            (
+                None,
+                Some(ParsedCheck::ColumnLessThan {
+                    left,
+                    right,
+                    null_guard,
+                    reordering_cast: false,
+                    or_equal: true,
+                }),
+            ) => Some((left, right, null_guard)),
+            _ => None,
+        };
+        let pair = |l: &str, r: &str, guard| Some((l.to_string(), r.to_string(), guard));
+        assert_eq!(
+            order(pg, "(discount <= price)"),
+            pair("discount", "price", false)
+        );
+        assert_eq!(
+            order(pg, "price >= discount"),
+            pair("discount", "price", false)
+        );
+        assert_eq!(order(my, "(`a` <= `b`)"), pair("a", "b", false));
+        assert_eq!(
+            order(pg, "((left_on IS NULL) OR (left_on >= joined))"),
+            pair("joined", "left_on", true)
+        );
+        // A cast that can reorder the values stays with the database.
+        assert_eq!(parse_readings(pg, "(a)::text <= (b)::text"), (None, None));
+        // A guard on another column can accept rows the order rejects.
+        assert_eq!(parse_readings(pg, "c IS NULL OR a <= b"), (None, None));
+
+        let longer_than = |scope, sql| match parse_readings(scope, sql) {
+            (None, Some(ParsedCheck::MinLength { column, min })) => Some((column, min)),
+            _ => None,
+        };
+        let name = |min| Some(("name".to_string(), min));
+        assert_eq!(longer_than(pg, "(char_length(name) >= 3)"), name(2));
+        assert_eq!(longer_than(pg, "3 <= length(name)"), name(2));
+        assert_eq!(longer_than(pg, "3 < length(name)"), name(3));
+        assert_eq!(longer_than(pg, "(name <> ''::text)"), name(0));
+        assert_eq!(longer_than(my, "(`name` <> _utf8mb4'')"), name(0));
+        // Every length is at least zero, so there is nothing to enforce.
+        assert_eq!(parse_readings(pg, "length(name) >= 0"), (None, None));
+        // A maximum length is not a minimum.
+        assert_eq!(parse_readings(pg, "length(name) <= 3"), (None, None));
+        assert_eq!(parse_readings(pg, "name <> 'x'"), (None, None));
+    }
+
+    #[test]
+    fn released_readings_never_gain_an_extended_one() {
+        let pg = bare(DatabaseType::PostgreSQL);
+        for sql in [
+            "a < b",
+            "length(name) > 2",
+            "b IS NULL OR a < b",
+            "age >= 3",
+        ] {
+            let (parsed, extended) = parse_readings(pg, sql);
+            assert!(parsed.is_some() && extended.is_none(), "{sql}");
+        }
+    }
+
     #[test]
     fn parses_between_and_how_each_database_renders_it() {
         let pg = bare(DatabaseType::PostgreSQL);
@@ -882,6 +1053,7 @@ mod tests {
             "(cast(`a` as char charset latin1) < cast(`b` as char charset latin1))",
             &IndexMap::new()
         )
+        .0
         .is_none());
         // A guarded order SeedKit could not honor stays with the database.
         let timestamps = typed(&[("a", "timestamp"), ("b", "timestamp")]);
@@ -963,7 +1135,7 @@ mod tests {
     fn decodes_escaped_mysql_catalog_text() {
         let catalog = r"(`status` in (_utf8mb4\'trialing\',_utf8mb4\'it\\\'s paused\'))";
         assert!(
-            matches!(mysql_check(catalog, &IndexMap::new()), Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
+            matches!(mysql_check(catalog, &IndexMap::new()).0, Some(ParsedCheck::InValues {values,..}) if values == ["trialing","it's paused"])
         );
     }
 

@@ -224,7 +224,7 @@ fn server_reset(url: &str, args: &[&str]) -> Output {
 }
 
 #[tokio::test]
-async fn postgres_refuses_to_truncate_excluded_partitions() {
+async fn postgres_resets_partitions_through_their_parent() {
     let Ok(url) = std::env::var("TEST_POSTGRES_URL") else {
         return;
     };
@@ -263,12 +263,21 @@ async fn postgres_refuses_to_truncate_excluded_partitions() {
             "events_default",
         ],
     );
-    let remaining: i64 = sqlx::query_scalar(&format!(
-        r#"SELECT COUNT(*) FROM "{ns}".events_default WHERE id=654321"#
-    ))
-    .fetch_one(&pool)
-    .await
-    .unwrap();
+    let rows = |filter: &'static str| {
+        let (pool, ns) = (pool.clone(), ns.clone());
+        async move {
+            sqlx::query_scalar::<_, i64>(&format!(
+                r#"SELECT COUNT(*) FROM "{ns}".events_default WHERE {filter}"#
+            ))
+            .fetch_one(&pool)
+            .await
+            .unwrap()
+        }
+    };
+    let remaining = rows("id = 654321").await;
+    // The parent's rows live in its partitions. Resetting it replaces them.
+    let reset = server_reset(&url, &["--schema", &ns]);
+    let (old, fresh) = (rows("id = 654321").await, rows("id <> 654321").await);
     sqlx::query(&format!(r#"DROP SCHEMA "{ns}" CASCADE"#))
         .execute(&pool)
         .await
@@ -282,17 +291,21 @@ async fn postgres_refuses_to_truncate_excluded_partitions() {
     let report: serde_json::Value = serde_json::from_slice(&all.stdout).unwrap();
     assert_eq!(
         report["total_delete_rows"], 1,
-        "partitions must only be counted once"
+        "a partition's rows are counted once, through its parent"
     );
-    assert!(!partial.status.success());
-    assert!(String::from_utf8_lossy(&partial.stdout).contains("events_default"));
-    assert!(!out.status.success());
-    assert!(
-        String::from_utf8_lossy(&out.stderr).contains("events_default"),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
+    // A partition is part of its parent and cannot be left out on its own.
+    for refused in [&partial, &out] {
+        let stderr = String::from_utf8_lossy(&refused.stderr);
+        assert!(!refused.status.success(), "{stderr}");
+        assert!(stderr.contains("events_default"), "{stderr}");
+    }
     assert_eq!(remaining, 1);
+    assert!(
+        reset.status.success(),
+        "{}",
+        String::from_utf8_lossy(&reset.stderr)
+    );
+    assert_eq!((old, fresh), (0, 1));
 }
 
 #[tokio::test]

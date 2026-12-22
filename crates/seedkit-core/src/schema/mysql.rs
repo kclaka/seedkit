@@ -163,9 +163,10 @@ impl MySqlIntrospector {
         for row in rows {
             let clause: String = row.get("clause");
             if let Some(table) = tables.get_mut(&row.get::<String, _>("tbl")) {
-                let parsed = super::checks::mysql_check(&clause, &table.columns);
+                let (parsed, extended) = super::checks::mysql_check(&clause, &table.columns);
                 table.check_constraints.push(CheckConstraint {
                     released: None,
+                    extended,
                     name: row.get("name"),
                     parsed,
                     expression: clause,
@@ -362,19 +363,24 @@ impl SchemaIntrospector for MySqlIntrospector {
 }
 
 /// Parse MySQL enum values from column_type string like "enum('a','b','c')"
+///
+/// MySQL writes each label as a string literal: an apostrophe is doubled and
+/// a backslash escaped. Its own tokenizer reads them back, so a label may
+/// hold a comma, a parenthesis or a quote.
 fn parse_mysql_enum_values(column_type: &str) -> Vec<String> {
-    let s = column_type.trim();
-    // Find content between parens
-    if let Some(start) = s.find('(') {
-        if let Some(end) = s.rfind(')') {
-            let inner = &s[start + 1..end];
-            return inner
-                .split(',')
-                .map(|v| v.trim().trim_matches('\'').to_string())
-                .collect();
-        }
-    }
-    Vec::new()
+    let Some((_, labels)) = column_type.trim().split_once('(') else {
+        return Vec::new();
+    };
+    let Ok(tokens) = Tokenizer::new(&MySqlDialect {}, labels).tokenize() else {
+        return Vec::new();
+    };
+    tokens
+        .into_iter()
+        .filter_map(|token| match token {
+            Token::SingleQuotedString(label) => Some(label),
+            _ => None,
+        })
+        .collect()
 }
 
 // MySQL exposes literal bytes and labels expressions in EXTRA. MariaDB
@@ -464,5 +470,20 @@ mod tests {
     fn test_parse_mysql_enum_values() {
         let values = parse_mysql_enum_values("enum('active','inactive','suspended')");
         assert_eq!(values, vec!["active", "inactive", "suspended"]);
+    }
+
+    #[test]
+    fn enum_labels_keep_their_quotes_backslashes_commas_and_parentheses() {
+        // COLUMN_TYPE doubles an apostrophe and escapes a backslash.
+        let values =
+            parse_mysql_enum_values(r"enum('o''brien','enter\\prise','a,b','(x)','',' pad ')");
+        assert_eq!(
+            values,
+            vec!["o'brien", r"enter\prise", "a,b", "(x)", "", " pad "]
+        );
+        assert_eq!(
+            parse_mysql_enum_values("set('read','write')"),
+            ["read", "write"]
+        );
     }
 }

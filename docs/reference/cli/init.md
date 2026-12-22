@@ -1,7 +1,7 @@
 ---
 myst:
   html_meta:
-    description: "Configure a Drizzle or Prisma project with a starter SeedKit fixture and a seed command."
+    description: "Write a starter seedkit.toml for a Drizzle or Prisma project, or for the tables of the database in DATABASE_URL."
 ---
 
 # seedkit init
@@ -34,6 +34,31 @@ npx seedkit init --root User
 - **Prisma 5–7 projects** also get a `db:refresh` script when SeedKit is the seed command and the script name is free. It runs `prisma migrate reset` on Prisma 5 and 6. On Prisma 7 it runs `prisma migrate reset && prisma db seed`. Running this script **destroys the contents of the development database**.
 
 Setup does not run migrations, connect to the database or write `seedkit.lock`. Run `npx seedkit preview` to inspect the fixture. After migrating your development database, run `npm run db:seed` for Drizzle or the Prisma 8 preview, or `npx prisma db seed` for Prisma 5–7 to insert it.
+
+## Projects without Prisma or Drizzle
+
+In a directory with no Prisma or Drizzle project, `seedkit init` reads the database named by `DATABASE_URL`, from the environment or a `.env` file, and writes a starter `seedkit.toml`:
+
+```sh
+seedkit init --dry-run
+seedkit init --yes
+```
+
+```toml
+[generate]
+rows = 100
+seed = 42
+
+# Give a table its own row count by uncommenting its section.
+# [tables.orders]
+# rows = 100
+# [tables.users]
+# rows = 100
+```
+
+The file lists every table, commented out, so each one is ready to be given its own row count. The connection URL stays in the environment or `.env` and is never written to the file. This setup connects to the database to read its tables. It writes no rows and no `seedkit.lock`.
+
+Run `seedkit preview` to inspect a few rows and `seedkit plan` to check the insertion order, then `seedkit seed` to insert them. Passing `--from`, `--root`, `--prisma-schema` or `--drizzle-config` always selects the Prisma or Drizzle setup above.
 
 ## Existing projects
 

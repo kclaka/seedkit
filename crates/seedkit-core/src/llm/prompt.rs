@@ -388,6 +388,7 @@ mod tests {
 
         table.check_constraints.push(CheckConstraint {
             released: None,
+            extended: None,
             name: Some("products_price_check".to_string()),
             expression: "price >= 0".to_string(),
             parsed: None,

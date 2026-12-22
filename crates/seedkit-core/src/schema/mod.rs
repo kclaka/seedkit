@@ -50,7 +50,12 @@ pub(crate) fn resolve_names_ignoring_case(schema: &mut DatabaseSchema) {
             unique.columns.iter_mut().for_each(|c| fix(own, c));
         }
         for check in &mut table.check_constraints {
-            for parsed in check.parsed.iter_mut().chain(check.released.iter_mut()) {
+            for parsed in check
+                .parsed
+                .iter_mut()
+                .chain(check.released.iter_mut())
+                .chain(check.extended.iter_mut())
+            {
                 parsed.columns_mut().into_iter().for_each(|c| fix(own, c));
             }
             if check.released == check.parsed {

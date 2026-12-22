@@ -26,7 +26,12 @@ impl SqliteIntrospector {
     async fn introspect_tables(&self) -> Result<IndexMap<String, Table>> {
         // `_` is a LIKE wildcard, so escape it: only SQLite's reserved
         // `sqlite_` names are internal, not every name starting "sqlite".
-        let query = "SELECT name, sql FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY name";
+        // A virtual table (FTS5, R-Tree) and the shadow tables holding its
+        // index are also `table` rows. Only the module may write those.
+        let query = "SELECT m.name, m.sql FROM sqlite_master m \
+                     JOIN pragma_table_list l ON l.schema = 'main' AND l.name = m.name \
+                     WHERE m.type = 'table' AND l.type = 'table' \
+                     AND m.name NOT LIKE 'sqlite\\_%' ESCAPE '\\' ORDER BY m.name";
         let rows = sqlx::query(query)
             .fetch_all(&self.pool)
             .await
