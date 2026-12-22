@@ -10,14 +10,6 @@ pub struct SqliteIntrospector {
     pool: SqlitePool,
 }
 
-/// Whether a table is one SQLite creates for itself, such as `sqlite_sequence`
-/// for AUTOINCREMENT or `sqlite_stat1` for ANALYZE. SQLite reserves every name
-/// starting with `sqlite_`, in any case, for these.
-pub(crate) fn is_internal_table(name: &str) -> bool {
-    name.get(..7)
-        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("sqlite_"))
-}
-
 impl SqliteIntrospector {
     pub fn new(pool: SqlitePool) -> Self {
         Self { pool }

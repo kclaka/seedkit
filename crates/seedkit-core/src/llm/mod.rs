@@ -1,4 +1,6 @@
+#[cfg(feature = "database")]
 pub mod classify;
+#[cfg(feature = "database")]
 pub mod client;
 pub mod parse;
 pub mod prompt;

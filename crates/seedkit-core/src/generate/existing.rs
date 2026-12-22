@@ -7,6 +7,7 @@ use rand::{seq::SliceRandom, SeedableRng};
 use rand_chacha::ChaCha12Rng;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+#[cfg(feature = "database")]
 use sqlx::{AnyConnection, Connection, Row};
 
 use crate::generate::plan::{GenerationPlan, GenerationStrategy};
@@ -92,6 +93,7 @@ fn detach_inner(
     Ok(external)
 }
 
+#[cfg(feature = "database")]
 pub async fn load(
     plan: &mut GenerationPlan,
     schema: &DatabaseSchema,
@@ -105,6 +107,7 @@ pub async fn load(
         })
 }
 
+#[cfg(feature = "database")]
 async fn load_inner(
     plan: &mut GenerationPlan,
     schema: &DatabaseSchema,
@@ -218,6 +221,7 @@ async fn load_inner(
     Ok(locks)
 }
 
+#[cfg(feature = "database")]
 async fn read_keys(
     connection: &mut AnyConnection,
     schema: &DatabaseSchema,
@@ -297,6 +301,7 @@ async fn read_keys(
     Ok((tuples, hex::encode(fingerprint.finalize())))
 }
 
+#[cfg(feature = "database")]
 fn decode(s: String, ty: &DataType) -> Result<Value> {
     Ok(match ty {
         DataType::SmallInt

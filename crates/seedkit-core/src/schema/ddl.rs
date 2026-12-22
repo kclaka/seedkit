@@ -243,9 +243,7 @@ impl Builder {
 
     fn create_table(&mut self, create: CreateTable) {
         let name = self.object_name(&create.name);
-        if self.schema.database_type == DatabaseType::SQLite
-            && super::sqlite::is_internal_table(&name)
-        {
+        if self.schema.database_type == DatabaseType::SQLite && super::is_internal_table(&name) {
             return;
         }
         if create

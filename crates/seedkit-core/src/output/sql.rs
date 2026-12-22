@@ -337,7 +337,7 @@ fn build_deferred_update_sql(
             {
                 return Err(invalid());
             }
-            let id = super::direct::logical_id(sequence_offset, update.row_index)?;
+            let id = super::logical_id(sequence_offset, update.row_index)?;
             where_parts.push(format!("{} = {}", quote_identifier(pk_col, db_type), id,));
         }
     }
