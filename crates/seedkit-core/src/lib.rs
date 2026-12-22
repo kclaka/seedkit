@@ -1,3 +1,6 @@
+// Without live database access, the helpers only it calls go unused.
+#![cfg_attr(not(feature = "database"), allow(dead_code, unused_imports))]
+
 pub mod check;
 pub mod classify;
 pub mod config;

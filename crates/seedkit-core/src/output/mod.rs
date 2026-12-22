@@ -1,9 +1,22 @@
 pub mod csv;
+#[cfg(feature = "database")]
 pub mod direct;
 pub mod json;
 pub mod sql;
 
 use crate::error::{Result, SeedKitError};
+
+/// The key a database with an empty sequence assigns the row at `index`,
+/// after `offset` earlier rows.
+pub(crate) fn logical_id(offset: u64, index: usize) -> Result<i64> {
+    offset
+        .checked_add(index as u64)
+        .and_then(|i| i.checked_add(1))
+        .and_then(|i| i64::try_from(i).ok())
+        .ok_or_else(|| {
+            SeedKitError::Other("Generated key exceeds the supported integer range".into())
+        })
+}
 
 /// Names what was being written when an export write fails.
 pub(crate) trait WriteResultExt<T> {

@@ -28,6 +28,7 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 ### Features
 
+- **Playground:** [seedkit.org/playground](https://seedkit.org/playground/) runs SeedKit in the browser as WebAssembly. Paste `CREATE TABLE` statements for PostgreSQL, MySQL or SQLite, see the generated rows, SQL and JSON, and share a link that reproduces them. The schema never leaves the page.
 - `seedkit init` works without Prisma or Drizzle. It reads the database named by `DATABASE_URL` and writes a starter `seedkit.toml` listing each table with a row count to adjust.
 
 ### Compatibility
@@ -35,6 +36,7 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 - **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
 - **New locks:** fresh plans that need the new CHECK forms or column types write `checks-v7` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
 - **Schema drift:** a lock made for a PostgreSQL database with partitions, a SQLite database with virtual tables, or a MySQL `ENUM` whose labels hold quotes, backslashes or commas reports drift once, because SeedKit now reads those schemas differently. Review it and run `seedkit generate --from-lock --force`.
+- **Library features (`seedkit-core`):** live database access and AI classification are behind a `database` feature that is on by default. With `default-features = false` the crate reads schema files, plans, generates and exports only, and compiles to `wasm32-unknown-unknown`.
 - **Library API (`seedkit-core`):** `CheckConstraint::extended` and `ParsedCheck::ColumnLessThan`'s `or_equal` are new public fields, and `GeneratorVersion::ChecksV7` is a new variant.
 
 ## 2.7.0 — 2026-12-14

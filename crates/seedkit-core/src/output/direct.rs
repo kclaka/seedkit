@@ -3,6 +3,7 @@
 //! before using them in a child row or a deferred update.
 
 mod input;
+use super::logical_id;
 use crate::generate::plan::GenerationPlan;
 use input::Input;
 use std::borrow::Cow;
@@ -818,16 +819,6 @@ fn auto_key(table: &Table) -> Option<&str> {
     });
     let key = keys.next()?;
     keys.next().is_none().then_some(key.as_str())
-}
-
-pub(crate) fn logical_id(offset: u64, index: usize) -> Result<i64> {
-    offset
-        .checked_add(index as u64)
-        .and_then(|i| i.checked_add(1))
-        .and_then(|i| i64::try_from(i).ok())
-        .ok_or_else(|| {
-            SeedKitError::Other("Generated key exceeds the supported integer range".into())
-        })
 }
 
 fn resolved(keys: &KeyMap<'_>, target: (&str, &str), value: &Value) -> Result<Option<i64>> {

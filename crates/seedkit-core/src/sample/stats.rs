@@ -238,6 +238,7 @@ pub fn ratio_query(
     .replace("__FK_COLUMN__", &qfk) // placeholder not used, but keep param for API consistency
 }
 
+#[cfg(feature = "database")]
 /// Extract distribution profiles from a live database.
 pub async fn extract_distributions(
     url: &str,
@@ -356,6 +357,7 @@ pub async fn extract_distributions(
     Ok(profiles)
 }
 
+#[cfg(feature = "database")]
 fn sample_error(target: &str, error: sqlx::Error) -> SeedKitError {
     // Server diagnostics may contain the very production values being masked.
     let reason = match &error {

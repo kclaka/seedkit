@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/seedkit-core", "crates/seedkit-cli", "crates/seedkit-testutil"]
+members = ["crates/seedkit-core", "crates/seedkit-cli", "crates/seedkit-testutil", "crates/seedkit-wasm"]
 resolver = "2"
 
 [workspace.package]

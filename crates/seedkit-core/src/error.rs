@@ -10,6 +10,7 @@ use thiserror::Error;
 /// All errors that can occur in SeedKit operations.
 #[derive(Error, Debug)]
 pub enum SeedKitError {
+    #[cfg(feature = "database")]
     #[error("Database connection failed: {message}\n  Connection string: {connection_hint}")]
     Connection {
         message: String,
@@ -18,6 +19,7 @@ pub enum SeedKitError {
         source: sqlx::Error,
     },
 
+    #[cfg(feature = "database")]
     #[error("Schema introspection failed on query '{query}': {source}")]
     Introspection {
         query: String,
@@ -48,6 +50,7 @@ pub enum SeedKitError {
         max_retries: usize,
     },
 
+    #[cfg(feature = "database")]
     #[error("Insert failed on {table} row {row_index}: {message}")]
     InsertFailed {
         table: String,

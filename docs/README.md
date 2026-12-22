@@ -23,6 +23,22 @@ python3 -m http.server -d docs/_build/html 8000   # http://localhost:8000
 - `_static/og.png` is the preview card for shared links. Its source is `og/card.html`; regenerate it with a headless browser screenshot at 1200×630 (see the comment in that file).
 - `seedkit.schema.json` is served at the site root for TOML editors. Update it when changing `seedkit.toml` options. Run `cargo test -p seedkit-core --test config_schema` to check the keys and completions against Rust. Run `.venv/bin/pip install jsonschema` and `.venv/bin/python docs/test_schema.py` to check the examples.
 
+## Playground
+
+`playground.md` runs SeedKit in the browser. `crates/seedkit-wasm` wraps the schema-file pipeline of `seedkit-core`, built without its `database` feature, and `_static/playground/playground.js` drives the page.
+
+Cloudflare builds the site with Python only, so the compiled module is committed: `_static/playground/seedkit_wasm.js` and `seedkit_wasm_bg.wasm`. Rebuild and commit them when a release changes what the playground should show:
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version <the wasm-bindgen version in Cargo.lock> --locked
+./scripts/build-playground.sh
+```
+
+The page states that the command line gives the same rows for the same schema, seed and date. That holds while the committed module and the released binary are built from the same generator, so rebuild the module as part of each release. To check, generate SQL for an example in the page and with `seedkit generate --schema-file`, then compare the files below their header comment.
+
+The examples in `playground.js` are chosen so the generated values read well. Check the Rows tab after changing one.
+
 ## Deploying
 
 The site is served by Cloudflare Workers as static assets, configured in `wrangler.jsonc`: there is no Worker code. Paths like `/guides/configuration/` serve that page's `index.html`, `/guides/configuration` redirects to the trailing-slash URL, and missing paths get `404.html` with a 404 status. A build step in `conf.py` writes `404.html` and an `.assetsignore` that keeps Sphinx's build files out of the upload.

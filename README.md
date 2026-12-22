@@ -36,6 +36,10 @@ Commit `seedkit.lock` so teammates and CI can replay the same generated rows and
   <img src="examples/sqlite/demo.gif" width="860" alt="SeedKit plans and inserts 500 users and 500 orders into SQLite. A join shows each order with its customer, status, and total. SeedKit then checks for schema drift.">
 </p>
 
+## Try it in your browser
+
+The [playground](https://seedkit.org/playground/) runs SeedKit on a web page. Paste `CREATE TABLE` statements, or start from an example, and see the rows it generates. Nothing to install, and your schema stays in the browser.
+
 ## Try it without a database
 
 In an empty directory with Node.js and curl installed, preview three users and three orders from the [sample schema](https://github.com/kclaka/seedkit/blob/main/examples/sqlite/schema.sql).

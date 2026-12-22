@@ -1,0 +1,225 @@
+/* The playground, styled with Furo's variables so it follows light and dark. */
+.pg {
+    margin: 1.25rem 0 2rem;
+    font-size: 0.9rem;
+}
+
+.pg-controls {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.75rem 1rem;
+    margin-bottom: 0.9rem;
+}
+
+.pg-controls label,
+.pg-schema-label {
+    display: flex;
+    flex-direction: column;
+    gap: 0.25rem;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: var(--color-foreground-secondary);
+}
+
+.pg-schema-label {
+    margin-bottom: 0.25rem;
+}
+
+.pg select,
+.pg input,
+.pg textarea,
+.pg button {
+    font: inherit;
+    color: var(--color-foreground-primary);
+    background: var(--color-background-primary);
+    border: 1px solid var(--color-background-border);
+    border-radius: 0.3rem;
+}
+
+.pg select,
+.pg input {
+    padding: 0.35rem 0.5rem;
+    font-weight: 400;
+}
+
+.pg input[type="number"] {
+    width: 7.5rem;
+}
+
+.pg textarea.pg-schema {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    padding: 0.75rem;
+    font-family: var(--font-stack--monospace);
+    font-size: 0.85rem;
+    line-height: 1.45;
+    tab-size: 4;
+    resize: vertical;
+    background: var(--color-background-secondary);
+}
+
+.pg :focus-visible {
+    outline: 2px solid var(--color-brand-primary);
+    outline-offset: 1px;
+}
+
+.pg-actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.5rem 0.75rem;
+    margin: 0.75rem 0;
+}
+
+.pg button {
+    padding: 0.4rem 0.9rem;
+    cursor: pointer;
+}
+
+.pg button:hover {
+    border-color: var(--color-brand-primary);
+}
+
+.pg button:disabled {
+    cursor: progress;
+    opacity: 0.6;
+}
+
+.pg button.pg-primary {
+    color: #fff;
+    background: #2f8a63;
+    border-color: #2f8a63;
+    font-weight: 600;
+}
+
+.pg-status {
+    color: var(--color-foreground-muted);
+    font-size: 0.82rem;
+}
+
+.pg-error {
+    margin: 0.5rem 0 1rem;
+    padding: 0.6rem 0.8rem;
+    border-left: 0.2rem solid #c0392b;
+    background: var(--color-background-secondary);
+    font-family: var(--font-stack--monospace);
+    font-size: 0.82rem;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.pg-tabs {
+    display: flex;
+    gap: 0.25rem;
+    align-items: flex-end;
+    border-bottom: 1px solid var(--color-background-border);
+    margin-top: 1rem;
+}
+
+.pg-tabs [role="tab"] {
+    border: 0;
+    border-bottom: 2px solid transparent;
+    border-radius: 0;
+    background: none;
+    color: var(--color-foreground-secondary);
+    padding: 0.45rem 0.8rem;
+}
+
+.pg-tabs [role="tab"][aria-selected="true"] {
+    color: var(--color-brand-content);
+    border-bottom-color: var(--color-brand-primary);
+    font-weight: 600;
+}
+
+.pg-tabs .pg-copy {
+    margin-left: auto;
+    margin-bottom: 0.3rem;
+    padding: 0.2rem 0.6rem;
+    font-size: 0.8rem;
+}
+
+.pg-panel {
+    padding-top: 0.75rem;
+}
+
+.pg-panel pre {
+    margin: 0;
+    padding: 0.75rem;
+    max-height: 32rem;
+    overflow: auto;
+    font-size: 0.8rem;
+    line-height: 1.45;
+    background: var(--color-background-secondary);
+    border-radius: 0.3rem;
+}
+
+.pg-table {
+    margin-bottom: 1.5rem;
+}
+
+.pg-table h3 {
+    margin: 0 0 0.4rem;
+    font-size: 1rem;
+    font-family: var(--font-stack--monospace);
+}
+
+.pg-table h3 small {
+    font-family: var(--font-stack);
+    font-weight: 400;
+    color: var(--color-foreground-muted);
+}
+
+.pg-scroll {
+    overflow: auto;
+    max-height: 24rem;
+    border: 1px solid var(--color-background-border);
+    border-radius: 0.3rem;
+}
+
+.pg-scroll table {
+    border-collapse: collapse;
+    margin: 0;
+    width: max-content;
+    min-width: 100%;
+    font-size: 0.8rem;
+}
+
+.pg-scroll th,
+.pg-scroll td {
+    padding: 0.3rem 0.6rem;
+    border: 0;
+    border-bottom: 1px solid var(--color-background-border);
+    text-align: left;
+    white-space: nowrap;
+    max-width: 22rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    font-family: var(--font-stack--monospace);
+}
+
+.pg-scroll th {
+    position: sticky;
+    top: 0;
+    background: var(--color-background-secondary);
+    font-weight: 600;
+}
+
+.pg-scroll tr:last-child td {
+    border-bottom: 0;
+}
+
+.pg-scroll td.pg-number {
+    text-align: right;
+}
+
+.pg-scroll td.pg-null {
+    color: var(--color-foreground-muted);
+    font-style: italic;
+}
+
+.pg-note {
+    margin: 0.4rem 0 0;
+    font-size: 0.8rem;
+    color: var(--color-foreground-muted);
+}
