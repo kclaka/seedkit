@@ -18,7 +18,7 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 #### Tables
 
-- **PostgreSQL partitions** are seeded through their parent table. Each partition used to be planned as a table of its own, which doubled the rows and failed when a row fell outside the partition's bounds. Rows must still fall inside some partition, so add a default partition or set the partition key's values in `seedkit.toml`.
+- **PostgreSQL partitions** are seeded through their parent table. Each partition used to be planned as a table of its own, which doubled the rows and failed when a row fell outside the partition's bounds. Rows must still fall inside some partition, so add a default partition or set the partition key's values in `seedkit.toml`. `seedkit reset` counts and replaces a partitioned table's rows through the parent as well, and a partition can no longer be included or excluded by name.
 - **SQLite virtual tables** (FTS5, R-Tree) and the shadow tables that hold their index are no longer seeded.
 
 #### Planning and errors
