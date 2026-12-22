@@ -106,6 +106,81 @@ async fn null_guarded_date_order_reaches_postgres() {
     assert!(ended > 100, "{ended} end dates");
 }
 
+#[tokio::test]
+async fn partitions_are_seeded_through_their_parent() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE events (
+            id BIGINT NOT NULL,
+            at TIMESTAMPTZ NOT NULL,
+            kind TEXT NOT NULL,
+            PRIMARY KEY (id, at)
+        ) PARTITION BY RANGE (at);
+        CREATE TABLE events_2025 PARTITION OF events
+            FOR VALUES FROM ('2025-01-01') TO ('2026-01-01');
+        CREATE TABLE events_rest PARTITION OF events DEFAULT;",
+    )
+    .await;
+    let (schema, data, _) =
+        run_full_pipeline_with_base_time(&pool, 42, 200, Some(fixed_base_time())).await;
+    // A row written straight to a partition must match its bounds, and one
+    // written to the parent is routed. Seeding both would also double the
+    // rows.
+    assert_eq!(schema.tables.keys().collect::<Vec<_>>(), ["events"]);
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let rows: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM events")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(rows, 200);
+}
+
+#[tokio::test]
+async fn extended_checks_and_typed_columns_reach_postgres() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE booking (
+            nick TEXT NOT NULL CHECK (char_length(nick) >= 6),
+            label TEXT NOT NULL CHECK (label <> ''),
+            price_cents INTEGER NOT NULL,
+            discount_cents INTEGER NOT NULL,
+            joined DATE NOT NULL,
+            left_on DATE,
+            flags BIT(8) NOT NULL,
+            mask BIT VARYING(5) NOT NULL,
+            opens TIME WITH TIME ZONE NOT NULL,
+            CHECK (discount_cents <= price_cents),
+            CHECK (left_on IS NULL OR left_on >= joined)
+        );",
+    )
+    .await;
+    let (schema, data, plan) =
+        run_full_pipeline_with_base_time(&pool, 42, 200, Some(fixed_base_time())).await;
+    assert_eq!(
+        plan.generator_version,
+        seedkit_core::generate::random::GeneratorVersion::ChecksV7
+    );
+    // PostgreSQL renders each check its own way and enforces all of them.
+    assert!(schema.tables["booking"]
+        .check_constraints
+        .iter()
+        .all(|check| check.extended.is_some()));
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let ended: i64 = sqlx::query_scalar("SELECT COUNT(left_on) FROM booking")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert!(ended > 100, "{ended} end dates");
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }

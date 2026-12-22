@@ -265,3 +265,22 @@ async fn schema_files_and_live_databases_skip_the_same_internal_tables() {
     assert_eq!(live_tables, ["sqlitebackups", "users"]);
     assert_eq!(file_tables, live_tables);
 }
+
+#[tokio::test]
+async fn virtual_tables_and_their_shadow_tables_are_not_seeded() {
+    let dir = tempfile::tempdir().unwrap();
+    let url = format!("sqlite://{}?mode=rwc", dir.path().join("fts.db").display());
+    let pool = SqlitePoolOptions::new().connect(&url).await.unwrap();
+    sqlx::raw_sql(
+        "CREATE TABLE notes (id INTEGER PRIMARY KEY, body TEXT NOT NULL);
+         CREATE VIRTUAL TABLE notes_search USING fts5(body);
+         CREATE VIRTUAL TABLE places USING rtree(id, min_x, max_x);",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let schema = SqliteIntrospector::new(pool).introspect().await.unwrap();
+    // FTS5 and R-Tree keep their index in ordinary-looking tables such as
+    // notes_search_data. Rows written there corrupt the index.
+    assert_eq!(schema.tables.keys().collect::<Vec<_>>(), ["notes"]);
+}
