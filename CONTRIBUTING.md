@@ -60,6 +60,14 @@ crates/
   seedkit-testutil/  # Shared test fixtures
 ```
 
+## Where to Start
+
+Issues labeled [`good first issue`](https://github.com/kclaka/seedkit/issues?q=is%3Aissue+is%3Aopen+label%3A%22good+first+issue%22) are small and self-contained. New semantic types and locales are good first changes: the rules live in `crates/seedkit-core/src/classify/rules.rs` and the values in `crates/seedkit-core/src/generate/providers.rs`.
+
+A change to the values SeedKit generates must not change what existing lock files replay. New rules belong to a new `generator_version`. [Reproducible seed data](https://seedkit.org/guides/reproducible-seed-data/) explains how the versions work, and `crates/seedkit-cli/tests/guarded_checks.rs` shows how a test pins a released version's output.
+
+This project follows a [Code of Conduct](CODE_OF_CONDUCT.md).
+
 ## Pull Request Process
 
 1. Fork the repo and create a feature branch

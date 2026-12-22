@@ -1,0 +1,28 @@
+name: Feature request
+description: A database feature, column type, integration or command you'd like SeedKit to support.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: The task you're working on and where SeedKit gets in the way. A schema or command helps.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What would you like SeedKit to do?
+      description: A command, flag, config setting or output you have in mind. A rough sketch is fine.
+    validations:
+      required: true
+  - type: textarea
+    id: workaround
+    attributes:
+      label: How do you handle it today?
+      description: A script, another tool, or a setting in `seedkit.toml`.
+  - type: input
+    id: stack
+    attributes:
+      label: Database and framework
+      placeholder: PostgreSQL 16 with Django 5

@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: Question or show and tell
+    url: https://github.com/kclaka/seedkit/discussions
+    about: Ask how to do something, or share how you use SeedKit.
+  - name: Documentation
+    url: https://seedkit.org
+    about: Guides, the command reference and every seedkit.toml setting.
