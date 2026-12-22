@@ -309,3 +309,33 @@ fn status_capacity_uses_the_inferred_provider_unless_overridden() {
         true,
     );
 }
+
+const TAGGING: &str = "CREATE TABLE books(id INTEGER PRIMARY KEY);
+    CREATE TABLE tags(id INTEGER PRIMARY KEY);
+    CREATE TABLE book_tags(
+        book_id INT NOT NULL REFERENCES books(id),
+        tag_id INT NOT NULL REFERENCES tags(id),
+        PRIMARY KEY (book_id, tag_id));";
+
+#[test]
+fn junction_tables_cannot_hold_more_rows_than_parent_combinations() {
+    let rows = |book_tags| format!("books=4,tags=3,book_tags={book_tags}");
+    // Four books and three tags pair up twelve ways.
+    let report = plan(TAGGING, "", &["--table-rows", &rows(13)], false);
+    assert_eq!(
+        report["errors"][0],
+        "book_tags.(book_id, tag_id) expects 13 distinct combinations but its columns allow at most 12. Lower its row count or add parent rows."
+    );
+    let report = plan(TAGGING, "", &["--table-rows", &rows(12)], true);
+    assert_eq!(report["errors"].as_array().map(Vec::len), Some(0));
+}
+
+#[test]
+fn composite_keys_with_an_open_column_are_not_capped() {
+    // The day is drawn from an unbounded domain.
+    let ddl = "CREATE TABLE rooms(id INTEGER PRIMARY KEY);
+        CREATE TABLE bookings(room_id INT NOT NULL REFERENCES rooms(id), day DATE NOT NULL,
+            PRIMARY KEY (room_id, day));";
+    let report = plan(ddl, "", &["--table-rows", "rooms=2,bookings=50"], true);
+    assert_eq!(report["errors"].as_array().map(Vec::len), Some(0));
+}
