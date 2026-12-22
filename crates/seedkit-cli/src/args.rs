@@ -27,7 +27,8 @@ pub struct Cli {
 
 #[derive(Subcommand, Debug)]
 pub enum Command {
-    /// Configure a starter fixture and seed command for Prisma or Drizzle
+    /// Write a starter seedkit.toml: a fixture and seed command for Prisma or
+    /// Drizzle, or row counts for the tables of the database in DATABASE_URL
     Init(InitArgs),
 
     /// Generate seed data for a database
