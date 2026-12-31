@@ -9,6 +9,8 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 - **Product names:** `name` and `title` in tables such as `products`, `items` and `catalog`, and columns called `product_name` or `item_name`, get names like "Compact Steel Lamp". They used to get lorem titles such as "Sit consectetur aliquam". The new `ProductName` semantic type can also be set on any column in `seedkit.toml`. ([#137](https://github.com/kclaka/seedkit/issues/137))
 - **Cities:** a `city` column without a state or postal code beside it gets a real city, such as Chicago or Seattle, from the list SeedKit already used for full addresses. It used to get composed names such as "Natalie ville". A locale with its own cities, a unique city column and a column configured in `seedkit.toml` are unchanged. ([#137](https://github.com/kclaka/seedkit/issues/137))
 
+- **Playground:** the [playground](https://seedkit.org/playground/) is rebuilt with both rules, and its shop example gives each product a name.
+
 ### Compatibility
 
 - **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
