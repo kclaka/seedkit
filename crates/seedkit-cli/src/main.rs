@@ -33,6 +33,7 @@ async fn main() {
                 output: Some("direct".into()),
                 format: None,
                 copy: false,
+                include_keys: false,
             })
             .await
         }

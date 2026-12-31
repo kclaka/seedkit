@@ -97,6 +97,11 @@ pub struct GenerateArgs {
     /// Use PostgreSQL COPY for SQL exports or compatible direct inserts
     #[arg(long)]
     pub copy: bool,
+
+    /// Include the keys the database assigns (serial, identity, auto-increment)
+    /// in JSON and CSV exports, numbered as an empty database assigns them
+    #[arg(long)]
+    pub include_keys: bool,
 }
 
 /// Alternate schema inputs that do not require a live database.

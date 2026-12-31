@@ -15,6 +15,7 @@ myst:
 | JSON | `--output data.json` |
 | CSV, one file | `--output data.csv` |
 | CSV, one file per table | `--format csv --output seed/` |
+| JSON or CSV with the keys the database assigns | add `--include-keys` |
 | Straight into the database | `--output direct` |
 
 ## SQL
@@ -88,6 +89,8 @@ One array of row objects per table, in insertion order. Numbers, booleans, and `
 }
 ```
 
+The `users` rows have no `id`: the database assigns it. To have it in the file, see [keys the database assigns](#keys-the-database-assigns).
+
 ## CSV
 
 A single `.csv` file holds every table, each under a `# Table:` comment line and its own header row:
@@ -111,6 +114,50 @@ seedkit generate --rows 100 --format csv --output seed/
 ```
 
 To export child rows for parents already in the database, such as orders for existing customers, see [seeding existing rows](/guides/existing-rows.md).
+
+## Keys the database assigns
+
+Serial, identity and auto-increment columns are left out of every export, so the database assigns them when the rows are loaded. Child rows still refer to them: an order's `user_id` is the number an empty table gives that user, starting at 1 in row order. SQL exports rely on this, which is why they suit an empty table.
+
+A JSON or CSV file is often read by something other than a database, such as a test helper, a fixture loader or a spreadsheet. There the reference points at a key the file doesn't contain. Add `--include-keys` to write those keys in, so every reference resolves inside the file:
+
+```sh
+seedkit generate --rows 100 --format json --include-keys
+```
+
+```{code-block} json
+:caption: data.json
+
+{
+  "users": [
+    { "id": 1, "email": "peggie.goodwin@example.com" }
+  ],
+  "orders": [
+    { "id": 1, "user_id": 1, "status": "paid" }
+  ]
+}
+```
+
+```{code-block} text
+:caption: data.csv
+
+# Table: users
+id,email
+1,peggie.goodwin@example.com
+
+# Table: orders
+id,user_id,status
+1,1,paid
+```
+
+Each key appears where the table declares its column. Keys you generate yourself, such as UUIDs, composite keys and client-side ids from Prisma or Drizzle, are always in the export and aren't affected.
+
+- **Works with** `--format json`, a single `.csv` file, a CSV directory, and `--from-lock`.
+- **Refused for** SQL and `COPY` exports and `--output direct`, where the database assigns the keys.
+- **Generated values don't change.** The same lock gives the same rows with or without the flag.
+- **Circular references.** A `_deferred_updates` entry names a row by its zero-based `row_index`, so that row's key is `row_index + 1`.
+
+If you load a file that includes keys into a database, the table's sequence is not advanced. Reset it before inserting more rows, for example with `setval` in PostgreSQL.
 
 ## Direct insert
 

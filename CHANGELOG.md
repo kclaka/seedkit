@@ -11,6 +11,10 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 - **Playground:** the [playground](https://seedkit.org/playground/) is rebuilt with these rules, and its shop example gives each product a name.
 
+### Features
+
+- **`--include-keys`:** JSON and CSV exports can carry the keys the database assigns. Without them a child row's `author_id` pointed at an `id` the file didn't contain, so the file couldn't be joined on its own. The keys are numbered as an empty database assigns them, which is what the references already use. Exports without the flag are unchanged, and SQL exports and direct inserts still leave the keys to the database. The [playground](https://seedkit.org/playground/) shows them in its Rows and JSON tabs. ([#116](https://github.com/kclaka/seedkit/issues/116))
+
 ### Bug fixes
 
 - **PostgreSQL bit strings in schema files:** with `--schema-file`, a `BIT(8)` column gets eight bits and `BIT VARYING(5)` gets one to five. SeedKit used to record `BIT` as a boolean there and write `TRUE`, which PostgreSQL rejects, and gave a varying string a single bit. A live database already worked. `seedkit introspect` shows these columns as `bit(8)` and `bit varying(5)` instead of `boolean`, and `seedkit check` reports a changed length as drift for locks that recorded one. ([#117](https://github.com/kclaka/seedkit/issues/117))

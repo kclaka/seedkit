@@ -614,6 +614,14 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             );
         }
     }
+    if args.include_keys
+        && (args.output.as_deref() == Some("direct")
+            || !matches!(args.output_format(), OutputFormat::Json | OutputFormat::Csv))
+    {
+        bail!(
+            "--include-keys applies to JSON and CSV exports. SQL exports and direct inserts leave these keys to the database."
+        );
+    }
     let mut prepared = prepare(&args.options).await?;
     if args.output.as_deref() == Some("direct") {
         prepared.connect(&args.options).await?;
@@ -674,11 +682,12 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
             OutputFormat::Csv => ExportFormat::Csv,
         };
         let write = |writer: &mut BufWriter<File>| {
-            output::write_plan(
+            output::write_plan_with_keys(
                 writer,
                 plan,
                 schema,
                 format,
+                args.include_keys,
                 Some(&|_, count, _| pb3.set_position(count as u64)),
             )?;
             Ok(())
@@ -706,13 +715,16 @@ pub async fn run(args: &GenerateArgs) -> Result<()> {
         return prepared.write_lock();
     }
 
-    let data = engine::execute_plan(
+    let mut data = engine::execute_plan(
         plan,
         schema,
         Some(&|_table, current, _total| {
             pb3.set_position(current as u64);
         }),
     )?;
+    if args.include_keys {
+        output::add_assigned_keys_to_data(&mut data, schema, plan.sequence_offset)?;
+    }
 
     pb3.finish_with_message(format!("Generating data... ✓ ({} rows)", total_rows));
 

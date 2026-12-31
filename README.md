@@ -128,7 +128,7 @@ To insert those rows directly into an empty development database, use `seedkit s
 - **Constraints.** SeedKit uses unique indexes, enums, column lengths, and supported `CHECK` expressions. `seedkit plan` warns about checks it can't evaluate. The database validates the final rows.
 - **Realistic values.** SeedKit [recognizes column names](https://seedkit.org/reference/semantic-types/) and keeps related fields consistent, such as a name and email address.
 - **Custom data.** Set value lists, patterns, ranges, locales, and NULL rates in [`seedkit.toml`](https://seedkit.org/guides/configuration/). You can also [sample distributions](https://seedkit.org/guides/production-like-test-data/).
-- **Output.** Export SQL, PostgreSQL `COPY`, JSON, or CSV, or insert rows directly in a transaction.
+- **Output.** Export SQL, PostgreSQL `COPY`, JSON, or CSV, or insert rows directly in a transaction. JSON and CSV can include the keys the database would assign, so related rows match up in the file.
 - **CI.** [Replay a lock file](https://seedkit.org/guides/reproducible-seed-data/) and run `seedkit check` to catch schema changes that affect your test data.
 
 ## Documentation

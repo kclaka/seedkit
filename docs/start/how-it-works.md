@@ -82,6 +82,8 @@ Randomness comes from the seed. Each table, row, and column gets its own random 
 
 The rows go to a [SQL file, COPY file, JSON, CSV](/guides/output-formats.md), or straight into the database. SQL and COPY exports are wrapped in one transaction, and direct inserts run in one transaction, so a failure leaves the database as it was.
 
+Serial and identity keys are left for the database to assign, and child rows refer to them by the number an empty table would give each row. A JSON or CSV export can [include those keys](/guides/output-formats.md#keys-the-database-assigns) so it reads correctly without a database.
+
 Finally SeedKit writes [`seedkit.lock`](/guides/reproducible-seed-data.md), which records everything needed to produce the same rows again.
 
 To see how this differs from a hand-written seed script, read [SeedKit vs Faker](/compare/seedkit-vs-faker.md).

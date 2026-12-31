@@ -47,6 +47,58 @@ pub enum ExportFormat {
     Csv,
 }
 
+/// Give rows the keys their database assigns: auto-increment, serial and
+/// identity columns, which generation leaves out so the database can fill
+/// them. Child rows already reference these keys by the number an empty
+/// database would give each row, `offset + position`, so a JSON or CSV file
+/// that includes them can be joined on its own. `start` is the position of
+/// the first row within its table.
+pub fn add_assigned_keys(
+    table: &crate::schema::types::Table,
+    rows: &mut [crate::generate::engine::Row],
+    start: usize,
+    offset: u64,
+) -> Result<()> {
+    let assigned = |row: &crate::generate::engine::Row| {
+        table
+            .columns
+            .values()
+            .any(|column| column.is_auto_increment && !row.contains_key(&column.name))
+    };
+    for (index, row) in rows.iter_mut().enumerate() {
+        if !assigned(row) {
+            continue;
+        }
+        let key = crate::generate::value::Value::Int(logical_id(offset, start + index)?);
+        // Rebuild the row in the table's column order, so the key sits
+        // where the table declares it.
+        let mut values = std::mem::take(row);
+        for column in table.columns.values() {
+            if let Some(value) = values.shift_remove(&column.name) {
+                row.insert(column.name.clone(), value);
+            } else if column.is_auto_increment {
+                row.insert(column.name.clone(), key.clone());
+            }
+        }
+        row.extend(values);
+    }
+    Ok(())
+}
+
+/// `add_assigned_keys` for every table of a generated dataset.
+pub fn add_assigned_keys_to_data(
+    data: &mut crate::generate::engine::GeneratedData,
+    schema: &crate::schema::types::DatabaseSchema,
+    offset: u64,
+) -> Result<()> {
+    for (name, rows) in &mut data.tables {
+        if let Some(table) = schema.tables.get(name) {
+            add_assigned_keys(table, rows, 0, offset)?;
+        }
+    }
+    Ok(())
+}
+
 /// Write an acyclic plan in order. Stage files before publishing them because
 /// generation, validation and output can fail after earlier batches were written.
 pub fn write_plan(
@@ -56,7 +108,21 @@ pub fn write_plan(
     format: ExportFormat,
     progress: crate::generate::engine::Progress<'_>,
 ) -> Result<()> {
+    write_plan_with_keys(writer, plan, schema, format, false, progress)
+}
+
+/// `write_plan`, optionally adding the keys the database assigns to JSON and
+/// CSV rows. SQL and COPY exports leave them to the database.
+pub fn write_plan_with_keys(
+    writer: &mut impl std::io::Write,
+    plan: &crate::generate::plan::GenerationPlan,
+    schema: &crate::schema::types::DatabaseSchema,
+    format: ExportFormat,
+    include_keys: bool,
+    progress: crate::generate::engine::Progress<'_>,
+) -> Result<()> {
     use ExportFormat::*;
+    let include_keys = include_keys && matches!(format, Json | Csv);
     match format {
         Sql | PostgresCopy => sql::write_header(writer, schema, format == PostgresCopy)?,
         Json => writer.write_all(b"{\n").context("writing JSON")?,
@@ -69,6 +135,11 @@ pub fn write_plan(
         let last = batch.start + batch.rows.len() == batch.table.row_count;
         if last {
             remaining -= 1;
+        }
+        if include_keys {
+            if let Some(table) = schema.tables.get(name) {
+                add_assigned_keys(table, batch.rows, batch.start, plan.sequence_offset)?;
+            }
         }
         match format {
             Sql | PostgresCopy => sql::write_batch(
