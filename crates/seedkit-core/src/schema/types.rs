@@ -142,9 +142,11 @@ pub struct Column {
     pub is_generated: bool,
     pub max_length: Option<u32>,
     /// The declared length of a PostgreSQL `BIT(n)` or `BIT VARYING(n)`
-    /// column read from a schema file. Released versions recorded `BIT` as
-    /// boolean there and dropped the length, so it is kept apart from
-    /// `max_length` and the schema hash ignores it.
+    /// column read from a schema file, or of the elements of an array of
+    /// them from any source. Released versions recorded `BIT` as boolean
+    /// there and dropped the length, so it is kept apart from `max_length`
+    /// and the schema hash ignores it. Drift checks compare it when the lock
+    /// recorded one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub bit_length: Option<u32>,
     pub numeric_precision: Option<u32>,
@@ -166,6 +168,28 @@ impl Column {
     pub(crate) fn record_expression(&mut self, expression: &str) {
         use sha2::{Digest, Sha256};
         self.expression_hash = Some(hex::encode(Sha256::digest(expression.as_bytes())));
+    }
+
+    /// The type as its owner would declare it. `data_type` reads a
+    /// PostgreSQL bit string as a boolean or an unknown type, so those are
+    /// shown as `bit(8)` or `bit varying(5)`, with `[]` for an array.
+    pub fn display_type(&self) -> String {
+        let (element, array) = match &self.data_type {
+            DataType::Array(inner) => (inner.as_ref(), "[]"),
+            other => (other, ""),
+        };
+        let varying =
+            matches!(element, DataType::Unknown(name) if name == "bit varying" || name == "varbit");
+        let fixed = *element == DataType::Boolean
+            && (self.bit_length.is_some() || self.raw_type.eq_ignore_ascii_case("bit"));
+        if !varying && !fixed {
+            return self.data_type.to_string();
+        }
+        let name = if varying { "bit varying" } else { "bit" };
+        match self.bit_length.or(self.max_length) {
+            Some(length) => format!("{name}({length}){array}"),
+            None => format!("{name}{array}"),
+        }
     }
 
     pub fn new(name: String, data_type: DataType, raw_type: String) -> Self {

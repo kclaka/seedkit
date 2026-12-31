@@ -978,15 +978,13 @@ impl GenerationPlan {
                     | GenerationStrategy::Correlated { .. }
                     | GenerationStrategy::NumericFallback(_)) => {
                         use crate::generate::typed::TypedFallback;
-                        TypedFallback::for_column(column, &schema.enums)
-                            .or_else(|| {
-                                generator_version
-                                    .uses_names_v8()
-                                    .then(|| {
-                                        TypedFallback::since_names_v8(column, schema.database_type)
-                                    })
-                                    .flatten()
-                            })
+                        // A declared bit length comes first: without it an
+                        // array of bit strings reads as an array of booleans.
+                        generator_version
+                            .uses_names_v8()
+                            .then(|| TypedFallback::since_names_v8(column, schema.database_type))
+                            .flatten()
+                            .or_else(|| TypedFallback::for_column(column, &schema.enums))
                             .or_else(|| {
                                 generator_version
                                     .uses_checks_v7()

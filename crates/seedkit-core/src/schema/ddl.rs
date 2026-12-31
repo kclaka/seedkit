@@ -374,7 +374,7 @@ impl Builder {
         if db != DatabaseType::SQLite && matches!(data_type, DataType::VarChar | DataType::Char) {
             column.max_length = length.or((data_type == DataType::Char).then_some(1));
         }
-        if db == DatabaseType::PostgreSQL && !is_array {
+        if db == DatabaseType::PostgreSQL {
             column.bit_length = match base.as_str() {
                 // BIT alone means BIT(1).
                 "bit" => Some(length.unwrap_or(1)),

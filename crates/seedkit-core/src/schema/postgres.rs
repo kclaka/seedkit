@@ -76,6 +76,18 @@ impl PostgresIntrospector {
                 c.is_generated,
                 c.generation_expression,
                 c.character_maximum_length,
+                -- information_schema reports no length for the elements of
+                -- an array. For bit strings the type modifier is the length.
+                CASE WHEN c.data_type = 'ARRAY' AND c.udt_name IN ('_bit', '_varbit')
+                    THEN (
+                        SELECT a.atttypmod
+                        FROM pg_catalog.pg_attribute a
+                        JOIN pg_catalog.pg_class r ON r.oid = a.attrelid
+                        JOIN pg_catalog.pg_namespace n ON n.oid = r.relnamespace
+                        WHERE n.nspname = c.table_schema AND r.relname = c.table_name
+                            AND a.attname = c.column_name
+                    )
+                END AS bit_element_length,
                 c.numeric_precision,
                 c.numeric_scale,
                 c.ordinal_position
@@ -155,6 +167,10 @@ impl PostgresIntrospector {
             column.is_generated = row.get::<String, _>("is_generated") == "ALWAYS";
             column.is_auto_increment = is_auto;
             column.max_length = max_length.map(|v| v as u32);
+            column.bit_length = row
+                .get::<Option<i32>, _>("bit_element_length")
+                .and_then(|bits| u32::try_from(bits).ok())
+                .filter(|&bits| bits > 0);
             column.numeric_precision = numeric_precision.map(|v| v as u32);
             column.numeric_scale = numeric_scale.map(|v| v as u32);
             column.ordinal_position = ordinal_position as u32;

@@ -145,3 +145,109 @@ fn schemas_without_these_types_keep_a_generator_older_releases_replay() {
     );
     assert_ne!(lock["generator_version"], "checks-v7");
 }
+
+fn seedkit(dir: &std::path::Path, args: &[&str]) -> std::process::Output {
+    Command::new(env!("CARGO_BIN_EXE_seedkit"))
+        .current_dir(dir)
+        .env_remove("DATABASE_URL")
+        .args(args)
+        .args(["--schema-file", "schema.sql", "--dialect", "postgres"])
+        .output()
+        .unwrap()
+}
+
+#[test]
+fn arrays_of_bit_strings_hold_bit_strings_of_the_declared_length() {
+    let (rows, lock) = generate(
+        "CREATE TABLE t (flags BIT(4)[] NOT NULL, masks BIT VARYING(3)[] NOT NULL);",
+        "postgres",
+    );
+    let lengths = |row: &Value, column: &str| -> Vec<usize> {
+        let items = row[column].as_array().unwrap_or_else(|| panic!("{row}"));
+        assert!(!items.is_empty(), "{column} is empty: {row}");
+        items
+            .iter()
+            .map(|item| {
+                let text = item.as_str().unwrap_or_else(|| panic!("{row}"));
+                assert!(text.chars().all(|c| c == '0' || c == '1'), "{row}");
+                text.len()
+            })
+            .collect()
+    };
+    for row in &rows {
+        assert!(lengths(row, "flags").iter().all(|&n| n == 4), "{row}");
+        assert!(
+            lengths(row, "masks").iter().all(|n| (1..=3).contains(n)),
+            "{row}"
+        );
+    }
+    assert_eq!(lock["generator_version"], "names-v8");
+}
+
+#[test]
+fn introspect_shows_bit_strings_with_their_length() {
+    let dir = tempfile::tempdir().unwrap();
+    fs::write(
+        dir.path().join("schema.sql"),
+        "CREATE TABLE t (flags BIT(8), one BIT, mask BIT VARYING(5), open VARBIT, many BIT(4)[], done BOOLEAN);",
+    )
+    .unwrap();
+    let out = seedkit(dir.path(), &["introspect"]);
+    let report = String::from_utf8_lossy(&out.stdout);
+    let shown = |column: &str| -> String {
+        let line = report
+            .lines()
+            .find(|l| {
+                l.trim_start_matches('|')
+                    .trim()
+                    .starts_with(&format!("{column} "))
+            })
+            .unwrap_or_else(|| panic!("{column} missing from\n{report}"));
+        line.split('|').nth(2).unwrap().trim().to_owned()
+    };
+    assert_eq!(shown("flags"), "bit(8)");
+    assert_eq!(shown("one"), "bit(1)");
+    assert_eq!(shown("mask"), "bit varying(5)");
+    assert_eq!(shown("open"), "bit varying");
+    assert_eq!(shown("many"), "bit(4)[]");
+    assert_eq!(shown("done"), "boolean");
+}
+
+#[test]
+fn changing_a_declared_bit_length_is_schema_drift() {
+    let dir = tempfile::tempdir().unwrap();
+    let schema = dir.path().join("schema.sql");
+    fs::write(&schema, "CREATE TABLE t (flags BIT(8) NOT NULL);").unwrap();
+    let generated = seedkit(
+        dir.path(),
+        &["generate", "--rows", "3", "--seed", "1", "--format", "json"],
+    );
+    assert!(generated.status.success());
+    assert!(seedkit(dir.path(), &["check"]).status.success());
+
+    fs::write(&schema, "CREATE TABLE t (flags BIT(16) NOT NULL);").unwrap();
+    let drift = seedkit(dir.path(), &["check"]);
+    let report = String::from_utf8_lossy(&drift.stdout).into_owned()
+        + &String::from_utf8_lossy(&drift.stderr);
+    assert!(!drift.status.success(), "{report}");
+    assert!(report.contains("bit(8) → bit(16)"), "{report}");
+    // Replay refuses what check reports.
+    let replay = seedkit(dir.path(), &["generate", "--from-lock", "--format", "json"]);
+    assert!(!replay.status.success());
+
+    // A lock from a release that did not record the length has nothing to
+    // compare, so it still matches.
+    let path = dir.path().join("seedkit.lock");
+    let mut lock: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    let column = &mut lock["schema_snapshot"]["tables"]["t"]["columns"]["flags"];
+    assert_eq!(column["bit_length"], 8);
+    column.as_object_mut().unwrap().remove("bit_length");
+    lock["generator_version"] = "checks-v7".into();
+    fs::write(&path, serde_json::to_vec(&lock).unwrap()).unwrap();
+    let old = seedkit(dir.path(), &["check"]);
+    assert!(
+        old.status.success(),
+        "{}",
+        String::from_utf8_lossy(&old.stderr)
+    );
+}
