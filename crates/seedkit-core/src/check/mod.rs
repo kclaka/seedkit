@@ -128,6 +128,7 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         // Keep the structural hash stable for old locks and the AI cache.
         for col in table.columns.values_mut() {
             col.mysql_unsigned = None;
+            col.bit_length = None;
         }
         // Released versions could not parse NULL-guarded column orders, and
         // read a reordering cast as a plain order.
@@ -260,9 +261,25 @@ pub fn check_drift(
                 })
             })
     };
+    // The hash ignores a declared bit length, which released locks did not
+    // record. Compare it wherever this lock did.
+    let bit_lengths_match = || {
+        snapshot.tables.iter().all(|(name, table)| {
+            table.columns.iter().all(|(key, col)| {
+                col.bit_length.is_none()
+                    || current_schema
+                        .tables
+                        .get(name)
+                        .and_then(|t| t.columns.get(key))
+                        .and_then(|c| c.bit_length)
+                        == col.bit_length
+            })
+        })
+    };
     if hash_matches
         && fingerprints(snapshot).eq(fingerprints(current_schema))
         && signedness_matches()
+        && bit_lengths_match()
     {
         return DriftReport {
             has_drift: false,
@@ -390,6 +407,16 @@ pub fn check_drift_detailed(old: &DatabaseSchema, current: &DatabaseSchema) -> D
                 {
                     changed_columns
                         .push(change("type_changed", "integer signedness changed".into()));
+                }
+                if old_col.bit_length.is_some() && current_col.bit_length != old_col.bit_length {
+                    changed_columns.push(change(
+                        "type_changed",
+                        format!(
+                            "{} → {}",
+                            old_col.display_type(),
+                            current_col.display_type()
+                        ),
+                    ));
                 }
                 if current_col.is_auto_increment != old_col.is_auto_increment {
                     changed_columns.push(change(

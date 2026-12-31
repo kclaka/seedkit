@@ -181,6 +181,46 @@ async fn extended_checks_and_typed_columns_reach_postgres() {
     assert!(ended > 100, "{ended} end dates");
 }
 
+#[tokio::test]
+async fn arrays_of_bit_strings_reach_postgres_with_their_element_length() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE switches (
+            flags BIT(4)[] NOT NULL,
+            masks BIT VARYING(3)[] NOT NULL,
+            open_masks BIT VARYING[] NOT NULL,
+            single BIT(8) NOT NULL
+        );",
+    )
+    .await;
+    let (schema, data, plan) =
+        run_full_pipeline_with_base_time(&pool, 42, 200, Some(fixed_base_time())).await;
+    // information_schema has no length for array elements. The catalog does.
+    let columns = &schema.tables["switches"].columns;
+    assert_eq!(columns["flags"].display_type(), "bit(4)[]");
+    assert_eq!(columns["masks"].display_type(), "bit varying(3)[]");
+    assert_eq!(columns["open_masks"].display_type(), "bit varying[]");
+    assert_eq!(columns["single"].display_type(), "bit(8)");
+    assert_eq!(
+        plan.generator_version,
+        seedkit_core::generate::random::GeneratorVersion::NamesV8
+    );
+    // PostgreSQL rejects an element of the wrong length.
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let (rows, filled): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE cardinality(flags) > 0 AND cardinality(masks) > 0)
+         FROM switches",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((rows, filled), (200, 200));
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }

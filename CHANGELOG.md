@@ -9,13 +9,18 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 - **Product names:** `name` and `title` in tables such as `products`, `items` and `catalog`, and columns called `product_name` or `item_name`, get names like "Compact Steel Lamp". They used to get lorem titles such as "Sit consectetur aliquam". The new `ProductName` semantic type can also be set on any column in `seedkit.toml`. ([#137](https://github.com/kclaka/seedkit/issues/137))
 - **Cities:** a `city` column without a state or postal code beside it gets a real city, such as Chicago or Seattle, from the list SeedKit already used for full addresses. It used to get composed names such as "Natalie ville". A locale with its own cities, a unique city column and a column configured in `seedkit.toml` are unchanged. ([#137](https://github.com/kclaka/seedkit/issues/137))
 
-- **Playground:** the [playground](https://seedkit.org/playground/) is rebuilt with both rules, and its shop example gives each product a name.
+- **Playground:** the [playground](https://seedkit.org/playground/) is rebuilt with these rules, and its shop example gives each product a name.
+
+### Bug fixes
+
+- **PostgreSQL bit strings in schema files:** with `--schema-file`, a `BIT(8)` column gets eight bits and `BIT VARYING(5)` gets one to five. SeedKit used to record `BIT` as a boolean there and write `TRUE`, which PostgreSQL rejects, and gave a varying string a single bit. A live database already worked. `seedkit introspect` shows these columns as `bit(8)` and `bit varying(5)` instead of `boolean`, and `seedkit check` reports a changed length as drift for locks that recorded one. ([#117](https://github.com/kclaka/seedkit/issues/117))
+- **Arrays of bit strings:** `BIT(4)[]` and `BIT VARYING(3)[]` columns, from a schema file or a live database, get bit strings of the declared length. They used to get booleans, which PostgreSQL rejects, or an empty array.
 
 ### Compatibility
 
 - **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
 - **New locks:** fresh plans with one of these columns write `names-v8` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
-- **Library API (`seedkit-core`):** `SemanticType::ProductName` and `GeneratorVersion::NamesV8` are new variants, and `NamesV8` is now `GeneratorVersion::default()`.
+- **Library API (`seedkit-core`):** `Column::bit_length` is a new public field. `SemanticType::ProductName` and `GeneratorVersion::NamesV8` are new variants, and `NamesV8` is now `GeneratorVersion::default()`.
 
 ## 2.8.0 — 2026-12-22
 

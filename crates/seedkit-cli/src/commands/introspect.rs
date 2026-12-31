@@ -90,7 +90,7 @@ pub async fn run(args: &IntrospectArgs) -> Result<()> {
 
                     t.add_row(vec![
                         Cell::new(col_name),
-                        Cell::new(column.data_type.to_string()),
+                        Cell::new(column.display_type()),
                         Cell::new(if column.nullable { "YES" } else { "NO" }),
                         Cell::new(if is_pk { "PK" } else { "" }),
                         Cell::new(fk_target.as_deref().unwrap_or("")),

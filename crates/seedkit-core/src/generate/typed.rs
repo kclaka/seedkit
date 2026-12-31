@@ -50,6 +50,11 @@ pub enum Element {
     Timestamp,
     Uuid,
     Enum(Vec<String>),
+    /// PostgreSQL bit strings of `min` to `max` bits.
+    Bits {
+        min: u32,
+        max: u32,
+    },
     /// An element type SeedKit cannot generate; the array stays empty.
     Unsupported,
 }
@@ -110,6 +115,37 @@ impl TypedFallback {
         }
     }
 
+    /// PostgreSQL bit strings whose declared length `Column::bit_length`
+    /// records: a column read from a schema file, or an array of them.
+    /// checks-v7 saw `BIT(n)` in a schema file as a boolean, gave a varying
+    /// string one bit and filled arrays with booleans or nothing, so only
+    /// names-v8 and later generators use these.
+    pub fn since_names_v8(column: &Column, database: DatabaseType) -> Option<Self> {
+        let length = column
+            .bit_length
+            .filter(|_| database == DatabaseType::PostgreSQL)?
+            .max(1);
+        // BIT(n) holds exactly n bits, BIT VARYING(n) up to n.
+        let bits = |element: &DataType| {
+            let min = if *element == DataType::Boolean {
+                length
+            } else {
+                1
+            };
+            (min, length)
+        };
+        Some(match &column.data_type {
+            DataType::Array(inner) => {
+                let (min, max) = bits(inner);
+                Self::Array(Element::Bits { min, max })
+            }
+            scalar => {
+                let (min, max) = bits(scalar);
+                Self::Bits { min, max }
+            }
+        })
+    }
+
     pub fn sample(
         &self,
         rng: &mut impl Rng,
@@ -162,14 +198,7 @@ impl TypedFallback {
                 let stamp = |t: chrono::NaiveDateTime| t.format("%Y-%m-%d %H:%M:%S").to_string();
                 text(format!("[\"{}\",\"{}\")", stamp(start), stamp(end)))
             }
-            Self::Bits { min, max } => {
-                let length = rng.random_range(*min..=*max);
-                text(
-                    (0..length)
-                        .map(|_| if rng.random_bool(0.5) { '1' } else { '0' })
-                        .collect(),
-                )
-            }
+            Self::Bits { min, max } => text(bit_string(rng, *min, *max)),
             Self::TimeTz => generate_value(SemanticType::TimeOnly, rng, row_index, &[], base_time),
             Self::Year => {
                 use chrono::Datelike;
@@ -182,6 +211,14 @@ impl TypedFallback {
             )),
         }
     }
+}
+
+/// `min` to `max` random bits, as PostgreSQL writes a bit string.
+fn bit_string(rng: &mut impl Rng, min: u32, max: u32) -> String {
+    let length = rng.random_range(min..=max);
+    (0..length)
+        .map(|_| if rng.random_bool(0.5) { '1' } else { '0' })
+        .collect()
 }
 
 impl Element {
@@ -233,6 +270,7 @@ impl Element {
             Self::Enum(labels) => Value::String(Cow::Owned(
                 labels[rng.random_range(0..labels.len())].clone(),
             )),
+            Self::Bits { min, max } => Value::String(Cow::Owned(bit_string(rng, *min, *max))),
             Self::Unsupported => Value::Null,
         }
     }
