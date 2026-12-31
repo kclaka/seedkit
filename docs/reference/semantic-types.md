@@ -13,9 +13,9 @@ A semantic type is SeedKit's name for the kind of data a column holds. SeedKit u
 semantic = "CompanyName"
 ```
 
-Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, and a Title in `products` or `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
+Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, a ProductName in `products` or `items`, and a Title in `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
 
-The examples describe the `semantics-v5` generator. SeedKit 2.2.0 and [older lock files](/guides/reproducible-seed-data.md) use earlier rules. Run `seedkit introspect` to see the types your installed version infers.
+The examples describe the newest generator. [Older lock files](/guides/reproducible-seed-data.md) keep the rules they were made with: `ProductName` and real city names for a `city` column without a state or postal code need `names-v8`, and locks from SeedKit 2.2.0 and earlier predate `semantics-v5`. Run `seedkit introspect` to see the types your installed version infers.
 
 ## Identity
 
@@ -71,6 +71,7 @@ SeedKit recognizes `name`, `display_name` and `title` in these tables. It also r
 | Type | Column names | Example |
 | --- | --- | --- |
 | `ProjectName` | `projects.name`, `project_name` | Atlas Billing Migration |
+| `ProductName` | `products.name`, `items.title`, `product_name`, `item_name` | Compact Steel Lamp |
 | `TeamName` | `teams.name`, `team_name` | Search Engineering |
 | `WorkspaceName` | `workspaces.name`, `workspace_name` | Harbor Studio |
 | `EventName` | `events.name`, `event_name` | Mobile Workshop |

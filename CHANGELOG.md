@@ -2,6 +2,19 @@
 
 Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
 
+## Unreleased
+
+### Realistic values
+
+- **Product names:** `name` and `title` in tables such as `products`, `items` and `catalog`, and columns called `product_name` or `item_name`, get names like "Compact Steel Lamp". They used to get lorem titles such as "Sit consectetur aliquam". The new `ProductName` semantic type can also be set on any column in `seedkit.toml`. ([#137](https://github.com/kclaka/seedkit/issues/137))
+- **Cities:** a `city` column without a state or postal code beside it gets a real city, such as Chicago or Seattle, from the list SeedKit already used for full addresses. It used to get composed names such as "Natalie ville". A locale with its own cities, a unique city column and a column configured in `seedkit.toml` are unchanged. ([#137](https://github.com/kclaka/seedkit/issues/137))
+
+### Compatibility
+
+- **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
+- **New locks:** fresh plans with one of these columns write `names-v8` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
+- **Library API (`seedkit-core`):** `SemanticType::ProductName` and `GeneratorVersion::NamesV8` are new variants, and `NamesV8` is now `GeneratorVersion::default()`.
+
 ## 2.8.0 — 2026-12-22
 
 SeedKit 2.8.0 adds a browser playground and fixes the failures found by testing 2.7.0 against deliberately awkward PostgreSQL, MySQL and SQLite schemas. Existing lock files replay byte for byte. The fixes are in [#114](https://github.com/kclaka/seedkit/pull/114) and the playground in [#136](https://github.com/kclaka/seedkit/pull/136).
