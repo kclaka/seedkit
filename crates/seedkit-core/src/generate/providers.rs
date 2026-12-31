@@ -52,6 +52,68 @@ const NAMES: &[&str] = &[
     "Meridian",
 ];
 
+// A product name reads "<style> <material> <item>": 20 x 16 x 32 names.
+const PRODUCT_STYLES: &[&str] = &[
+    "Compact",
+    "Classic",
+    "Modern",
+    "Slim",
+    "Portable",
+    "Rugged",
+    "Everyday",
+    "Premium",
+    "Lightweight",
+    "Adjustable",
+    "Folding",
+    "Wireless",
+    "Vintage",
+    "Minimal",
+    "Heavy-Duty",
+    "Handmade",
+    "Travel",
+    "Outdoor",
+    "Studio",
+    "Essential",
+];
+const PRODUCT_MATERIALS: &[&str] = &[
+    "Steel", "Oak", "Bamboo", "Leather", "Cotton", "Ceramic", "Glass", "Copper", "Canvas",
+    "Walnut", "Aluminum", "Linen", "Marble", "Wool", "Cork", "Brass",
+];
+const PRODUCT_ITEMS: &[&str] = &[
+    "Lamp",
+    "Backpack",
+    "Kettle",
+    "Notebook",
+    "Chair",
+    "Mug",
+    "Wallet",
+    "Speaker",
+    "Bottle",
+    "Desk",
+    "Blanket",
+    "Planter",
+    "Watch",
+    "Shelf",
+    "Tray",
+    "Stool",
+    "Keyboard",
+    "Candle",
+    "Jacket",
+    "Bowl",
+    "Clock",
+    "Mirror",
+    "Basket",
+    "Pillow",
+    "Mat",
+    "Rack",
+    "Stand",
+    "Cup",
+    "Tote",
+    "Frame",
+    "Organizer",
+    "Bench",
+];
+
 fn phrase(rng: &mut impl Rng, left: &[&str], right: &[&str]) -> String {
     let first = left[rng.random_range(0..left.len())];
     let second = right[rng.random_range(0..right.len())];
@@ -139,6 +201,11 @@ pub fn generate_value(
             );
             let code = NAMES[rng.random_range(0..NAMES.len())];
             owned(format!("{code} {project}"))
+        }
+        SemanticType::ProductName => {
+            let style = PRODUCT_STYLES[rng.random_range(0..PRODUCT_STYLES.len())];
+            let item = phrase(rng, PRODUCT_MATERIALS, PRODUCT_ITEMS);
+            owned(format!("{style} {item}"))
         }
         SemanticType::TeamName => owned(phrase(
             rng,

@@ -151,7 +151,7 @@
               "FirstName", "MiddleName", "LastName", "FullName", "Username", "DisplayName",
               "Email", "Phone", "PhoneCountryCode",
               "StreetAddress", "AddressLine2", "City", "State", "ZipCode", "PostalCode", "Country", "CountryCode", "Latitude", "Longitude",
-              "CompanyName", "JobTitle", "ProjectName", "TeamName", "WorkspaceName", "EventName", "PlanName", "TaskTitle",
+              "CompanyName", "JobTitle", "ProjectName", "ProductName", "TeamName", "WorkspaceName", "EventName", "PlanName", "TaskTitle",
               "Department", "Industry",
               "Url", "DomainName", "IpAddress", "MacAddress", "UserAgent", "Slug",
               "Title", "Description", "Bio", "Paragraph", "Sentence", "HtmlContent", "MarkdownContent",

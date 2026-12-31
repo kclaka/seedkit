@@ -150,6 +150,53 @@ fn order_kind(data_type: &DataType) -> Option<OrderKind> {
 }
 
 /// Both columns store values the engine can order against each other.
+/// The semantic type of each column SeedKit writes.
+fn semantic_fields<'a>(
+    table: &'a Table,
+    semantic_of: &impl Fn(&String, &String) -> Option<SemanticType>,
+) -> Vec<(&'a String, SemanticType)> {
+    table
+        .columns
+        .iter()
+        .filter(|(_, column)| !column.is_generated)
+        .filter_map(|(name, _)| semantic_of(&table.name, name).map(|st| (name, st)))
+        .collect()
+}
+
+/// City columns that no correlation group covers, such as `customers.city`
+/// in a table without a state or postal code. names-v8 draws them from the
+/// address data. A key, a reference or a configured column keeps its own
+/// generator.
+fn lone_cities<'a>(
+    table: &'a Table,
+    fields: &[(&'a String, SemanticType)],
+    column_overrides: &BTreeMap<String, ColumnConfig>,
+) -> Vec<&'a String> {
+    if !fields.iter().any(|(_, st)| *st == SemanticType::City) {
+        return Vec::new();
+    }
+    let grouped: Vec<String> = group_columns(fields.iter().copied(), true)
+        .into_values()
+        .flatten()
+        .map(|(name, _)| name)
+        .collect();
+    fields
+        .iter()
+        .filter(|(name, st)| {
+            let column = &table.columns[*name];
+            *st == SemanticType::City
+                && !grouped.contains(name)
+                && !column.is_auto_increment
+                && !single_key(table, column)
+                && !table
+                    .local_foreign_keys()
+                    .any(|fk| fk.source_columns.contains(name))
+                && !column_overrides.contains_key(&format!("{}.{name}", table.name))
+        })
+        .map(|(name, _)| *name)
+        .collect()
+}
+
 /// Whether the table needs a rule only checks-v7 applies: an extended
 /// reading of a check that the engine can compare, or a column type that
 /// generator fills in its own syntax. Other plans keep a generator that
@@ -598,6 +645,19 @@ impl GenerationPlan {
             if insertion_order
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
+                .any(|t| {
+                    let fields = semantic_fields(t, &semantic_of);
+                    fields
+                        .iter()
+                        .any(|(_, st)| *st == SemanticType::ProductName)
+                        || !lone_cities(t, &fields, column_overrides).is_empty()
+                })
+            {
+                return GeneratorVersion::NamesV8;
+            }
+            if insertion_order
+                .iter()
+                .filter_map(|name| schema.tables.get(name))
                 .any(|t| needs_checks_v7(t, schema.database_type))
             {
                 return GeneratorVersion::ChecksV7;
@@ -701,7 +761,8 @@ impl GenerationPlan {
                             | GeneratorVersion::ConstraintsV4
                             | GeneratorVersion::SemanticsV5
                             | GeneratorVersion::DomainsV6
-                            | GeneratorVersion::ChecksV7 => {
+                            | GeneratorVersion::ChecksV7
+                            | GeneratorVersion::NamesV8 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))
@@ -736,6 +797,19 @@ impl GenerationPlan {
                     stream_name,
                     columns,
                 });
+            }
+            if generator_version.uses_names_v8() {
+                // A city on its own joins no group above. Give it one, so it
+                // is drawn from the same address data as a city with a state.
+                let fields = semantic_fields(table, &semantic_of);
+                for city in lone_cities(table, &fields, column_overrides) {
+                    correlated_columns.insert(city.clone(), correlation_groups.len());
+                    correlation_groups.push(CorrelationGroupPlan {
+                        group: CorrelationGroup::Address,
+                        stream_name: format!("{}:{city}", CorrelationGroup::Address),
+                        columns: vec![(city.clone(), SemanticType::City)],
+                    });
+                }
             }
 
             // Build column plans
@@ -897,7 +971,8 @@ impl GenerationPlan {
                         use crate::generate::typed::TypedFallback;
                         TypedFallback::for_column(column, &schema.enums)
                             .or_else(|| {
-                                (generator_version == GeneratorVersion::ChecksV7)
+                                generator_version
+                                    .uses_checks_v7()
                                     .then(|| {
                                         TypedFallback::since_checks_v7(column, schema.database_type)
                                     })

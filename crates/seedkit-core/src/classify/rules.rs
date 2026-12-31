@@ -116,6 +116,12 @@ fn classify(
 
     let normalized = normalize_column_name(column_name);
 
+    if version.uses_names_v8() {
+        if let Some(semantic) = names_rule(&normalized, data_type, table_name) {
+            return semantic;
+        }
+    }
+
     if version.uses_semantics_v5() {
         if let Some(semantic) = revised_rule(&normalized, data_type, table_name) {
             return semantic;
@@ -157,6 +163,27 @@ fn legacy_rule(normalized: &str, data_type: &DataType, table_name: &str) -> Sema
 
     // Pass 3: Type-based fallbacks
     type_based_fallback(data_type)
+}
+
+/// Names only names-v8 recognizes: what a catalog table calls its items.
+/// Earlier generators gave these a lorem title.
+fn names_rule(name: &str, ty: &DataType, table: &str) -> Option<SemanticType> {
+    if !ty.is_string() {
+        return None;
+    }
+    let product = match name {
+        "product_name" | "product_title" | "item_name" | "item_title" => true,
+        "name" | "title" => {
+            let table = normalize_column_name(table);
+            let entity = table.rsplit('_').next()?;
+            matches!(
+                entity.strip_suffix('s').unwrap_or(entity),
+                "product" | "item" | "good" | "catalog"
+            )
+        }
+        _ => false,
+    };
+    product.then_some(SemanticType::ProductName)
 }
 
 /// A rule can recognize a type without changing the previous classification.
@@ -1104,8 +1131,56 @@ mod tests {
 
     #[test]
     fn test_context_name_in_products() {
-        let st = classify_column("name", &DataType::VarChar, "products", false, false, None);
-        assert_eq!(st, SemanticType::Title);
+        let product = |version, column: &str, table: &str| {
+            super::classify(
+                version,
+                column,
+                &DataType::VarChar,
+                table,
+                false,
+                false,
+                None,
+            )
+        };
+        let newest = GeneratorVersion::default();
+        for (column, table) in [
+            ("name", "products"),
+            ("title", "items"),
+            ("name", "store_products"),
+            ("product_name", "order_lines"),
+            ("itemName", "cart"),
+        ] {
+            assert_eq!(
+                product(newest, column, table),
+                SemanticType::ProductName,
+                "{table}.{column}"
+            );
+        }
+        // Released generators keep the title they gave these columns.
+        assert_eq!(
+            product(GeneratorVersion::ChecksV7, "name", "products"),
+            SemanticType::Title
+        );
+        // Other tables keep their own meaning of a name, and a product's
+        // other columns are not names.
+        assert_eq!(product(newest, "name", "users"), SemanticType::FullName);
+        assert_eq!(product(newest, "name", "categories"), SemanticType::Title);
+        assert_ne!(
+            product(newest, "sku", "products"),
+            SemanticType::ProductName
+        );
+        assert_ne!(
+            super::classify(
+                newest,
+                "name",
+                &DataType::Integer,
+                "products",
+                false,
+                false,
+                None
+            ),
+            SemanticType::ProductName
+        );
     }
 
     #[test]

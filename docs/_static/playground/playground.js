@@ -19,6 +19,7 @@ const EXAMPLES = [
 CREATE TABLE products (
     id SERIAL PRIMARY KEY,
     sku TEXT NOT NULL UNIQUE,
+    name TEXT NOT NULL,
     color TEXT NOT NULL CHECK (color IN ('black', 'white', 'green')),
     price_cents INTEGER NOT NULL CHECK (price_cents BETWEEN 500 AND 20000),
     in_stock BOOLEAN NOT NULL

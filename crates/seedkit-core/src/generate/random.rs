@@ -18,28 +18,48 @@ pub enum GeneratorVersion {
     SemanticsV5,
     /// Bounded numeric domains, independently keyed portable field streams and
     /// column orders written with `IS NULL` guards.
-    #[default]
     DomainsV6,
     /// Apply the checks released generators left to the database: column
     /// orders that allow equal values and minimum lengths written with `>=`.
     ChecksV7,
+    /// Product names, and real city names for a city column that stands
+    /// alone.
+    #[default]
+    NamesV8,
 }
 
 impl GeneratorVersion {
     pub fn uses_constraints(self) -> bool {
         matches!(
             self,
-            Self::ConstraintsV4 | Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7
+            Self::ConstraintsV4
+                | Self::SemanticsV5
+                | Self::DomainsV6
+                | Self::ChecksV7
+                | Self::NamesV8
         )
     }
 
     pub fn uses_semantics_v5(self) -> bool {
-        matches!(self, Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7)
+        matches!(
+            self,
+            Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7 | Self::NamesV8
+        )
     }
 
     /// Bounded numeric domains and independently keyed field streams.
     pub fn uses_domains_v6(self) -> bool {
-        matches!(self, Self::DomainsV6 | Self::ChecksV7)
+        matches!(self, Self::DomainsV6 | Self::ChecksV7 | Self::NamesV8)
+    }
+
+    /// Extended CHECK readings and typed bit, time-with-zone and YEAR values.
+    pub fn uses_checks_v7(self) -> bool {
+        matches!(self, Self::ChecksV7 | Self::NamesV8)
+    }
+
+    /// Product names and lone city columns drawn from the address data.
+    pub fn uses_names_v8(self) -> bool {
+        self == Self::NamesV8
     }
 
     /// Whether generation applies a parsed check. Released generators left
@@ -67,7 +87,7 @@ impl GeneratorVersion {
         check: &crate::schema::types::CheckConstraint,
     ) -> Option<&crate::schema::types::ParsedCheck> {
         let reading = match self {
-            Self::ChecksV7 => check.parsed.as_ref().or(check.extended.as_ref()),
+            Self::ChecksV7 | Self::NamesV8 => check.parsed.as_ref().or(check.extended.as_ref()),
             Self::DomainsV6 => check.parsed.as_ref(),
             _ => check.released.as_ref().or(check.parsed.as_ref()),
         };

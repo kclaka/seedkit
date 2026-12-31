@@ -34,6 +34,8 @@ pub enum SemanticType {
     CompanyName,
     JobTitle,
     ProjectName,
+    /// A catalog item's name: "Compact Steel Lamp".
+    ProductName,
     TeamName,
     WorkspaceName,
     EventName,
@@ -145,6 +147,7 @@ impl SemanticType {
         matches!(
             self,
             ProjectName
+                | ProductName
                 | TeamName
                 | WorkspaceName
                 | EventName
