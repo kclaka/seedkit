@@ -141,6 +141,12 @@ pub struct Column {
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub is_generated: bool,
     pub max_length: Option<u32>,
+    /// The declared length of a PostgreSQL `BIT(n)` or `BIT VARYING(n)`
+    /// column read from a schema file. Released versions recorded `BIT` as
+    /// boolean there and dropped the length, so it is kept apart from
+    /// `max_length` and the schema hash ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bit_length: Option<u32>,
     pub numeric_precision: Option<u32>,
     pub numeric_scale: Option<u32>,
     pub enum_values: Option<Vec<String>>,
@@ -174,6 +180,7 @@ impl Column {
             expression_hash: None,
             is_auto_increment: false,
             is_generated: false,
+            bit_length: None,
             max_length: None,
             numeric_precision: None,
             numeric_scale: None,

@@ -110,6 +110,21 @@ impl TypedFallback {
         }
     }
 
+    /// PostgreSQL bit strings read from a schema file, with their declared
+    /// length. checks-v7 saw `BIT(n)` there as a boolean and gave a varying
+    /// string one bit, so only names-v8 and later generators use these.
+    pub fn since_names_v8(column: &Column, database: DatabaseType) -> Option<Self> {
+        let length = column
+            .bit_length
+            .filter(|_| database == DatabaseType::PostgreSQL)?;
+        let length = length.max(1);
+        let fixed = column.data_type == DataType::Boolean;
+        Some(Self::Bits {
+            min: if fixed { length } else { 1 },
+            max: length,
+        })
+    }
+
     pub fn sample(
         &self,
         rng: &mut impl Rng,

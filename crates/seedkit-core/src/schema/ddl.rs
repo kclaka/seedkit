@@ -374,6 +374,15 @@ impl Builder {
         if db != DatabaseType::SQLite && matches!(data_type, DataType::VarChar | DataType::Char) {
             column.max_length = length.or((data_type == DataType::Char).then_some(1));
         }
+        if db == DatabaseType::PostgreSQL && !is_array {
+            column.bit_length = match base.as_str() {
+                // BIT alone means BIT(1).
+                "bit" => Some(length.unwrap_or(1)),
+                // Without a length a varying bit string is unbounded.
+                "bit varying" | "varbit" => length,
+                _ => None,
+            };
+        }
         if db == DatabaseType::MySQL {
             // MySQL reports a character length for these types too.
             column.max_length = match base.as_str() {

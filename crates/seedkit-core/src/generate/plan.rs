@@ -651,6 +651,15 @@ impl GenerationPlan {
                         .iter()
                         .any(|(_, st)| *st == SemanticType::ProductName)
                         || !lone_cities(t, &fields, column_overrides).is_empty()
+                        || t.columns.values().any(|column| {
+                            !column.is_generated
+                                && !column.is_auto_increment
+                                && crate::generate::typed::TypedFallback::since_names_v8(
+                                    column,
+                                    schema.database_type,
+                                )
+                                .is_some()
+                        })
                 })
             {
                 return GeneratorVersion::NamesV8;
@@ -970,6 +979,14 @@ impl GenerationPlan {
                     | GenerationStrategy::NumericFallback(_)) => {
                         use crate::generate::typed::TypedFallback;
                         TypedFallback::for_column(column, &schema.enums)
+                            .or_else(|| {
+                                generator_version
+                                    .uses_names_v8()
+                                    .then(|| {
+                                        TypedFallback::since_names_v8(column, schema.database_type)
+                                    })
+                                    .flatten()
+                            })
                             .or_else(|| {
                                 generator_version
                                     .uses_checks_v7()

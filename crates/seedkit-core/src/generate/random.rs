@@ -22,8 +22,8 @@ pub enum GeneratorVersion {
     /// Apply the checks released generators left to the database: column
     /// orders that allow equal values and minimum lengths written with `>=`.
     ChecksV7,
-    /// Product names, and real city names for a city column that stands
-    /// alone.
+    /// Product names, real city names for a city column that stands alone,
+    /// and PostgreSQL bit strings from a schema file at their declared length.
     #[default]
     NamesV8,
 }
@@ -57,7 +57,8 @@ impl GeneratorVersion {
         matches!(self, Self::ChecksV7 | Self::NamesV8)
     }
 
-    /// Product names and lone city columns drawn from the address data.
+    /// Product names, lone city columns drawn from the address data, and
+    /// schema-file bit strings at their declared length.
     pub fn uses_names_v8(self) -> bool {
         self == Self::NamesV8
     }

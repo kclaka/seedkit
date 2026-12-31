@@ -128,6 +128,7 @@ fn normalize_for_hash(schema: &DatabaseSchema) -> DatabaseSchema {
         // Keep the structural hash stable for old locks and the AI cache.
         for col in table.columns.values_mut() {
             col.mysql_unsigned = None;
+            col.bit_length = None;
         }
         // Released versions could not parse NULL-guarded column orders, and
         // read a reordering cast as a plain order.
