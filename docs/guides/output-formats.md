@@ -88,6 +88,31 @@ One array of row objects per table, in insertion order. Numbers, booleans, and `
 }
 ```
 
+### Keys the database assigns
+
+Serial, identity and auto-increment columns are left out of every export, so the database assigns them when the rows are loaded. Child rows still refer to them: an order's `user_id` is the number an empty table gives that user, starting at 1 in row order. SQL and `--output direct` rely on this.
+
+A JSON or CSV file is often read by something other than a database, such as a test helper or a spreadsheet. Add `--include-keys` to write those keys into the file, so every reference resolves inside it:
+
+```sh
+seedkit generate --rows 100 --format json --include-keys
+```
+
+```{code-block} json
+:caption: data.json
+
+{
+  "users": [
+    { "id": 1, "email": "peggie.goodwin@example.com" }
+  ],
+  "orders": [
+    { "id": 1, "user_id": 1, "status": "paid" }
+  ]
+}
+```
+
+The flag works for a JSON file, a single CSV file and a CSV directory, and with `--from-lock`. It does not change the generated values, so a lock replays the same rows with or without it. If you load a file that includes keys into a database, the table's sequence is not advanced, so reset it before inserting more rows.
+
 ## CSV
 
 A single `.csv` file holds every table, each under a `# Table:` comment line and its own header row:

@@ -27,7 +27,8 @@ pub struct Request<'a> {
 /// Generate rows for a schema. The result is a JSON object:
 ///
 /// - `tables`: `[{ "name", "rows" }]` in insertion order
-/// - `json`: the JSON export, as text, so the page keeps the column order
+/// - `json`: the JSON export with `--include-keys`, as text, so the page
+///   keeps the column order
 /// - `sql`: the SQL export
 /// - `generator`: the generator version a lock would record
 pub fn run(request: &Request) -> Result<String, String> {
@@ -73,10 +74,11 @@ pub fn run(request: &Request) -> Result<String, String> {
         &BTreeMap::new(),
         None,
     );
-    let data = engine::execute_plan(&plan, &schema, None).map_err(problem)?;
+    let mut data = engine::execute_plan(&plan, &schema, None).map_err(problem)?;
 
-    let mut json = Vec::new();
-    seedkit_core::output::json::write_json(&mut json, &data).map_err(problem)?;
+    // The SQL leaves serial and identity keys to the database. The JSON
+    // carries them, as `--include-keys` does, so the page can show which
+    // parent each row refers to.
     let mut sql = Vec::new();
     seedkit_core::output::sql::write_sql_with_offset(
         &mut sql,
@@ -85,6 +87,10 @@ pub fn run(request: &Request) -> Result<String, String> {
         plan.sequence_offset,
     )
     .map_err(problem)?;
+    seedkit_core::output::add_assigned_keys_to_data(&mut data, &schema, plan.sequence_offset)
+        .map_err(problem)?;
+    let mut json = Vec::new();
+    seedkit_core::output::json::write_json(&mut json, &data).map_err(problem)?;
     let text = |bytes: Vec<u8>| String::from_utf8(bytes).map_err(|e| e.to_string());
 
     let tables: Vec<_> = data
@@ -166,6 +172,9 @@ mod tests {
             serde_json::json!([{"name": "users", "rows": 20}, {"name": "orders", "rows": 20}])
         );
         let data: serde_json::Value = serde_json::from_str(out["json"].as_str().unwrap()).unwrap();
+        // Parents carry the key their children point at.
+        assert_eq!(data["users"][0]["id"], 1);
+        assert_eq!(data["users"][19]["id"], 20);
         for order in data["orders"].as_array().unwrap() {
             assert!(
                 (1..=20).contains(&order["user_id"].as_i64().unwrap()),
@@ -178,7 +187,11 @@ mod tests {
             assert!(order["total_cents"].as_i64().unwrap() > 0, "{order}");
         }
         let sql = out["sql"].as_str().unwrap();
-        assert!(sql.contains(r#"INSERT INTO "public"."orders""#), "{sql}");
+        // The database assigns the keys when the SQL runs.
+        assert!(
+            sql.contains(r#"INSERT INTO "public"."orders" ("user_id", "status", "total_cents")"#),
+            "{sql}"
+        );
     }
 
     #[test]

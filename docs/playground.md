@@ -73,6 +73,7 @@ The seed and the date decide the rows. The command line tool gives the same ones
 - **Change a constraint.** Add a value to a `CHECK (status IN (...))` list, or tighten a range, and watch the column follow.
 - **Break the order.** Make two tables reference each other. SeedKit inserts one side with a `NULL` and completes it with an `UPDATE`, which you can see in the SQL tab.
 - **Rename a column.** `email`, `city`, `price_cents` and `created_at` each get values that fit the name. The [semantic types](/reference/semantic-types.md) page lists what SeedKit recognizes.
+- **Follow a reference.** The Rows and JSON tabs show each table's `id`, numbered as an empty database assigns it, so you can see which customer an order belongs to. The SQL tab leaves those keys to the database. On the command line, `--include-keys` writes them into JSON and CSV exports.
 - **Share it.** *Copy link* puts the schema and settings in the URL, so the link opens with the same rows.
 
 The playground reads schemas the way [`--schema-file`](/guides/generate-data-from-sql-schema.md) does and generates up to 500 rows per table. Column settings from [`seedkit.toml`](/guides/configuration.md), [Prisma](/guides/seed-prisma.md) and [Drizzle](/guides/seed-drizzle.md) input, and live databases need the installed tool.
