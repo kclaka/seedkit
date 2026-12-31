@@ -221,6 +221,92 @@ async fn arrays_of_bit_strings_reach_postgres_with_their_element_length() {
     assert_eq!((rows, filled), (200, 200));
 }
 
+#[tokio::test]
+async fn types_without_a_generator_are_left_to_postgres() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    // hstore ships with PostgreSQL. A live database reports an extension
+    // type as USER-DEFINED, like an enum without labels.
+    sqlx::query("CREATE EXTENSION IF NOT EXISTS hstore")
+        .execute(&pool)
+        .await
+        .unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE places (
+            name TEXT NOT NULL,
+            area BOX,
+            outline POLYGON,
+            tags HSTORE,
+            labels HSTORE NOT NULL DEFAULT ''
+        );",
+    )
+    .await;
+    let (schema, data, plan) =
+        run_full_pipeline_with_base_time(&pool, 42, 100, Some(fixed_base_time())).await;
+    for column in ["area", "outline", "tags", "labels"] {
+        assert!(
+            seedkit_core::generate::typed::unsupported_type(
+                &schema.tables["places"].columns[column],
+                schema.database_type,
+                &schema.enums,
+            )
+            .is_some(),
+            "{column}"
+        );
+    }
+    assert_eq!(
+        plan.generator_version,
+        seedkit_core::generate::random::GeneratorVersion::NamesV8
+    );
+    // A word in any of these columns would be rejected.
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let (rows, empty, defaulted): (i64, i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*),
+                COUNT(*) FILTER (WHERE area IS NULL AND outline IS NULL AND tags IS NULL),
+                COUNT(*) FILTER (WHERE labels = '')
+         FROM places",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!((rows, empty, defaulted), (100, 100, 100));
+}
+
+#[tokio::test]
+async fn a_required_type_without_a_generator_stops_generation() {
+    let Some(url) = get_pg_url() else { return };
+    let pool = sqlx::PgPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE places (name TEXT NOT NULL, area BOX NOT NULL);",
+    )
+    .await;
+    let schema = PostgresIntrospector::new(pool.clone())
+        .introspect()
+        .await
+        .unwrap();
+    let plan = GenerationPlan::build(
+        &schema,
+        &classify_schema(&schema),
+        &["places".to_string()],
+        Vec::new(),
+        10,
+        &BTreeMap::new(),
+        42,
+        Some(fixed_base_time()),
+        &BTreeMap::new(),
+        None,
+    );
+    let error = engine::execute_plan(&plan, &schema, None)
+        .unwrap_err()
+        .to_string();
+    assert!(error.contains("places.area has type box"), "{error}");
+    assert!(error.contains(r#"[columns."places.area"]"#), "{error}");
+}
+
 fn get_pg_url() -> Option<String> {
     std::env::var("TEST_POSTGRES_URL").ok()
 }

@@ -46,7 +46,7 @@ seedkit plan --schema-file schema.sql --dialect postgres --format json > plan.js
 
 The JSON report contains `seed`, `as_of`, `total_rows`, `tables`, `preserved_tables`, `warnings`, and `errors`. Each table has a `name`, a planned `rows` count, and a list of `dependencies`. Preserved tables are unselected tables in the inspected schema.
 
-SeedKit exits with status 1 for blockers such as a required reference without a parent, a cycle requiring a temporary NULL in a required column, or insufficient distinct keys. If preparation fails, for example because a scenario sets conflicting row counts or an existing parent pool is too small, JSON still includes `errors`, `warnings`, and empty table lists. Unresolved counts and settings are omitted. Invalid command-line syntax fails before reporting starts.
+SeedKit exits with status 1 for blockers such as a required reference without a parent, a cycle requiring a temporary NULL in a required column, insufficient distinct keys, or a required column whose [type has no generator](/reference/databases.md#types-without-a-generator). If preparation fails, for example because a scenario sets conflicting row counts or an existing parent pool is too small, JSON still includes `errors`, `warnings`, and empty table lists. Unresolved counts and settings are omitted. Invalid command-line syntax fails before reporting starts.
 
 For example, if three orders need distinct user IDs and only two users are planned, the plan fails. A partial index with `WHERE user_id IS NOT NULL` has the same effect when every order requires a user ID. If the index applies only to open orders, SeedKit warns because the number of open orders depends on the generated values.
 

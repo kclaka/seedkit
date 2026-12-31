@@ -288,6 +288,9 @@ pub enum GenerationStrategy {
     Deferred,
     /// Skip entirely (e.g., generated columns, columns with server defaults).
     Skip,
+    /// The column's type has no generator. A nullable column gets NULL and a
+    /// required one stops generation.
+    Unsupported { type_name: String },
     /// Text from a configured `pattern`.
     Pattern(crate::generate::pattern::Pattern),
     /// A number in a configured `range`; whole numbers when `decimals` is `None`.
@@ -379,6 +382,7 @@ impl ColumnGenerationPlan {
             }
             | GenerationStrategy::AutoIncrement
             | GenerationStrategy::Skip
+            | GenerationStrategy::Unsupported { .. }
             | GenerationStrategy::ExternalReference { .. }
             | GenerationStrategy::ReferenceKeys(_)
             | GenerationStrategy::Pattern(_)
@@ -652,13 +656,15 @@ impl GenerationPlan {
                         .any(|(_, st)| *st == SemanticType::ProductName)
                         || !lone_cities(t, &fields, column_overrides).is_empty()
                         || t.columns.values().any(|column| {
+                            use crate::generate::typed::{unsupported_type, TypedFallback};
+                            let database = schema.database_type;
                             !column.is_generated
                                 && !column.is_auto_increment
-                                && crate::generate::typed::TypedFallback::since_names_v8(
-                                    column,
-                                    schema.database_type,
-                                )
-                                .is_some()
+                                && (TypedFallback::since_names_v8(column, database).is_some()
+                                    || (unsupported_type(column, database, &schema.enums)
+                                        .is_some()
+                                        && !column_overrides
+                                            .contains_key(&format!("{}.{}", t.name, column.name))))
                         })
                 })
             {
@@ -968,6 +974,27 @@ impl GenerationPlan {
                         .unwrap_or(strategy)
                 } else {
                     strategy
+                };
+
+                // A type without a generator would get a word the database
+                // rejects. Leave the column to its default, or to NULL.
+                let strategy = match strategy {
+                    generated @ (GenerationStrategy::SemanticProvider
+                    | GenerationStrategy::Correlated { .. }
+                    | GenerationStrategy::NumericFallback(_))
+                        if generator_version.uses_names_v8() =>
+                    {
+                        match crate::generate::typed::unsupported_type(
+                            column,
+                            schema.database_type,
+                            &schema.enums,
+                        ) {
+                            Some(_) if column.has_default => GenerationStrategy::Skip,
+                            Some(type_name) => GenerationStrategy::Unsupported { type_name },
+                            None => generated,
+                        }
+                    }
+                    other => other,
                 };
 
                 // Structured types need values in their own syntax, whatever the

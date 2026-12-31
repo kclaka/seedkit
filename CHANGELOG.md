@@ -17,6 +17,7 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 ### Bug fixes
 
+- **Types without a generator:** a PostGIS `geometry`, a pgvector `vector`, an `hstore`, a PostgreSQL `box` or `polygon`, or a MySQL spatial column such as `POINT` used to get a word, and the database rejected the insert with an error that didn't name the cause. A nullable column now gets `NULL`, one with a default is left to its default, and a required one blocks `seedkit plan` and stops `generate` before any output, naming the column and how to fill it. `seedkit plan` lists the columns it leaves alone. Set `values` in `seedkit.toml` to fill them. ([#118](https://github.com/kclaka/seedkit/issues/118))
 - **PostgreSQL bit strings in schema files:** with `--schema-file`, a `BIT(8)` column gets eight bits and `BIT VARYING(5)` gets one to five. SeedKit used to record `BIT` as a boolean there and write `TRUE`, which PostgreSQL rejects, and gave a varying string a single bit. A live database already worked. `seedkit introspect` shows these columns as `bit(8)` and `bit varying(5)` instead of `boolean`, and `seedkit check` reports a changed length as drift for locks that recorded one. ([#117](https://github.com/kclaka/seedkit/issues/117))
 - **Arrays of bit strings:** `BIT(4)[]` and `BIT VARYING(3)[]` columns, from a schema file or a live database, get bit strings of the declared length. They used to get booleans, which PostgreSQL rejects, or an empty array.
 
@@ -24,7 +25,7 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 - **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
 - **New locks:** fresh plans with one of these columns write `names-v8` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
-- **Library API (`seedkit-core`):** `Column::bit_length` is a new public field. `SemanticType::ProductName` and `GeneratorVersion::NamesV8` are new variants, and `NamesV8` is now `GeneratorVersion::default()`.
+- **Library API (`seedkit-core`):** `GenerationStrategy::Unsupported` is a new variant. `Column::bit_length` is a new public field. `SemanticType::ProductName` and `GeneratorVersion::NamesV8` are new variants, and `NamesV8` is now `GeneratorVersion::default()`.
 
 ## 2.8.0 — 2026-12-22
 
