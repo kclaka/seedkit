@@ -58,7 +58,7 @@ SeedKit runs locally and offline, and in CI. Nothing is uploaded, which matters 
 
 ### Straight into the database
 
-Write a SQL file, PostgreSQL `COPY`, JSON, or CSV, or insert directly into the database in one transaction. See [output formats](/guides/output-formats.md).
+Write a SQL file, PostgreSQL `COPY`, JSON, or CSV, or insert directly into the database in one transaction. JSON and CSV can include each table's generated key, so related rows can be matched outside a database. See [output formats](/guides/output-formats.md).
 
 ## Where Mockaroo is the better choice
 

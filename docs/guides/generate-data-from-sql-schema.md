@@ -59,6 +59,12 @@ The parsed schema matches what SeedKit reads from a database built from the same
 | [`graph`](/reference/cli/graph.md) | yes |
 | [`check`](/reference/cli/check.md) | yes |
 
+With no database in the picture, a JSON or CSV export is often the end product, read by a test or loaded by another tool. Add [`--include-keys`](/guides/output-formats.md#keys-the-database-assigns) so each table's serial or identity key is in the file and child rows can be matched to their parents:
+
+```sh
+seedkit generate --schema-file schema.sql --dialect postgres --rows 50 --output fixtures.json --include-keys
+```
+
 These need a live connection: `generate --output direct`, `reset`, `sample`, and `[[existing_parents]]` in the config.
 
 ## Lock files from schema files

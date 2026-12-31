@@ -24,6 +24,7 @@ With Prisma or Drizzle input, `--db` sets the live target. SeedKit still reads t
 seedkit generate --rows 1000 --output seed.sql
 seedkit generate --rows 1000 --output direct
 seedkit generate --rows 100 --table-rows orders=500 --seed 42 --output data.json
+seedkit generate --rows 100 --output fixtures.json --include-keys
 seedkit generate --from-lock --output seed.sql
 seedkit generate --schema-file schema.sql --dialect mysql --rows 50
 ```
