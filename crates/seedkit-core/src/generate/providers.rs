@@ -114,6 +114,61 @@ const PRODUCT_ITEMS: &[&str] = &[
     "Bench",
 ];
 
+/// An IBAN whose checksum validates and whose bank does not exist: a German
+/// one with bank code 00000000, or a British one with bank code TEST.
+fn iban(rng: &mut impl Rng) -> String {
+    let (country, account) = if rng.random_bool(0.5) {
+        (
+            "DE",
+            format!("00000000{:010}", rng.random_range(0..10_000_000_000_u64)),
+        )
+    } else {
+        (
+            "GB",
+            format!("TEST000000{:08}", rng.random_range(0..100_000_000_u32)),
+        )
+    };
+    // ISO 13616: with the check digits as 00 and the country moved to the
+    // end, reading letters as 10 to 35, the check digits are 98 minus the
+    // remainder modulo 97.
+    let remainder = format!("{account}{country}00")
+        .chars()
+        .filter_map(|c| c.to_digit(36))
+        .fold(0_u32, |rem, value| {
+            if value < 10 {
+                (rem * 10 + value) % 97
+            } else {
+                (rem * 100 + value) % 97
+            }
+        });
+    format!("{country}{:02}{account}", 98 - remainder)
+}
+
+/// A 16-digit card number on a prefix the card networks publish for
+/// testing, with its Luhn check digit.
+fn card_number(rng: &mut impl Rng) -> String {
+    const TEST_PREFIXES: &[&str] = &["424242", "400000", "555555", "222300"];
+    let prefix = TEST_PREFIXES[rng.random_range(0..TEST_PREFIXES.len())];
+    let mut number = format!("{prefix}{:09}", rng.random_range(0..1_000_000_000_u32));
+    // From the right, every second digit is doubled, counting the check
+    // digit as the first. The total must end in zero.
+    let sum: u32 = number
+        .bytes()
+        .rev()
+        .enumerate()
+        .map(|(i, digit)| {
+            let digit = u32::from(digit - b'0');
+            match (i % 2, digit * 2) {
+                (1, _) => digit,
+                (_, doubled) if doubled > 9 => doubled - 9,
+                (_, doubled) => doubled,
+            }
+        })
+        .sum();
+    number.push_str(&((10 - sum % 10) % 10).to_string());
+    number
+}
+
 fn phrase(rng: &mut impl Rng, left: &[&str], right: &[&str]) -> String {
     let first = left[rng.random_range(0..left.len())];
     let second = right[rng.random_range(0..right.len())];
@@ -149,6 +204,24 @@ pub fn generate_value(
             owned(format!("{}{}", user, row_index))
         }
         SemanticType::DisplayName => owned(Name().fake_with_rng(rng)),
+        SemanticType::Gender => {
+            // Roughly the shares a signup form with a third option collects.
+            borrowed(match rng.random_range(0..100) {
+                0..=47 => "female",
+                48..=95 => "male",
+                _ => "non-binary",
+            })
+        }
+        // Areas 900 to 999 are never assigned, so no generated number
+        // belongs to anyone. Group 00 and serial 0000 are not valid either.
+        SemanticType::Ssn => owned(format!(
+            "{}-{:02}-{:04}",
+            rng.random_range(900..=999),
+            rng.random_range(1..=99),
+            rng.random_range(1..=9999)
+        )),
+        SemanticType::Iban => owned(iban(rng)),
+        SemanticType::CreditCardNumber => owned(card_number(rng)),
 
         // === Contact ===
         SemanticType::Email => {

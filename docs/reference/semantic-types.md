@@ -15,7 +15,7 @@ semantic = "CompanyName"
 
 Name matching ignores case and camelCase, so `first_name`, `firstName`, and `FirstName` all match. Some names depend on the table: `name` is a FullName in tables like `users`, `customers`, or `employees`, a CompanyName in `companies` or `vendors`, a ProductName in `products` or `items`, and a Title in `categories`, and `title` in a people table is a JobTitle. Text columns ending in `_id` that match nothing else become ExternalId. Unrecognized text usually gets a short placeholder word. For unrecognized text that must be unique on its own, SeedKit generates a compact key from the seed and row number. It uses digits and lowercase letters and pads the key for supported minimum-length checks. Different seeds can still overlap, especially for short keys. A one-character key can hold 36 such identifiers.
 
-The examples describe the newest generator. [Older lock files](/guides/reproducible-seed-data.md) keep the rules they were made with: `ProductName` and real city names for a `city` column without a state or postal code need `names-v8`, and locks from SeedKit 2.2.0 and earlier predate `semantics-v5`. Run `seedkit introspect` to see the types your installed version infers.
+The examples describe the newest generator. [Older lock files](/guides/reproducible-seed-data.md) keep the rules they were made with: `Gender`, `Ssn`, `Iban` and `CreditCardNumber` need `identifiers-v9`, `ProductName` and real city names for a `city` column without a state or postal code need `names-v8`, and locks from SeedKit 2.2.0 and earlier predate `semantics-v5`. Run `seedkit introspect` to see the types your installed version infers.
 
 ## Identity
 
@@ -27,6 +27,10 @@ The examples describe the newest generator. [Older lock files](/guides/reproduci
 | `FullName` | `full_name`, `display_name`, `real_name`, `author_name`, `customer_name` or `name` in a people table | Chaya Gislason |
 | `Username` | `username`, `login`, `handle`, `screen_name`, `nickname` | chaya.gislason0 |
 | `DisplayName` | | Nicklaus Rutherford |
+| `Gender` | `gender`, `sex` | `female`, `male` or `non-binary` |
+| `Ssn` | `ssn`, `social_security_number` | 905-50-4267 |
+
+An `Ssn` starts with 900 to 999, the range the US Social Security Administration never assigns, so no generated number belongs to anyone. A column shorter than 11 characters, such as `CHAR(9)`, gets the nine digits without dashes. A `CHECK (gender IN (...))` list or an enum decides the values instead of the three above.
 
 ## Contact
 
@@ -122,6 +126,15 @@ SeedKit recognizes `name`, `display_name` and `title` in these tables. It also r
 | `Currency` | `currency` | JPY |
 | `CurrencyCode` | `currency_code`, `currency_iso` | EUR |
 | `Percentage` | `percentage`, `percent`, `pct`, `ratio`, `rate` | 14.18 |
+
+### Payment details
+
+| Type | Column names | Example |
+| --- | --- | --- |
+| `Iban` | `iban`, `iban_number`, `bank_iban` | DE68000000004053005035 |
+| `CreditCardNumber` | `credit_card`, `credit_card_number`, `card_number`, `cc_number` | 4000002225242278 |
+
+These are well-formed and deliberately fake. An `Iban` has a valid checksum, and its bank code is one no bank has: `00000000` for the German ones and `TEST` for the British ones. A `CreditCardNumber` is 16 digits on a prefix the card networks publish for testing (`424242`, `400000`, `555555` or `222300`) and passes the Luhn check, so form validation accepts it and no payment processor will charge it. Only text columns get these types: a numeric column keeps numbers.
 
 ## Dates and times
 

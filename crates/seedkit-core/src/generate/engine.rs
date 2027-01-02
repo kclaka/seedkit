@@ -813,21 +813,24 @@ fn generate_field(
                 ),
             })
     } else {
-        Ok(fit_length(
-            generate_localized(
-                locale,
-                col_plan.semantic_type,
-                rng,
-                index,
-                if version.uses_domains_v6() {
-                    &[]
-                } else {
-                    &col_plan.check_constraints
-                },
-                base_time,
-            ),
-            max_chars,
-        ))
+        let value = generate_localized(
+            locale,
+            col_plan.semantic_type,
+            rng,
+            index,
+            if version.uses_domains_v6() {
+                &[]
+            } else {
+                &col_plan.check_constraints
+            },
+            base_time,
+        );
+        let value = if col_plan.semantic_type == crate::classify::semantic::SemanticType::Ssn {
+            fit_ssn(value, max_chars)
+        } else {
+            value
+        };
+        Ok(fit_length(value, max_chars))
     }
 }
 
@@ -1429,6 +1432,17 @@ fn fit_length(value: Value, max_chars: Option<usize>) -> Value {
     };
     match (value, end) {
         (Value::String(text), Some(end)) => Value::String(Cow::Owned(text[..end].to_owned())),
+        (value, _) => value,
+    }
+}
+
+/// An SSN is 11 characters with its dashes. A shorter column, such as
+/// CHAR(9), holds the digits alone.
+fn fit_ssn(value: Value, max_chars: Option<usize>) -> Value {
+    match (value, max_chars) {
+        (Value::String(text), Some(max)) if max < text.len() => {
+            Value::String(Cow::Owned(text.replace('-', "")))
+        }
         (value, _) => value,
     }
 }

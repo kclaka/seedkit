@@ -148,7 +148,7 @@
             "description": "Override the inferred semantic type.\nhttps://seedkit.org/reference/semantic-types/",
             "type": "string",
             "enum": [
-              "FirstName", "MiddleName", "LastName", "FullName", "Username", "DisplayName",
+              "FirstName", "MiddleName", "LastName", "FullName", "Username", "DisplayName", "Gender", "Ssn",
               "Email", "Phone", "PhoneCountryCode",
               "StreetAddress", "AddressLine2", "City", "State", "ZipCode", "PostalCode", "Country", "CountryCode", "Latitude", "Longitude",
               "CompanyName", "JobTitle", "ProjectName", "ProductName", "TeamName", "WorkspaceName", "EventName", "PlanName", "TaskTitle",
@@ -156,7 +156,7 @@
               "Url", "DomainName", "IpAddress", "MacAddress", "UserAgent", "Slug",
               "Title", "Description", "Bio", "Paragraph", "Sentence", "HtmlContent", "MarkdownContent",
               "ImageUrl", "AvatarUrl", "ThumbnailUrl", "FileUrl", "FileName", "MimeType", "FileSize",
-              "Price", "Currency", "CurrencyCode", "Amount", "Percentage",
+              "Price", "Currency", "CurrencyCode", "Amount", "Percentage", "Iban", "CreditCardNumber",
               "CreatedAt", "UpdatedAt", "DeletedAt", "StartDate", "EndDate", "StartTime", "EndTime", "StartTimestamp", "EndTimestamp", "BirthDate", "DateOnly", "TimeOnly", "Timestamp",
               "PasswordHash", "Token", "ApiKey", "SecretKey",
               "Uuid", "AutoIncrement", "ExternalId", "Sku", "OrderNumber", "InvoiceNumber", "TrackingNumber",
