@@ -99,7 +99,7 @@ impl Report {
                 report.errors.push(message);
             }
             if selected.row_count > 0 {
-                report.check_columns(plan, table, selected);
+                report.check_columns(plan, schema, table, selected);
                 let generated_parents = |fk: &ForeignKey| {
                     // Existing parents add keys the plan does not count.
                     let planned = prepared.schema.tables[name]
@@ -337,11 +337,41 @@ impl Report {
     fn check_columns(
         &mut self,
         plan: &GenerationPlan,
+        schema: &seedkit_core::DatabaseSchema,
         table: &Table,
         selected: &TableGenerationPlan,
     ) {
         let name = &table.name;
         for c in &selected.column_plans {
+            use seedkit_core::generate::typed::{unsupported_message, unsupported_type};
+            let database = schema.database_type;
+            match &c.strategy {
+                GenerationStrategy::Unsupported { type_name } => {
+                    let required = !c.nullable;
+                    let message =
+                        unsupported_message(name, &c.column_name, type_name, database, required);
+                    if required {
+                        self.errors.push(message);
+                    } else {
+                        self.warnings.push(message);
+                    }
+                    continue;
+                }
+                GenerationStrategy::Skip => {
+                    let column = &table.columns[&c.column_name];
+                    if let Some(kind) = unsupported_type(column, database, &schema.enums) {
+                        self.warnings.push(unsupported_message(
+                            name,
+                            &c.column_name,
+                            &kind,
+                            database,
+                            false,
+                        ));
+                    }
+                    continue;
+                }
+                _ => {}
+            }
             let range = matches!(c.strategy, GenerationStrategy::Range { .. })
                 && plan.generator_version.uses_domains_v6();
             let ticks = c.range_ticks(&table.columns[&c.column_name]);

@@ -19,6 +19,112 @@ use crate::generate::providers::{generate_localized, generate_value};
 use crate::generate::value::Value;
 use crate::schema::types::{Column, DataType, DatabaseType};
 
+/// PostgreSQL types whose values need a syntax SeedKit does not write: PostGIS
+/// shapes, pgvector vectors, key-value stores, geometric types other than
+/// `point`, multiranges and a few system types.
+const POSTGRES_WITHOUT_GENERATOR: &[&str] = &[
+    "geometry",
+    "geography",
+    "box2d",
+    "box3d",
+    "raster",
+    "vector",
+    "halfvec",
+    "sparsevec",
+    "hstore",
+    "cube",
+    "box",
+    "circle",
+    "line",
+    "lseg",
+    "path",
+    "polygon",
+    "int4multirange",
+    "int8multirange",
+    "nummultirange",
+    "datemultirange",
+    "tsmultirange",
+    "tstzmultirange",
+    "pg_lsn",
+    "pg_snapshot",
+    "txid_snapshot",
+];
+
+/// MySQL spatial types. Their values are built with functions such as
+/// `ST_GeomFromText`, never written as a string.
+const MYSQL_WITHOUT_GENERATOR: &[&str] = &[
+    "geometry",
+    "point",
+    "linestring",
+    "polygon",
+    "multipoint",
+    "multilinestring",
+    "multipolygon",
+    "geometrycollection",
+    "geomcollection",
+];
+
+/// The type's name, if it is one SeedKit has no generator for. A word in
+/// such a column is rejected by the database with an error that doesn't
+/// name the cause, so names-v8 leaves the column to the database instead.
+///
+/// Only the types listed above count. An unfamiliar type may well take text,
+/// as `citext`, `tsvector` and `ltree` do, and keeps its semantic value.
+pub fn unsupported_type(
+    column: &Column,
+    database: DatabaseType,
+    enums: &IndexMap<String, Vec<String>>,
+) -> Option<String> {
+    let known = match database {
+        DatabaseType::PostgreSQL => POSTGRES_WITHOUT_GENERATOR,
+        DatabaseType::MySQL => MYSQL_WITHOUT_GENERATOR,
+        DatabaseType::SQLite => return None,
+    };
+    let declared = match &column.data_type {
+        DataType::Unknown(name) => name.as_str(),
+        // A live PostgreSQL database reports an extension type the way it
+        // reports an enum, but without labels.
+        DataType::Enum(name)
+            if column.enum_values.is_none()
+                && enums.get(name).is_none_or(|labels| labels.is_empty()) =>
+        {
+            name.as_str()
+        }
+        _ => return None,
+    };
+    // `public.geometry(Point,4326)` is still a geometry.
+    let name = declared.rsplit('.').next().unwrap_or(declared);
+    let name = name.split('(').next().unwrap_or(name).trim();
+    let name = name.trim_matches('"').to_ascii_lowercase();
+    known.contains(&name.as_str()).then_some(name)
+}
+
+/// What to tell someone whose column has such a type. A required column
+/// stops the run; an optional one is left to the database.
+pub fn unsupported_message(
+    table: &str,
+    column: &str,
+    type_name: &str,
+    database: DatabaseType,
+    required: bool,
+) -> String {
+    let what = format!("{table}.{column} has type {type_name}, which SeedKit has no generator for");
+    if !required {
+        return format!("{what}. It is left to the database: NULL, or the column's default.");
+    }
+    // A MySQL spatial value can't be written as a quoted literal.
+    let values = if database == DatabaseType::MySQL {
+        String::new()
+    } else {
+        format!(
+            "set [columns.\"{table}.{column}\"] values in seedkit.toml to literals the database accepts, "
+        )
+    };
+    format!(
+        "{what}, and the column is required. To continue, {values}give the column a default, make it nullable, or exclude {table}."
+    )
+}
+
 /// A generator for a column whose type has structured literal syntax.
 #[derive(Debug, Clone)]
 pub enum TypedFallback {

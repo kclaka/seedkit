@@ -126,6 +126,42 @@ async fn awkward_enum_labels_years_and_extended_checks_reach_mysql() {
     assert_eq!(tiers, 4);
 }
 
+#[tokio::test]
+async fn spatial_columns_are_left_to_mysql() {
+    let Some(url) = get_mysql_url() else { return };
+    let pool = sqlx::MySqlPool::connect(&url).await.unwrap();
+    setup_schema(
+        &pool,
+        "CREATE TABLE places (
+            name VARCHAR(40) NOT NULL,
+            geo POINT,
+            shape GEOMETRY,
+            route LINESTRING
+        );",
+    )
+    .await;
+    let (schema, data, _) = run_full_pipeline_with_base_time(
+        &pool,
+        &extract_db_name(&url),
+        42,
+        100,
+        Some(fixed_base_time()),
+    )
+    .await;
+    // MySQL answered a quoted point with "Cannot get geometry object from
+    // data you send to the GEOMETRY field".
+    output::direct::insert_direct(&data, &schema, &url, None)
+        .await
+        .unwrap();
+    let empty: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM places WHERE geo IS NULL AND shape IS NULL AND route IS NULL",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(empty, 100);
+}
+
 fn get_mysql_url() -> Option<String> {
     std::env::var("TEST_MYSQL_URL").ok()
 }

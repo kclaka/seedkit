@@ -912,6 +912,20 @@ impl Cell<'_> {
                 }
                 Value::Null
             }
+            GenerationStrategy::Unsupported { type_name } => {
+                if !col_plan.nullable {
+                    return Err(SeedKitError::Config {
+                        message: super::typed::unsupported_message(
+                            &self.settings.table_plan.table_name,
+                            &col_plan.column_name,
+                            type_name,
+                            self.settings.schema.database_type,
+                            true,
+                        ),
+                    });
+                }
+                Value::Null
+            }
             GenerationStrategy::ReferenceKeys(keys) => keys[row_index % keys.len()].clone(),
             GenerationStrategy::Skip | GenerationStrategy::AutoIncrement => {
                 unreachable!("omitted columns")
