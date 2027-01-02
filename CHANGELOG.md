@@ -8,11 +8,17 @@ Notable changes to SeedKit. Earlier releases are described on the [GitHub releas
 
 - **Gender, SSN, IBAN and card numbers:** text columns named `gender` or `sex`, `ssn`, `iban`, and `credit_card`, `card_number` or `cc_number` used to get lorem words. They now get `female`, `male` or `non-binary`; a Social Security number such as `905-50-4267`; an IBAN with a valid checksum; and a 16-digit card number that passes the Luhn check. All are deliberately fake: the SSN is in the range that is never issued, the IBAN's bank code doesn't exist, and the card number is on a test prefix. The new `Gender`, `Ssn`, `Iban` and `CreditCardNumber` semantic types can also be set on any column in `seedkit.toml`. ([#121](https://github.com/kclaka/seedkit/issues/121))
 
+- **Percentages, weights and salaries:** a numeric column is read by the word in its name wherever a prefix or suffix puts it. `percent_off`, `discount_pct` and `tax_percent` stay between 0 and 100, where `percent_off INT` used to get values such as 7393. `weight_kg` and `net_weight` get weights up to 100 instead of thousands. `salary`, `base_salary` and `annual_income` get round figures between 20,000 and 250,000 through the new `Salary` semantic type, instead of numbers under 100. ([#123](https://github.com/kclaka/seedkit/issues/123))
+
+### Bug fixes
+
+- **Values that overflow their column:** a price, salary, height or other named numeric value is kept inside the precision its column declares. A `price NUMERIC(3,1)` column used to get values up to 997.96, which the database rejected with a numeric overflow. A salary in `NUMERIC(7,2)` now stays under 100,000.
+
 ### Compatibility
 
 - **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
 - **New locks:** fresh plans with one of these columns write `identifiers-v9` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
-- **Library API (`seedkit-core`):** `SemanticType::{Gender, Ssn, Iban, CreditCardNumber}` and `GeneratorVersion::IdentifiersV9` are new variants, and `IdentifiersV9` is now `GeneratorVersion::default()`.
+- **Library API (`seedkit-core`):** `SemanticType::{Gender, Ssn, Iban, CreditCardNumber, Salary}` and `GeneratorVersion::IdentifiersV9` are new variants, and `IdentifiersV9` is now `GeneratorVersion::default()`.
 
 ## 2.9.0 — 2027-01-01
 

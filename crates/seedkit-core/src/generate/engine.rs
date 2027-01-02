@@ -585,7 +585,27 @@ impl<'a> Layout<'a> {
                 column,
                 unique,
                 ticks,
-                bounds: super::numeric::check_bounds(&c.check_constraints),
+                bounds: {
+                    let checks = super::numeric::check_bounds(&c.check_constraints);
+                    // A role such as a price or a salary can be larger than
+                    // its column holds. identifiers-v9 keeps it inside the
+                    // type as well as inside the checks.
+                    let by_role = matches!(
+                        c.strategy,
+                        GenerationStrategy::SemanticProvider
+                            | GenerationStrategy::Correlated { .. }
+                    );
+                    let domain = column
+                        .filter(|_| by_role && version.uses_identifiers_v9())
+                        .and_then(super::numeric::NumericFallback::for_column)
+                        .and_then(|kind| kind.type_bounds());
+                    match (checks, domain) {
+                        (Some((low, high)), Some((min, max))) => {
+                            Some((low.max(min), high.min(max)))
+                        }
+                        (checks, domain) => checks.or(domain),
+                    }
+                },
                 sequence,
             });
         }
@@ -1041,7 +1061,10 @@ impl Cell<'_> {
             return Ok(value);
         }
         // V1–V5 must consume the historical provider draws on replay.
-        if !self.settings.version.uses_domains_v6()
+        // identifiers-v9 draws again too, so a salary that is too large for
+        // NUMERIC(7,2) becomes a smaller salary rather than any small number.
+        let version = self.settings.version;
+        if (!version.uses_domains_v6() || version.uses_identifiers_v9())
             && matches!(col_plan.strategy, GenerationStrategy::SemanticProvider)
         {
             for _ in 0..BOUNDED_RETRIES {

@@ -117,7 +117,9 @@ fn classify(
     let normalized = normalize_column_name(column_name);
 
     if version.uses_identifiers_v9() {
-        if let Some(semantic) = identifiers_rule(&normalized, data_type) {
+        if let Some(semantic) = identifiers_rule(&normalized, data_type)
+            .or_else(|| named_range_rule(&normalized, data_type))
+        {
             return semantic;
         }
     }
@@ -169,6 +171,46 @@ fn legacy_rule(normalized: &str, data_type: &DataType, table_name: &str) -> Sema
 
     // Pass 3: Type-based fallbacks
     type_based_fallback(data_type)
+}
+
+/// Numeric columns whose name says what range they hold. Earlier generators
+/// matched only the bare words (`percent`, `weight`) and drew `percent_off`
+/// or `weight_kg` from the column type's whole range. identifiers-v9 reads
+/// the word wherever a prefix or suffix puts it, and knows a salary.
+fn named_range_rule(name: &str, ty: &DataType) -> Option<SemanticType> {
+    use SemanticType::*;
+    if !ty.is_numeric() {
+        return None;
+    }
+    let part = |word: &str| {
+        name == word || name.starts_with(&format!("{word}_")) || name.ends_with(&format!("_{word}"))
+    };
+    if part("percent") || part("percentage") || part("pct") {
+        Some(Percentage)
+    } else if part("weight") {
+        Some(Weight)
+    } else if part("salary") || matches!(name, "income" | "annual_income" | "compensation") {
+        Some(Salary)
+    } else {
+        None
+    }
+}
+
+/// Whether identifiers-v9 gives the column a range earlier generators did
+/// not. Plans without such a column keep a generator older releases replay.
+pub(crate) fn named_range_changed(table: &Table, column: &Column) -> Option<SemanticType> {
+    let name = normalize_column_name(&column.name);
+    let role = named_range_rule(&name, &column.data_type)?;
+    let before = classify(
+        GeneratorVersion::NamesV8,
+        &column.name,
+        &column.data_type,
+        &table.name,
+        column.is_auto_increment,
+        false,
+        column.enum_values.as_deref(),
+    );
+    (before != role).then_some(role)
 }
 
 /// Names only identifiers-v9 recognizes. Earlier generators gave these text
