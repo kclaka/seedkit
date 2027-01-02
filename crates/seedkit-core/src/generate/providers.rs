@@ -581,6 +581,8 @@ pub fn generate_value(
             Value::Float((val * 10.0_f64).round() / 10.0_f64)
         }
         SemanticType::Age => Value::Int(rng.random_range(18..90)),
+        // A round yearly figure, in steps of 500.
+        SemanticType::Salary => Value::Int(rng.random_range(40..=500) * 500),
         SemanticType::Duration => Value::Int(rng.random_range(1..3600)),
         SemanticType::SortOrder => Value::Int(row_index as i64),
 

@@ -650,14 +650,16 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
-                    semantic_fields(t, &semantic_of).iter().any(|(_, st)| {
+                    semantic_fields(t, &semantic_of).iter().any(|(name, st)| {
                         matches!(
                             st,
                             SemanticType::Gender
                                 | SemanticType::Ssn
                                 | SemanticType::Iban
                                 | SemanticType::CreditCardNumber
-                        )
+                        ) || crate::classify::rules::named_range_changed(t, &t.columns[*name])
+                            == Some(*st)
+                            || role_exceeds_column(*st, &t.columns[*name])
                     })
                 })
             {
@@ -1363,6 +1365,32 @@ fn fresh_version(
 
 /// Semantic names are hints. A numeric storage type still needs numbers
 /// when a column name or an AI classification suggests a text provider.
+/// Whether a numeric role can produce a value larger than the column's type
+/// holds, such as a price up to 999.99 in NUMERIC(3,1). Released generators
+/// wrote it anyway and the database rejected the row. identifiers-v9 keeps
+/// the value inside the type, so a plan with such a column selects it.
+fn role_exceeds_column(semantic: SemanticType, column: &Column) -> bool {
+    use SemanticType::*;
+    let largest = match semantic {
+        Price | Amount => 999.99,
+        Percentage | Score | Quantity | Weight => 100.0,
+        Rating => 5.0,
+        Height => 250.0,
+        Age => 90.0,
+        Duration => 3_600.0,
+        Salary => 250_000.0,
+        Latitude => 90.0,
+        Longitude => 180.0,
+        FileSize => 10_485_760.0,
+        _ => return false,
+    };
+    !column.is_generated
+        && !column.is_auto_increment
+        && NumericFallback::for_column(column)
+            .and_then(|kind| kind.type_bounds())
+            .is_some_and(|(_, max)| max < largest)
+}
+
 fn numeric_provider(semantic: SemanticType) -> bool {
     use SemanticType::*;
     matches!(
@@ -1376,6 +1404,7 @@ fn numeric_provider(semantic: SemanticType) -> bool {
             | Weight
             | Height
             | Age
+            | Salary
             | Duration
             | SortOrder
             | Latitude

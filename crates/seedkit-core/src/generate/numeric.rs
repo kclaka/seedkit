@@ -45,6 +45,19 @@ impl NumericFallback {
         Some(Self::Integer { min, max })
     }
 
+    /// The smallest and largest value the column's type holds, where it has
+    /// a limit: an integer's width, or a decimal's precision and scale.
+    pub fn type_bounds(&self) -> Option<(f64, f64)> {
+        match *self {
+            Self::Integer { min, max } => Some((min as f64, max as f64)),
+            Self::Decimal { max_units, scale } => {
+                let largest = max_units as f64 / 10_f64.powi(scale);
+                Some((-largest, largest))
+            }
+            Self::Real { .. } => None,
+        }
+    }
+
     pub fn sample(&self, rng: &mut impl Rng, checks: &[ParsedCheck]) -> Option<Value> {
         self.sample_bounds(
             rng,

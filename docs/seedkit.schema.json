@@ -161,7 +161,7 @@
               "PasswordHash", "Token", "ApiKey", "SecretKey",
               "Uuid", "AutoIncrement", "ExternalId", "Sku", "OrderNumber", "InvoiceNumber", "TrackingNumber",
               "Status", "OrderStatus", "PaymentStatus", "TaskStatus", "Role", "Priority", "Category", "Tag", "BooleanFlag", "EnumValue",
-              "Quantity", "Rating", "Score", "Weight", "Height", "Age", "Duration", "SortOrder",
+              "Quantity", "Rating", "Score", "Weight", "Height", "Age", "Salary", "Duration", "SortOrder",
               "JsonData", "Color", "HexColor", "Locale", "Timezone",
               "Unknown"
             ]

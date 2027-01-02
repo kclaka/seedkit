@@ -130,6 +130,8 @@ pub enum SemanticType {
     Weight,
     Height,
     Age,
+    /// A yearly salary, 20,000 to 250,000.
+    Salary,
     Duration,
     SortOrder,
 

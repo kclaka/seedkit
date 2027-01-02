@@ -125,7 +125,7 @@ SeedKit recognizes `name`, `display_name` and `title` in these tables. It also r
 | `Amount` | | 180.09 |
 | `Currency` | `currency` | JPY |
 | `CurrencyCode` | `currency_code`, `currency_iso` | EUR |
-| `Percentage` | `percentage`, `percent`, `pct`, `ratio`, `rate` | 14.18 |
+| `Percentage` | `percentage`, `percent`, `pct`, `ratio`, `rate`, and names with `percent`, `percentage` or `pct` as a prefix or suffix, such as `percent_off` and `discount_pct` | 14.18 |
 
 ### Payment details
 
@@ -207,11 +207,16 @@ When a column has an enum type or a `CHECK (... IN (...))` list, values always c
 | `Quantity` | `quantity`, `qty`, `count`, `num` | 78 |
 | `Rating` | `rating`, `stars`, `score`, `grade` | 4.6 |
 | `Score` | | 59 |
-| `Weight` | `weight`, `mass` | 78.91 |
+| `Weight` | `weight`, `mass`, and names with `weight` as a prefix or suffix, such as `weight_kg` and `net_weight` | 78.91 |
 | `Height` | `height`, `length`, `width`, `depth`, `size` | 167.7 |
 | `Age` | `age` | 56 |
+| `Salary` | `salary`, names with `salary` as a prefix or suffix such as `base_salary`, `income`, `annual_income`, `compensation` | 73500 |
 | `Duration` | `duration`, `elapsed`, `time_spent`, `response_time` | 1849 |
 | `SortOrder` | `sort_order`, `display_order`, `seq`, `ordinal`, `index` | 0, 1, 2, … |
+
+These roles apply to numeric columns only. A `Salary` is a round figure between 20,000 and 250,000. A [`Percentage`](#money) also covers `percent`, `percentage` or `pct` as a prefix or suffix, such as `percent_off`, `discount_pct` and `tax_percent`, and stays between 0 and 100.
+
+A value never exceeds what the column holds. A salary in `NUMERIC(7,2)` stays under 100,000, and a price in `NUMERIC(3,1)` stays under 100. When a role doesn't fit the column at all, such as a salary in `NUMERIC(5,2)`, the column gets numbers that do fit. A `CHECK` range narrows the values further. These prefix and suffix names, `Salary`, and the fit to the column's precision need the `identifiers-v9` generator.
 
 ## Other data
 
