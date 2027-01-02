@@ -57,7 +57,7 @@ If the only difference would be the lock's creation timestamp, SeedKit leaves th
   "schema_hash": "969d15a52c514272f82d81e680ad5e5a22c78e606c987336d47bd0c23b9f63b3",
   "seed": 42,
   "generator_version": "fields-v2",
-  "seedkit_version": "2.8.0",
+  "seedkit_version": "2.9.0",
   "config": {
     "default_row_count": 100,
     "table_row_overrides": {},
@@ -128,7 +128,7 @@ New plans that need bounded numeric generation, configured ranges, unique numeri
 
 SeedKit 2.8.0 introduces the `checks-v7` generator. New plans write `checks-v7` locks when they need one of its rules: a column comparison that allows equal values, such as `CHECK (discount <= price)`; a minimum length written as `length(name) >= 3`, `3 <= length(name)` or `name <> ''`; or a PostgreSQL `bit`, `bit varying` or `time with time zone` column or a MySQL `YEAR` column. SeedKit 2.7.0 and earlier cannot read this generator name. Locks from those releases leave these checks to the database and keep the values they generated before, so they replay the same rows and keep their schema hash.
 
-The `names-v8` generator, added after SeedKit 2.8.0, gives product tables product names such as "Compact Steel Lamp" for `products.name`, `items.title` and `product_name`, and draws a `city` column that has no state or postal code beside it from the same city list as a full address. It also gives a PostgreSQL `BIT(n)` or `BIT VARYING(n)` column read from a schema file, and an array of either from any source, bit strings of the declared length. It leaves a column whose [type has no generator](/reference/databases.md#types-without-a-generator), such as a PostGIS `geometry` or a MySQL `POINT`, to the database. New plans write `names-v8` locks only when a selected table has one of those columns. SeedKit 2.8.0 and earlier cannot read this generator name. Their locks keep the title, composed city name, boolean or placeholder word they generated before, so they replay the same rows and keep their schema hash.
+SeedKit 2.9.0 introduces the `names-v8` generator. It gives product tables product names such as "Compact Steel Lamp" for `products.name`, `items.title` and `product_name`, and draws a `city` column that has no state or postal code beside it from the same city list as a full address. It also gives a PostgreSQL `BIT(n)` or `BIT VARYING(n)` column read from a schema file, and an array of either from any source, bit strings of the declared length. It leaves a column whose [type has no generator](/reference/databases.md#types-without-a-generator), such as a PostGIS `geometry` or a MySQL `POINT`, to the database. New plans write `names-v8` locks only when a selected table has one of those columns. SeedKit 2.8.0 and earlier cannot read this generator name. Their locks keep the title, composed city name, boolean or placeholder word they generated before, so they replay the same rows and keep their schema hash.
 
 For an automatically generated single-column integer key, SeedKit chooses a starting position from the seed and walks the legal range without replacement. A nullable field consumes a position only when it has a value. A configured range must contain a value the column can store. For instance, an integer cannot fit between `1.2` and `1.8`.
 

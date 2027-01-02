@@ -2,18 +2,19 @@
 
 Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
 
-## Unreleased
+## 2.9.0 — 2027-01-01
+
+SeedKit 2.9.0 makes generated data read better and makes exports and failures easier to work with. Product tables get product names, a lone `city` column gets a real city, JSON and CSV exports can carry the keys their rows reference, and a column type SeedKit can't generate is reported instead of failing in the database. Existing lock files replay byte for byte. The changes are in [#139](https://github.com/kclaka/seedkit/pull/139), [#140](https://github.com/kclaka/seedkit/pull/140), [#141](https://github.com/kclaka/seedkit/pull/141) and [#142](https://github.com/kclaka/seedkit/pull/142).
 
 ### Realistic values
 
 - **Product names:** `name` and `title` in tables such as `products`, `items` and `catalog`, and columns called `product_name` or `item_name`, get names like "Compact Steel Lamp". They used to get lorem titles such as "Sit consectetur aliquam". The new `ProductName` semantic type can also be set on any column in `seedkit.toml`. ([#137](https://github.com/kclaka/seedkit/issues/137))
 - **Cities:** a `city` column without a state or postal code beside it gets a real city, such as Chicago or Seattle, from the list SeedKit already used for full addresses. It used to get composed names such as "Natalie ville". A locale with its own cities, a unique city column and a column configured in `seedkit.toml` are unchanged. ([#137](https://github.com/kclaka/seedkit/issues/137))
 
-- **Playground:** the [playground](https://seedkit.org/playground/) is rebuilt with these rules, and its shop example gives each product a name.
-
 ### Features
 
 - **`--include-keys`:** JSON and CSV exports can carry the keys the database assigns. Without them a child row's `author_id` pointed at an `id` the file didn't contain, so the file couldn't be joined on its own. The keys are numbered as an empty database assigns them, which is what the references already use. Exports without the flag are unchanged, and SQL exports and direct inserts still leave the keys to the database. The [playground](https://seedkit.org/playground/) shows them in its Rows and JSON tabs. ([#116](https://github.com/kclaka/seedkit/issues/116))
+- **Playground:** the [playground](https://seedkit.org/playground/) runs 2.9.0. Its shop example gives each product a name, and the Rows and JSON tabs show each table's key so you can follow a reference.
 
 ### Bug fixes
 

@@ -71,8 +71,8 @@ _brand = {
 
 html_theme_options = {
     "announcement": (
-        f"SeedKit {release} honors more CHECK constraints and column types. New: "
-        '<a href="/playground/">try SeedKit in your browser</a>.'
+        f"SeedKit {release} generates product names and real cities, and exports can include keys. "
+        '<a href="/playground/">Try it in your browser</a>.'
     ),
     "light_css_variables": _brand,
     "dark_css_variables": {
