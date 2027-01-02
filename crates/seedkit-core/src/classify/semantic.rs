@@ -12,6 +12,10 @@ pub enum SemanticType {
     FullName,
     Username,
     DisplayName,
+    /// `female`, `male` or `non-binary`.
+    Gender,
+    /// A US Social Security number from the range that is never issued.
+    Ssn,
 
     // === Contact ===
     Email,
@@ -135,6 +139,12 @@ pub enum SemanticType {
     HexColor,
     Locale,
     Timezone,
+
+    // === Payment ===
+    /// An IBAN with a valid checksum and a bank code that does not exist.
+    Iban,
+    /// A 16-digit card number that passes the Luhn check, on a test prefix.
+    CreditCardNumber,
 
     // === Catch-all ===
     Unknown,

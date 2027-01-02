@@ -650,6 +650,23 @@ impl GenerationPlan {
                 .iter()
                 .filter_map(|name| schema.tables.get(name))
                 .any(|t| {
+                    semantic_fields(t, &semantic_of).iter().any(|(_, st)| {
+                        matches!(
+                            st,
+                            SemanticType::Gender
+                                | SemanticType::Ssn
+                                | SemanticType::Iban
+                                | SemanticType::CreditCardNumber
+                        )
+                    })
+                })
+            {
+                return GeneratorVersion::IdentifiersV9;
+            }
+            if insertion_order
+                .iter()
+                .filter_map(|name| schema.tables.get(name))
+                .any(|t| {
                     let fields = semantic_fields(t, &semantic_of);
                     fields
                         .iter()
@@ -777,7 +794,8 @@ impl GenerationPlan {
                             | GeneratorVersion::SemanticsV5
                             | GeneratorVersion::DomainsV6
                             | GeneratorVersion::ChecksV7
-                            | GeneratorVersion::NamesV8 => {
+                            | GeneratorVersion::NamesV8
+                            | GeneratorVersion::IdentifiersV9 => {
                                 // Self, excluded and not-yet-planned parents have no entry.
                                 let &count = resolved_counts.get(parent.as_str())?;
                                 Some((sampled.scale(count), Some(sampled)))

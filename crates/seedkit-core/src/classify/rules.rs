@@ -116,6 +116,12 @@ fn classify(
 
     let normalized = normalize_column_name(column_name);
 
+    if version.uses_identifiers_v9() {
+        if let Some(semantic) = identifiers_rule(&normalized, data_type) {
+            return semantic;
+        }
+    }
+
     if version.uses_names_v8() {
         if let Some(semantic) = names_rule(&normalized, data_type, table_name) {
             return semantic;
@@ -163,6 +169,25 @@ fn legacy_rule(normalized: &str, data_type: &DataType, table_name: &str) -> Sema
 
     // Pass 3: Type-based fallbacks
     type_based_fallback(data_type)
+}
+
+/// Names only identifiers-v9 recognizes. Earlier generators gave these text
+/// columns a lorem word. A numeric or boolean column keeps its type's values.
+fn identifiers_rule(name: &str, ty: &DataType) -> Option<SemanticType> {
+    use SemanticType::*;
+    if !ty.is_string() {
+        return None;
+    }
+    Some(match name {
+        "gender" | "sex" => Gender,
+        "ssn" | "social_security_number" | "social_security_no" | "social_security" => Ssn,
+        "iban" | "iban_number" | "bank_iban" => Iban,
+        // PostgreSQL folds an unquoted creditCardNumber to creditcardnumber.
+        "credit_card" | "credit_card_number" | "creditcard" | "creditcard_number"
+        | "creditcardnumber" | "cardnumber" | "card_number" | "cc_number" | "cc_num"
+        | "card_no" => CreditCardNumber,
+        _ => return None,
+    })
 }
 
 /// Names only names-v8 recognizes: what a catalog table calls its items.

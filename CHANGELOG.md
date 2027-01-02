@@ -2,6 +2,18 @@
 
 Notable changes to SeedKit. Earlier releases are described on the [GitHub releases page](https://github.com/kclaka/seedkit/releases).
 
+## Unreleased
+
+### Realistic values
+
+- **Gender, SSN, IBAN and card numbers:** text columns named `gender` or `sex`, `ssn`, `iban`, and `credit_card`, `card_number` or `cc_number` used to get lorem words. They now get `female`, `male` or `non-binary`; a Social Security number such as `905-50-4267`; an IBAN with a valid checksum; and a 16-digit card number that passes the Luhn check. All are deliberately fake: the SSN is in the range that is never issued, the IBAN's bank code doesn't exist, and the card number is on a test prefix. The new `Gender`, `Ssn`, `Iban` and `CreditCardNumber` semantic types can also be set on any column in `seedkit.toml`. ([#121](https://github.com/kclaka/seedkit/issues/121))
+
+### Compatibility
+
+- **Old locks:** lock files from earlier releases keep their generator version, schema hash and output.
+- **New locks:** fresh plans with one of these columns write `identifiers-v9` locks. Earlier releases can't read these locks, so upgrade teammates and CI together.
+- **Library API (`seedkit-core`):** `SemanticType::{Gender, Ssn, Iban, CreditCardNumber}` and `GeneratorVersion::IdentifiersV9` are new variants, and `IdentifiersV9` is now `GeneratorVersion::default()`.
+
 ## 2.9.0 — 2027-01-01
 
 SeedKit 2.9.0 makes generated data read better and makes exports and failures easier to work with. Product tables get product names, a lone `city` column gets a real city, JSON and CSV exports can carry the keys their rows reference, and a column type SeedKit can't generate is reported instead of failing in the database. Existing lock files replay byte for byte. The changes are in [#139](https://github.com/kclaka/seedkit/pull/139), [#140](https://github.com/kclaka/seedkit/pull/140), [#141](https://github.com/kclaka/seedkit/pull/141) and [#142](https://github.com/kclaka/seedkit/pull/142).

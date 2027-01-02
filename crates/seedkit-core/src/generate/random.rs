@@ -24,8 +24,10 @@ pub enum GeneratorVersion {
     ChecksV7,
     /// Product names, real city names for a city column that stands alone,
     /// and PostgreSQL bit strings from a schema file at their declared length.
-    #[default]
     NamesV8,
+    /// Gender, SSN, IBAN and payment card columns.
+    #[default]
+    IdentifiersV9,
 }
 
 impl GeneratorVersion {
@@ -37,30 +39,43 @@ impl GeneratorVersion {
                 | Self::DomainsV6
                 | Self::ChecksV7
                 | Self::NamesV8
+                | Self::IdentifiersV9
         )
     }
 
     pub fn uses_semantics_v5(self) -> bool {
         matches!(
             self,
-            Self::SemanticsV5 | Self::DomainsV6 | Self::ChecksV7 | Self::NamesV8
+            Self::SemanticsV5
+                | Self::DomainsV6
+                | Self::ChecksV7
+                | Self::NamesV8
+                | Self::IdentifiersV9
         )
     }
 
     /// Bounded numeric domains and independently keyed field streams.
     pub fn uses_domains_v6(self) -> bool {
-        matches!(self, Self::DomainsV6 | Self::ChecksV7 | Self::NamesV8)
+        matches!(
+            self,
+            Self::DomainsV6 | Self::ChecksV7 | Self::NamesV8 | Self::IdentifiersV9
+        )
     }
 
     /// Extended CHECK readings and typed bit, time-with-zone and YEAR values.
     pub fn uses_checks_v7(self) -> bool {
-        matches!(self, Self::ChecksV7 | Self::NamesV8)
+        matches!(self, Self::ChecksV7 | Self::NamesV8 | Self::IdentifiersV9)
     }
 
     /// Product names, lone city columns drawn from the address data, and
     /// schema-file bit strings at their declared length.
     pub fn uses_names_v8(self) -> bool {
-        self == Self::NamesV8
+        matches!(self, Self::NamesV8 | Self::IdentifiersV9)
+    }
+
+    /// Gender, SSN, IBAN and payment card columns get values of their kind.
+    pub fn uses_identifiers_v9(self) -> bool {
+        self == Self::IdentifiersV9
     }
 
     /// Whether generation applies a parsed check. Released generators left
@@ -88,7 +103,9 @@ impl GeneratorVersion {
         check: &crate::schema::types::CheckConstraint,
     ) -> Option<&crate::schema::types::ParsedCheck> {
         let reading = match self {
-            Self::ChecksV7 | Self::NamesV8 => check.parsed.as_ref().or(check.extended.as_ref()),
+            Self::ChecksV7 | Self::NamesV8 | Self::IdentifiersV9 => {
+                check.parsed.as_ref().or(check.extended.as_ref())
+            }
             Self::DomainsV6 => check.parsed.as_ref(),
             _ => check.released.as_ref().or(check.parsed.as_ref()),
         };
